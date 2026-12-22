@@ -1,0 +1,25 @@
+# Node / Vite / Electron
+node_modules/
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+
+# Python / Flask Sidecar
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+backend/.pytest_cache/
+backend/karo.db
+backend/karo.db-wal
+backend/karo.db-shm
+backend/uploads/
+
+# Local runtime & secrets
+.env
+.env.*
+data/
+*.log
+.DS_Store
+Thumbs.db

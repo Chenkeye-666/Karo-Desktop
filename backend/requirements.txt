@@ -1,0 +1,10 @@
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+SQLAlchemy==2.0.36
+PyJWT==2.9.0
+marshmallow==3.22.0
+pytest==8.3.3
+tzdata
+PyMySQL==1.1.1
+cryptography==44.0.0
+pypdf==5.1.0

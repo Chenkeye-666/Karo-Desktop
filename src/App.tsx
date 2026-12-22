@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
+import { api } from './api/client'
+import { NavKey, Sidebar } from './components/Sidebar'
+import { ToastMessage, ToastStack } from './components/Toast'
+import { BrainPage } from './pages/BrainPage'
+import { PalacePage } from './pages/PalacePage'
+import { SettingsPage } from './pages/SettingsPage'
+import { SolvePage } from './pages/SolvePage'
+import { TimerPage } from './pages/TimerPage'
+import { TwinPage } from './pages/TwinPage'
+import type { UserAccount } from './types/api'
+
+const FALLBACK_SETTINGS: DesktopSettings = {
+  llmApiKey: '',
+  llmBaseUrl: 'https://api.deepseek.com/v1',
+  llmModel: 'deepseek-chat',
+  visionApiKey: '',
+  visionBaseUrl: '',
+  visionModel: '',
+  aiDailyQuota: 200,
+  ocrDailyQuota: 50,
+  autoLoginPhone: '13800000001',
+  theme: 'dark',
+}
+
+export function App() {
+  const [nav, setNav] = useState<NavKey>('timer')
+  const [ready, setReady] = useState(false)
+  const [bootError, setBootError] = useState<string | null>(null)
+
+  const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus | null>(null)
+  const [settings, setSettings] = useState<DesktopSettings>(FALLBACK_SETTINGS)
+  const [user, setUser] = useState<UserAccount | null>(null)
+  const [activeTimerBadge, setActiveTimerBadge] = useState<string | null>(null)
+  const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
+    const id = Date.now() + Math.random()
+    setToasts((prev) => [...prev, { id, text, type }])
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 3400)
+  }, [])
+
+  const bootstrap = useCallback(async () => {
+    setBootError(null)
+    try {
+      let currentSettings = FALLBACK_SETTINGS
+      let status: SidecarStatus | null = null
+
+      if (window.karoDesktop) {
+        currentSettings = await window.karoDesktop.getSettings()
+        status = await window.karoDesktop.getStatus()
+        if (status?.apiBaseUrl) {
+          api.setBaseUrl(status.apiBaseUrl)
+        }
+      } else {
+        api.setBaseUrl('http://127.0.0.1:15080/api/v1')
+      }
+
+      setSettings(currentSettings)
+      setSidecarStatus(status)
+      document.documentElement.setAttribute('data-theme', currentSettings.theme)
+
+      api.setAutoLoginPhone(currentSettings.autoLoginPhone)
+      await api.ensureAuthenticated()
+      const me = await api.getMe()
+      setUser(me)
+      setReady(true)
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : '初始化本地服务失败')
+    }
+  }, [])
+
+  useEffect(() => {
+    void bootstrap()
+  }, [bootstrap])
+
+  async function handleSaveSettings(partial: Partial<DesktopSettings>, restart = true) {
+    if (window.karoDesktop) {
+      const res = await window.karoDesktop.saveSettings(partial, restart)
+      setSettings(res.settings)
+      setSidecarStatus(res.status)
+      document.documentElement.setAttribute('data-theme', res.settings.theme)
+      if (res.status?.apiBaseUrl) {
+        api.setBaseUrl(res.status.apiBaseUrl)
+      }
+      if (restart) {
+        await api.ensureAuthenticated()
+      }
+    } else {
+      const next = { ...settings, ...partial }
+      setSettings(next)
+      document.documentElement.setAttribute('data-theme', next.theme)
+    }
+  }
+
+  async function handleRestartBackend() {
+    if (!window.karoDesktop) return
+    const status = await window.karoDesktop.restartBackend()
+    setSidecarStatus(status)
+    if (status?.apiBaseUrl) {
+      api.setBaseUrl(status.apiBaseUrl)
+    }
+    await api.ensureAuthenticated()
+    pushToast('本地后端已重启就绪', 'success')
+  }
+
+  function handleToggleTheme() {
+    const nextTheme = settings.theme === 'dark' ? 'light' : 'dark'
+    void handleSaveSettings({ theme: nextTheme }, false)
+  }
+
+  if (!ready) {
+    return (
+      <div
+        className="app-shell"
+        style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}
+      >
+        <div className="brand-orb" style={{ width: 56, height: 56, fontSize: 24, borderRadius: 18 }}>
+          K
+        </div>
+        <h2 style={{ margin: 0 }}>正在启动 Karo 个人学习引擎...</h2>
+        <div className="muted">
+          {bootError ? `启动异常：${bootError}` : '正在连接内置本地 Flask + SQLite 并自动完成登录'}
+        </div>
+        {bootError && (
+          <button className="btn btn-primary" onClick={() => void bootstrap()}>
+            重试连接
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        active={nav}
+        onSelect={setNav}
+        backendOnline={sidecarStatus ? sidecarStatus.running : true}
+        backendPort={sidecarStatus?.port ?? 15080}
+        userNickname={user?.nickname || ''}
+        activeTimerBadge={activeTimerBadge}
+        theme={settings.theme}
+        onToggleTheme={handleToggleTheme}
+      />
+
+      <main className="main-area">
+        {nav === 'timer' && (
+          <TimerPage onToast={pushToast} onActiveBadgeChange={setActiveTimerBadge} />
+        )}
+        {nav === 'twin' && <TwinPage onToast={pushToast} />}
+        {nav === 'brain' && <BrainPage onToast={pushToast} />}
+        {nav === 'solve' && <SolvePage onToast={pushToast} />}
+        {nav === 'palace' && <PalacePage onToast={pushToast} />}
+        {nav === 'settings' && (
+          <SettingsPage
+            onToast={pushToast}
+            sidecarStatus={sidecarStatus}
+            desktopSettings={settings}
+            onSaveDesktopSettings={handleSaveSettings}
+            onRestartBackend={handleRestartBackend}
+            onUserUpdated={setUser}
+          />
+        )}
+      </main>
+
+      <ToastStack items={toasts} />
+    </div>
+  )
+}

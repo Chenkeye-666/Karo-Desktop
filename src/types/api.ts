@@ -1,0 +1,302 @@
+export interface ApiMeta {
+  server_time: string
+  request_id?: string
+}
+
+export interface ApiErrorBody {
+  code: string
+  message: string
+}
+
+export interface UserAccount {
+  id: number
+  phone: string
+  nickname: string
+  avatar_url: string
+  grade: string
+  major: string
+  goal: string
+  status?: string
+  created_at?: string
+  last_login_at?: string | null
+}
+
+export interface UserProfile {
+  tags?: {
+    personality?: string[]
+    habits?: string[]
+    aesthetic?: string[]
+    weakness?: string[]
+    emotion_tendency?: string[]
+  }
+  structured?: Record<string, Record<string, unknown>>
+  derived_tags?: string[]
+  questionnaire_version?: string
+  completed_at?: string | null
+  privacy?: {
+    show_online: boolean
+    personalized_rec: boolean
+    push_enabled: boolean
+  }
+  // 兼容顶层平铺字段
+  personality?: string[]
+  habits?: string[]
+  aesthetic?: string[]
+  weakness?: string[]
+  emotion_tendency?: string[]
+  show_online?: boolean
+  personalized_rec?: boolean
+  push_enabled?: boolean
+}
+
+export interface LoginDevice {
+  id: number
+  device_id: string
+  platform: string
+  last_active_at: string | null
+  created_at?: string | null
+  revoked_at?: string | null
+}
+
+export interface DataRequestItem {
+  id: number
+  request_type: 'export' | 'delete'
+  status: string
+  reason?: string
+  cooling_until?: string | null
+  completed_at?: string | null
+  created_at: string
+  result_summary?: Record<string, unknown> | null
+}
+
+// Timer
+export type TimerMode = 'pomodoro' | 'focus' | 'countdown'
+export type TimerStatus = 'ongoing' | 'paused' | 'completed' | 'aborted'
+
+export interface TimerSession {
+  id: number
+  user_id: number
+  mode: TimerMode
+  planned_sec: number | null
+  subject_tag: string | null
+  status: TimerStatus
+  start_at: string
+  end_at: string | null
+  target_end_at: string | null
+  paused_at: string | null
+  paused_sec: number
+  duration_sec: number | null
+  interrupted: boolean
+  cutoff_by_max_duration: boolean
+  interrupt_count: number
+  elapsed_sec?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface TimerCheckin {
+  checkin_date: string
+  streak: number
+  total_days: number
+}
+
+export interface TimerStats {
+  today_duration_sec: number
+  week_duration_sec: number
+  session_count: number
+  valid_session_count: number
+  streak: number
+  total_checkin_days: number
+}
+
+export interface TimerMonthStats {
+  month_duration_sec: number
+  session_count: number
+  valid_session_count: number
+  month_checkin_days: number
+}
+
+// Twin
+export interface TwinProfile {
+  avatar_id: 'a1' | 'a2' | 'a3'
+  avatar_label?: string
+  intimacy: number
+  level?: number
+  level_title?: string
+  emotion?: string
+  personality?: string[]
+  weakness?: string[]
+  catchphrases?: string[]
+}
+
+export interface TwinMood {
+  emotion: string
+  label: string
+  mood_today: string
+  tone: string
+  tone_guidance: string
+  reduce_push: boolean
+  updated_at: string | null
+}
+
+export interface TwinMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  emotion?: string | null
+  created_at: string
+}
+
+export interface TwinMemoryItem {
+  id: number
+  memory_type: 'weakness' | 'goal' | 'habit' | 'emotion' | 'fact'
+  content: string
+  score?: number
+  source_message_id?: number | null
+  created_at: string
+  updated_at?: string
+}
+
+export interface TwinProactiveItem {
+  id: number
+  scene: string
+  title: string
+  content: string
+  status: string
+  created_at: string
+}
+
+// Brain
+export interface BrainFile {
+  id: number
+  filename: string
+  file_type: 'pdf' | 'image' | 'word' | 'txt'
+  size_bytes: number
+  subject_tag: string
+  parse_status: 'parsing' | 'ok' | 'failed'
+  summary: string
+  chunk_count?: number
+  chunks?: Array<{ seq: number; content: string }>
+  created_at: string
+}
+
+export interface BrainNote {
+  id: number
+  title: string
+  content_md?: string
+  summary?: string
+  tags: string[]
+  version: number
+  created_at?: string
+  updated_at: string
+}
+
+export interface BrainDiary {
+  id: number
+  entry_date: string
+  mood: string
+  content: string
+  created_at: string
+}
+
+export interface BrainCitation {
+  source_type: 'file' | 'note'
+  source_id: number
+  title: string
+  seq: number
+  snippet: string
+}
+
+export interface BrainFlashcard {
+  id: number
+  front: string
+  back: string
+  source_type: 'manual' | 'file' | 'note'
+  source_id: number | null
+  subject_tag: string
+  ease_factor: number
+  interval_days: number
+  repetitions: number
+  due_at: string
+  last_reviewed_at: string | null
+  created_at: string
+}
+
+// Solve
+export interface SolveOcrResult {
+  question_text: string
+  image_url?: string
+  uncertain_segments: string[]
+}
+
+export interface SolveSessionDetail {
+  id: number
+  subject_tag: string
+  source: 'photo' | 'manual'
+  question_text: string
+  image_url?: string
+  solution_steps: string[]
+  final_answer: string
+  knowledge_tags: string[]
+  needs_review: boolean
+  created_at: string
+}
+
+export interface WrongQuestion {
+  id: number
+  session_id: number | null
+  question_text: string
+  subject_tag: string
+  answer: string
+  knowledge_tags: string[]
+  wrong_reason: string
+  review_status: 'new' | 'reviewed' | 'mastered'
+  reviewed_at: string | null
+  created_at: string
+}
+
+// Palace
+export type PalaceItemType = 'bookshelf' | 'desk' | 'box' | 'frame' | 'plant' | 'lamp'
+export type PalaceLinkType = 'none' | 'file' | 'note' | 'wrong'
+
+export interface PalaceRoom {
+  id: number
+  theme: string
+  grid_w: number
+  grid_h: number
+}
+
+export interface PalaceItem {
+  id: number
+  room_id: number
+  item_type: PalaceItemType
+  skin_id: string
+  grid_x: number
+  grid_y: number
+  z_index: number
+  link_type: PalaceLinkType
+  link_id: number | null
+  name: string
+  is_reward: boolean
+  review_count: number
+  last_review_at: string | null
+}
+
+export interface PalaceReviewResult {
+  item_id: number
+  title: string
+  content: string
+  review_count: number
+  last_review_at: string
+}
+
+// LOS
+export interface LosProfile {
+  focus_summary?: Record<string, unknown>
+  weakness_summary?: Record<string, unknown>
+  emotion_summary?: Record<string, unknown>
+  review_summary?: Record<string, unknown>
+  last_event_id?: number | null
+  rebuilt_at?: string | null
+  updated_at?: string | null
+}
