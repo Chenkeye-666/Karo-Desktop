@@ -47,12 +47,66 @@ function currentMonthStr(): string {
 
 const QUICK_MINUTES = [25, 45, 60, 90]
 
+function toTimeInputValue(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+function defaultCountdownTime(): string {
+  return toTimeInputValue(new Date(Date.now() + 90 * 60_000))
+}
+
+function resolveCountdownTarget(timeStr: string, baseNow: Date): {
+  target: Date
+  diffSec: number
+  isTomorrow: boolean
+  valid: boolean
+  error: string | null
+} {
+  const match = /^(\d{2}):(\d{2})$/.exec(timeStr.trim())
+  if (!match) {
+    return { target: baseNow, diffSec: 0, isTomorrow: false, valid: false, error: '请选择有效截止时间' }
+  }
+  const hh = Number(match[1])
+  const mm = Number(match[2])
+  const candidate = new Date(baseNow.getTime())
+  candidate.setHours(hh, mm, 0, 0)
+
+  let isTomorrow = false
+  if (candidate.getTime() <= baseNow.getTime() + 30_000) {
+    candidate.setDate(candidate.getDate() + 1)
+    isTomorrow = true
+  }
+
+  let diffSec = Math.floor((candidate.getTime() - baseNow.getTime()) / 1000)
+  // 贴近 12 小时边界时预留 10 秒安全裕度，防止真机/系统时钟漂移触发 422
+  const maxSec = 12 * 3600 - 10
+  if (diffSec > maxSec) {
+    return {
+      target: candidate,
+      diffSec,
+      isTomorrow,
+      valid: false,
+      error: '倒计时跨度不能超过 12 小时',
+    }
+  }
+  if (diffSec < 60) {
+    return {
+      target: candidate,
+      diffSec,
+      isTomorrow,
+      valid: false,
+      error: '截止时刻需至少晚于当前 1 分钟',
+    }
+  }
+  return { target: candidate, diffSec, isTomorrow, valid: true, error: null }
+}
+
 export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
   const [active, setActive] = useState<TimerSession | null>(null)
   const [mode, setMode] = useState<TimerMode>('pomodoro')
   const [subject, setSubject] = useState<string>('数学')
   const [pomodoroMin, setPomodoroMin] = useState(25)
-  const [countdownMin, setCountdownMin] = useState(45)
+  const [countdownTime, setCountdownTime] = useState<string>(defaultCountdownTime)
 
   const [stats, setStats] = useState<TimerStats | null>(null)
   const [monthStats, setMonthStats] = useState<TimerMonthStats | null>(null)
@@ -90,10 +144,14 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
   }, [refreshAll])
 
   useEffect(() => {
-    if (!active || active.status !== 'ongoing') return
-    const t = setInterval(() => setNowTick(Date.now()), 1000)
+    const intervalMs = active && active.status === 'ongoing' ? 1000 : 15_000
+    const t = setInterval(() => setNowTick(Date.now()), intervalMs)
     return () => clearInterval(t)
   }, [active])
+
+  const countdownPreview = useMemo(() => {
+    return resolveCountdownTarget(countdownTime, new Date(nowTick))
+  }, [countdownTime, nowTick])
 
   const timing = useMemo(() => {
     if (!active) return { elapsed: 0, remaining: null as number | null, progress: 0 }
@@ -157,9 +215,13 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       if (mode === 'pomodoro') {
         payload.planned_sec = pomodoroMin * 60
       } else if (mode === 'countdown') {
-        const safeMin = Math.min(719, Math.max(1, countdownMin))
-        const target = new Date(api.getSyncedNow().getTime() + safeMin * 60_000 - 5_000)
-        payload.target_end_at = target.toISOString()
+        const resolved = resolveCountdownTarget(countdownTime, api.getSyncedNow())
+        if (!resolved.valid) {
+          onToast(resolved.error || '截止时间不合法', 'error')
+          setBusy(false)
+          return
+        }
+        payload.target_end_at = resolved.target.toISOString()
       }
 
       const res = await api.startTimer(payload)
@@ -229,18 +291,42 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
     }
   }
 
+  function applyCountdownPreset(kind: 'nextHour' | number) {
+    const base = api.getSyncedNow()
+    if (kind === 'nextHour') {
+      const next = new Date(base.getTime())
+      next.setMinutes(0, 0, 0)
+      next.setHours(next.getHours() + 1)
+      if (next.getTime() - base.getTime() < 5 * 60_000) {
+        next.setHours(next.getHours() + 1)
+      }
+      setCountdownTime(toTimeInputValue(next))
+    } else {
+      setCountdownTime(toTimeInputValue(new Date(base.getTime() + kind * 60_000)))
+    }
+    setNowTick(Date.now())
+  }
+
   const displayTime = active
     ? formatClock(timing.remaining !== null ? timing.remaining : timing.elapsed)
     : mode === 'pomodoro'
       ? formatClock(pomodoroMin * 60)
       : mode === 'countdown'
-        ? formatClock(countdownMin * 60)
+        ? countdownPreview.valid
+          ? formatClock(countdownPreview.diffSec)
+          : '--:--'
         : '00:00'
 
   // SVG 环形刻度表盘参数
   const radius = 104
   const circumference = 2 * Math.PI * radius
-  const visualProgress = active ? timing.progress : mode === 'focus' ? 0 : (pomodoroMin / 120) * 0.25
+  const visualProgress = active
+    ? timing.progress
+    : mode === 'pomodoro'
+      ? (pomodoroMin / 120) * 0.25
+      : mode === 'countdown' && countdownPreview.valid
+        ? Math.min(1, countdownPreview.diffSec / (12 * 3600))
+        : 0
   const dashOffset = circumference * (1 - visualProgress)
 
   return (
@@ -347,7 +433,15 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                 </div>
                 <div className="dial-digits" style={{ marginTop: 4 }}>{displayTime}</div>
                 <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-                  {active ? `已专注 ${formatDurationHuman(timing.elapsed)}` : `当前科目：${subject}`}
+                  {active
+                    ? active.mode === 'countdown' && active.target_end_at
+                      ? `截止 ${toTimeInputValue(new Date(active.target_end_at))} · 到点硬结算`
+                      : `已专注 ${formatDurationHuman(timing.elapsed)}`
+                    : mode === 'countdown'
+                      ? countdownPreview.valid
+                        ? `${countdownPreview.isTomorrow ? '明日 ' : '今日 '}${countdownTime} 准时停笔`
+                        : countdownPreview.error || '请选择截止时刻'
+                      : `当前科目：${subject}`}
                 </div>
               </div>
             </div>
@@ -362,39 +456,69 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                   ))}
                 </div>
 
-                {(mode === 'pomodoro' || mode === 'countdown') && (
+                {mode === 'pomodoro' && (
                   <div className="col" style={{ width: '100%', maxWidth: 420, gap: 8 }}>
                     <div className="between">
                       <div className="chips">
-                        {QUICK_MINUTES.map((m) => {
-                          const current = mode === 'pomodoro' ? pomodoroMin : countdownMin
-                          return (
-                            <button
-                              key={m}
-                              className={`chip ${current === m ? 'selected' : ''}`}
-                              onClick={() => (mode === 'pomodoro' ? setPomodoroMin(m) : setCountdownMin(m))}
-                            >
-                              {m} min
-                            </button>
-                          )
-                        })}
+                        {QUICK_MINUTES.map((m) => (
+                          <button
+                            key={m}
+                            className={`chip ${pomodoroMin === m ? 'selected' : ''}`}
+                            onClick={() => setPomodoroMin(m)}
+                          >
+                            {m} min
+                          </button>
+                        ))}
                       </div>
                       <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--accent)' }}>
-                        {mode === 'pomodoro' ? pomodoroMin : countdownMin} min
+                        {pomodoroMin} min
                       </span>
                     </div>
                     <input
                       type="range"
                       min={5}
-                      max={mode === 'pomodoro' ? 120 : 360}
+                      max={120}
                       step={5}
-                      value={mode === 'pomodoro' ? pomodoroMin : countdownMin}
-                      onChange={(e) =>
-                        mode === 'pomodoro'
-                          ? setPomodoroMin(Number(e.target.value))
-                          : setCountdownMin(Number(e.target.value))
-                      }
+                      value={pomodoroMin}
+                      onChange={(e) => setPomodoroMin(Number(e.target.value))}
                     />
+                    <div className="muted" style={{ textAlign: 'center', fontSize: 11.5 }}>
+                      按净专注时长计算，中途暂停会顺延结束时间
+                    </div>
+                  </div>
+                )}
+
+                {mode === 'countdown' && (
+                  <div className="col" style={{ width: '100%', maxWidth: 440, gap: 10 }}>
+                    <div className="card-subtle between" style={{ padding: '10px 14px' }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>设定截止时刻（硬交卷）</div>
+                        <div className="muted" style={{ fontSize: 11.5 }}>
+                          暂停不顺延，到点服务端自动结算 · 最长 12 小时
+                        </div>
+                      </div>
+                      <input
+                        type="time"
+                        className="input"
+                        style={{ width: 120, fontFamily: 'var(--font-mono)', fontWeight: 700, textAlign: 'center' }}
+                        value={countdownTime}
+                        onChange={(e) => {
+                          setCountdownTime(e.target.value)
+                          setNowTick(Date.now())
+                        }}
+                      />
+                    </div>
+                    <div className="chips" style={{ justifyContent: 'center' }}>
+                      <button className="chip" onClick={() => applyCountdownPreset('nextHour')}>到下一整点</button>
+                      <button className="chip" onClick={() => applyCountdownPreset(90)}>模考 90m</button>
+                      <button className="chip" onClick={() => applyCountdownPreset(120)}>模考 120m</button>
+                      <button className="chip" onClick={() => applyCountdownPreset(180)}>模考 180m</button>
+                    </div>
+                    {!countdownPreview.valid && (
+                      <div className="badge badge-danger" style={{ justifyContent: 'center' }}>
+                        {countdownPreview.error}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -414,11 +538,16 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
 
                 <button
                   className="btn btn-primary"
-                  disabled={busy}
+                  disabled={busy || (mode === 'countdown' && !countdownPreview.valid)}
                   onClick={() => void handleStart()}
                   style={{ width: '100%', maxWidth: 300, padding: '12px 24px', fontSize: 15, borderRadius: 12 }}
                 >
-                  <Play size={16} fill="currentColor" /> 开启这一轮专注
+                  <Play size={16} fill="currentColor" />
+                  {mode === 'countdown'
+                    ? `开始倒计时（至 ${countdownTime}）`
+                    : mode === 'focus'
+                      ? '开启自由专注'
+                      : '开启这一轮番茄钟'}
                 </button>
               </>
             ) : (
