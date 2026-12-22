@@ -513,17 +513,26 @@ export function SettingsPage({
 
             <div className="card-title" style={{ marginTop: 10 }}>登录设备管理（{devices.length}）</div>
             <div className="col" style={{ gap: 8 }}>
-              {devices.map((d) => (
-                <div key={d.id} className="between" style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)' }}>
-                  <div>
-                    <strong>{d.device_id}</strong> <span className="badge">{d.platform || 'unknown'}</span>
-                    <div className="muted">活跃：{d.last_active_at ? new Date(d.last_active_at).toLocaleString() : '—'}</div>
+              {devices.map((d) => {
+                const isCurrent = d.device_id === api.getCurrentDeviceId()
+                return (
+                  <div key={d.id} className="between" style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)' }}>
+                    <div>
+                      <strong>{d.device_id}</strong> <span className="badge">{d.platform || 'unknown'}</span>
+                      {isCurrent && <span className="badge badge-success" style={{ marginLeft: 6 }}>当前设备</span>}
+                      <div className="muted">活跃：{d.last_active_at ? new Date(d.last_active_at).toLocaleString() : '—'}</div>
+                    </div>
+                    <button
+                      className="btn btn-sm btn-danger"
+                      disabled={isCurrent}
+                      title={isCurrent ? '当前使用中的桌面端设备不可下线' : '下线该设备'}
+                      onClick={() => void handleRevokeDevice(d.id)}
+                    >
+                      <Trash2 size={12} /> {isCurrent ? '使用中' : '下线'}
+                    </button>
                   </div>
-                  <button className="btn btn-sm btn-danger" onClick={() => void handleRevokeDevice(d.id)}>
-                    <Trash2 size={12} /> 下线
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 
@@ -561,6 +570,11 @@ export function SettingsPage({
                   <span>
                     <span className="badge" style={{ marginRight: 6 }}>{r.request_type}</span>
                     {r.status}
+                    {r.scheduled_at && (
+                      <span className="muted" style={{ marginLeft: 8 }}>
+                        预计执行：{new Date(r.scheduled_at).toLocaleString()}
+                      </span>
+                    )}
                   </span>
                   <span className="muted">{new Date(r.created_at).toLocaleString()}</span>
                 </div>

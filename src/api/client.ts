@@ -92,6 +92,10 @@ class KaroApiClient {
     }
   }
 
+  public getCurrentDeviceId(): string {
+    return getDeviceId()
+  }
+
   public getToken(): string {
     return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
   }
@@ -398,12 +402,12 @@ class KaroApiClient {
     )
   }
   requestAccountDelete(confirmText: string, reason = '') {
-    return this.requestRaw<{ request: DataRequestItem }>('POST', '/account/delete-request', {
+    return this.requestRaw<DataRequestItem>('POST', '/account/delete-request', {
       body: { confirm_text: confirmText, reason },
     })
   }
   cancelAccountDelete(reason = '') {
-    return this.requestRaw<{ request: DataRequestItem }>('POST', '/account/delete-request/cancel', {
+    return this.requestRaw<DataRequestItem>('POST', '/account/delete-request/cancel', {
       body: { reason },
     })
   }
@@ -611,16 +615,23 @@ class KaroApiClient {
   getSolveSession(id: number) {
     return this.requestRaw<SolveSessionDetail>('GET', `/solve/sessions/${id}`)
   }
-  createWrong(sessionId: number, wrongReason = '') {
-    return this.requestRaw<WrongQuestion>('POST', '/solve/wrongs', {
+  async createWrong(sessionId: number, wrongReason = ''): Promise<WrongQuestion> {
+    const res = await this.requestRaw<{ wrong: WrongQuestion }>('POST', '/solve/wrongs', {
       body: wrongReason ? { session_id: sessionId, wrong_reason: wrongReason } : { session_id: sessionId },
     })
+    return res.wrong
   }
   listWrongs(params?: { subject_tag?: string; review_status?: string }) {
     return this.requestRaw<{ items: WrongQuestion[] }>('GET', '/solve/wrongs', { query: params })
   }
-  updateWrong(id: number, payload: { wrong_reason?: string; review_status?: 'new' | 'reviewed' | 'mastered' }) {
-    return this.requestRaw<WrongQuestion>('PATCH', `/solve/wrongs/${id}`, { body: payload })
+  async updateWrong(
+    id: number,
+    payload: { wrong_reason?: string; review_status?: 'new' | 'reviewed' | 'mastered' }
+  ): Promise<WrongQuestion> {
+    const res = await this.requestRaw<{ wrong: WrongQuestion }>('PATCH', `/solve/wrongs/${id}`, {
+      body: payload,
+    })
+    return res.wrong
   }
   deleteWrong(id: number) {
     return this.requestRaw<Record<string, never>>('DELETE', `/solve/wrongs/${id}`)

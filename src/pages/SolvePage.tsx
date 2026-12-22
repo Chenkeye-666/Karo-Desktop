@@ -15,9 +15,10 @@ import type { SolveSessionDetail, WrongQuestion } from '../types/api'
 
 interface SolvePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
+  isActive?: boolean
 }
 
-export function SolvePage({ onToast }: SolvePageProps) {
+export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
   const [tab, setTab] = useState<'solve' | 'wrongs'>('solve')
 
   // Solve state
@@ -58,7 +59,7 @@ export function SolvePage({ onToast }: SolvePageProps) {
     void loadWrongs()
   }, [loadWrongs])
 
-  async function handleOcrFile(file: File | undefined) {
+  const handleOcrFile = useCallback(async (file: File | undefined) => {
     if (!file) return
     setOcrBusy(true)
     try {
@@ -74,7 +75,26 @@ export function SolvePage({ onToast }: SolvePageProps) {
       setOcrBusy(false)
       if (imgInputRef.current) imgInputRef.current.value = ''
     }
-  }
+  }, [onToast, subject])
+
+  // 窗口级监听 Ctrl+V 粘贴截图（仅在解题页激活时生效，不拦截纯文本粘贴）
+  useEffect(() => {
+    if (!isActive || tab !== 'solve') return
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      const imgItem = Array.from(items).find((i) => i.type.startsWith('image/'))
+      if (imgItem) {
+        const f = imgItem.getAsFile()
+        if (f) {
+          e.preventDefault()
+          void handleOcrFile(f)
+        }
+      }
+    }
+    window.addEventListener('paste', onWindowPaste)
+    return () => window.removeEventListener('paste', onWindowPaste)
+  }, [isActive, tab, handleOcrFile])
 
   async function handleSolve() {
     const q = questionText.trim()
@@ -190,17 +210,7 @@ export function SolvePage({ onToast }: SolvePageProps) {
       {tab === 'solve' && (
         <div style={{ display: 'grid', gridTemplateColumns: '420px 1fr', gap: 16, flex: 1, minHeight: 0 }}>
           {/* 左侧输入与识题 */}
-          <div
-            className="card col"
-            style={{ minHeight: 0 }}
-            onPaste={(e) => {
-              const imgItem = Array.from(e.clipboardData.items).find((i) => i.type.startsWith('image/'))
-              if (imgItem) {
-                const f = imgItem.getAsFile()
-                if (f) void handleOcrFile(f)
-              }
-            }}
-          >
+          <div className="card col" style={{ minHeight: 0 }}>
             <div className="between">
               <strong style={{ fontSize: 14 }}>题目输入（支持直接 Ctrl+V 粘贴截图）</strong>
               <select
@@ -247,8 +257,13 @@ export function SolvePage({ onToast }: SolvePageProps) {
               placeholder="输入或粘贴题干，支持数学公式如：求极限 $\lim_{x \to 0} \frac{\sin x - x}{x^3}$ ..."
               value={questionText}
               onChange={(e) => {
-                setQuestionText(e.target.value)
-                if (source !== 'photo') setSource('manual')
+                const next = e.target.value
+                setQuestionText(next)
+                if (!next.trim()) {
+                  setImageUrl(undefined)
+                  setUncertain([])
+                  setSource('manual')
+                }
               }}
             />
 

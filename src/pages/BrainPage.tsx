@@ -26,13 +26,15 @@ import type {
 
 interface BrainPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
+  isActive?: boolean
 }
 
 type BrainTab = 'files' | 'notes' | 'rag' | 'flashcards' | 'diaries'
 
 const ALLOWED_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
-export function BrainPage({ onToast }: BrainPageProps) {
+export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [tab, setTab] = useState<BrainTab>('notes')
 
   // Files state
@@ -47,10 +49,12 @@ export function BrainPage({ onToast }: BrainPageProps) {
   // Notes state
   const [notes, setNotes] = useState<BrainNote[]>([])
   const [noteKeyword, setNoteKeyword] = useState('')
+  const [debouncedNoteKeyword, setDebouncedNoteKeyword] = useState('')
   const [activeNote, setActiveNote] = useState<BrainNote | null>(null)
   const [noteTitle, setNoteTitle] = useState('')
   const [noteContent, setNoteContent] = useState('')
   const [noteTagsInput, setNoteTagsInput] = useState('')
+  const [noteDirty, setNoteDirty] = useState(false)
   const [savingNote, setSavingNote] = useState(false)
 
   // RAG state
@@ -76,6 +80,11 @@ export function BrainPage({ onToast }: BrainPageProps) {
   const [diaryMood, setDiaryMood] = useState('充实')
   const [diaryContent, setDiaryContent] = useState('')
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedNoteKeyword(noteKeyword.trim()), 300)
+    return () => clearTimeout(t)
+  }, [noteKeyword])
+
   const loadFiles = useCallback(async () => {
     const res = await api.listBrainFiles({
       subject_tag: fileFilterSubject || undefined,
@@ -87,12 +96,12 @@ export function BrainPage({ onToast }: BrainPageProps) {
 
   const loadNotes = useCallback(async () => {
     const res = await api.listBrainNotes({
-      keyword: noteKeyword.trim() || undefined,
+      keyword: debouncedNoteKeyword || undefined,
       page: 1,
       page_size: 50,
     })
     setNotes(res.items || [])
-  }, [noteKeyword])
+  }, [debouncedNoteKeyword])
 
   const loadFlashcards = useCallback(async () => {
     const res = await api.listFlashcards({ due_only: dueOnly, page: 1, page_size: 50 })
@@ -106,11 +115,20 @@ export function BrainPage({ onToast }: BrainPageProps) {
   }, [])
 
   useEffect(() => {
-    void loadFiles().catch(() => undefined)
-    void loadNotes().catch(() => undefined)
-    void loadFlashcards().catch(() => undefined)
-    void loadDiaries().catch(() => undefined)
-  }, [loadFiles, loadNotes, loadFlashcards, loadDiaries])
+    void loadFiles().catch((err) => onToast(err instanceof Error ? err.message : '加载资料失败', 'error'))
+  }, [loadFiles, onToast])
+
+  useEffect(() => {
+    void loadNotes().catch((err) => onToast(err instanceof Error ? err.message : '加载笔记失败', 'error'))
+  }, [loadNotes, onToast])
+
+  useEffect(() => {
+    void loadFlashcards().catch((err) => onToast(err instanceof Error ? err.message : '加载闪卡失败', 'error'))
+  }, [loadFlashcards, onToast])
+
+  useEffect(() => {
+    void loadDiaries().catch((err) => onToast(err instanceof Error ? err.message : '加载日记失败', 'error'))
+  }, [loadDiaries, onToast])
 
   // 自动轮询 parsing 中的文件
   useEffect(() => {
@@ -135,8 +153,12 @@ export function BrainPage({ onToast }: BrainPageProps) {
           onToast(`不支持的文件格式：${file.name}`, 'error')
           continue
         }
+        if (file.size > MAX_UPLOAD_BYTES) {
+          onToast(`文件《${file.name}》超过 20MB 上限，已跳过`, 'error')
+          continue
+        }
         const created = await api.uploadBrainFile(file, fileSubject)
-        onToast(`已上传《${created.filename}》，正在后台解析切片`, 'success')
+        onToast(`已上传《${created.title}》，正在后台解析切片`, 'success')
       }
       await loadFiles()
     } catch (err) {
@@ -168,22 +190,30 @@ export function BrainPage({ onToast }: BrainPageProps) {
   }
 
   async function handleSelectNote(id: number) {
+    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定切换并放弃未保存内容吗？')) {
+      return
+    }
     try {
       const detail = await api.getBrainNote(id)
       setActiveNote(detail)
       setNoteTitle(detail.title)
       setNoteContent(detail.content_md || '')
       setNoteTagsInput((detail.tags || []).join(', '))
+      setNoteDirty(false)
     } catch (err) {
       onToast(err instanceof Error ? err.message : '读取笔记失败', 'error')
     }
   }
 
   function handleNewNote() {
+    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定新建并清空编辑区吗？')) {
+      return
+    }
     setActiveNote(null)
     setNoteTitle('')
     setNoteContent('')
     setNoteTagsInput('')
+    setNoteDirty(false)
   }
 
   async function handleSaveNote() {
@@ -208,10 +238,12 @@ export function BrainPage({ onToast }: BrainPageProps) {
           version: activeNote.version,
         })
         setActiveNote(updated)
+        setNoteDirty(false)
         onToast(`笔记已保存（v${updated.version}）`, 'success')
       } else {
         const created = await api.createBrainNote({ title, content_md, tags })
         setActiveNote(created)
+        setNoteDirty(false)
         onToast('新笔记已创建并切片入库', 'success')
       }
       await loadNotes()
@@ -225,6 +257,20 @@ export function BrainPage({ onToast }: BrainPageProps) {
       setSavingNote(false)
     }
   }
+
+  // Ctrl+S 快捷保存笔记
+  useEffect(() => {
+    if (!isActive || tab !== 'notes') return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        if (!savingNote) void handleSaveNote()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, tab, savingNote, activeNote, noteTitle, noteContent, noteTagsInput])
 
   async function handleDeleteNote(id: number) {
     try {
@@ -419,25 +465,34 @@ export function BrainPage({ onToast }: BrainPageProps) {
                 className="input"
                 placeholder="笔记标题（必填）"
                 value={noteTitle}
-                onChange={(e) => setNoteTitle(e.target.value)}
+                onChange={(e) => {
+                  setNoteTitle(e.target.value)
+                  setNoteDirty(true)
+                }}
                 style={{ fontWeight: 600 }}
               />
               <button className="btn btn-primary" disabled={savingNote} onClick={() => void handleSaveNote()}>
-                <Save size={14} /> {activeNote ? '保存更新' : '创建笔记'}
+                <Save size={14} /> {activeNote ? (noteDirty ? '保存* (Ctrl+S)' : '已保存') : '创建笔记'}
               </button>
             </div>
             <input
               className="input"
               placeholder="自由标签，用逗号或空格分隔（如：线代, 特征值, 易错）"
               value={noteTagsInput}
-              onChange={(e) => setNoteTagsInput(e.target.value)}
+              onChange={(e) => {
+                setNoteTagsInput(e.target.value)
+                setNoteDirty(true)
+              }}
             />
             <textarea
               className="textarea"
               style={{ flex: 1, minHeight: 0, fontFamily: 'Cascadia Code, Consolas, monospace' }}
               placeholder="支持 Markdown 与 LaTeX 数学公式（如 $E = mc^2$ 或 $$\int_0^1 x^2 dx$$）..."
               value={noteContent}
-              onChange={(e) => setNoteContent(e.target.value)}
+              onChange={(e) => {
+                setNoteContent(e.target.value)
+                setNoteDirty(true)
+              }}
             />
           </div>
 
@@ -532,7 +587,7 @@ export function BrainPage({ onToast }: BrainPageProps) {
                   >
                     <div style={{ minWidth: 0 }}>
                       <div className="row" style={{ gap: 8 }}>
-                        <strong>{f.filename}</strong>
+                        <strong>{f.title}</strong>
                         <span className="badge">{f.subject_tag || '未分类'}</span>
                         <span
                           className={`badge ${
@@ -547,7 +602,7 @@ export function BrainPage({ onToast }: BrainPageProps) {
                         </span>
                       </div>
                       <div className="muted" style={{ marginTop: 3 }}>
-                        {(f.size_bytes / 1024).toFixed(1)} KB · {f.summary || '等待生成摘要'}
+                        {f.file_type.toUpperCase()} · {new Date(f.created_at).toLocaleDateString()} · {f.summary || '等待生成摘要'}
                       </div>
                     </div>
                     <button
@@ -575,7 +630,7 @@ export function BrainPage({ onToast }: BrainPageProps) {
             ) : (
               <div className="col" style={{ flex: 1, overflowY: 'auto' }}>
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)' }}>
-                  <strong>{selectedFile.filename}</strong>
+                  <strong>{selectedFile.title}</strong>
                   <div className="muted" style={{ marginTop: 4 }}>{selectedFile.summary}</div>
                 </div>
                 {(selectedFile.chunks || []).map((c) => (

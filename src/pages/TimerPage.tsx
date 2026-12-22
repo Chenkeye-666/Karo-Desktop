@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Flame, Pause, Play, RefreshCw, Square, Timer as TimerIcon } from 'lucide-react'
 import { api } from '../api/client'
 import { SUBJECTS, SUBJECT_COLORS } from '../constants/subjects'
@@ -50,6 +50,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
 
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
+  const autoSettledIdRef = useRef<number | null>(null)
 
   const refreshAll = useCallback(async () => {
     try {
@@ -115,19 +116,21 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
     }
   }, [active, timing.elapsed, timing.remaining, onActiveBadgeChange])
 
-  // 番茄钟到点自动结算
+  // 番茄钟/倒计时到点自动结算（按 session.id 防重复触发死循环）
   useEffect(() => {
     if (
       active &&
       active.status === 'ongoing' &&
       (active.mode === 'pomodoro' || active.mode === 'countdown') &&
       timing.remaining === 0 &&
-      !busy
+      !busy &&
+      autoSettledIdRef.current !== active.id
     ) {
+      autoSettledIdRef.current = active.id
       void handleComplete()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timing.remaining, active?.id, active?.status])
+  }, [timing.remaining, active?.id, active?.status, busy])
 
   async function handleStart() {
     setBusy(true)

@@ -63,9 +63,11 @@ export interface DataRequestItem {
   request_type: 'export' | 'delete'
   status: string
   reason?: string
-  cooling_until?: string | null
+  scheduled_at?: string | null
   completed_at?: string | null
+  cancelled_at?: string | null
   created_at: string
+  updated_at?: string | null
   result_summary?: Record<string, unknown> | null
 }
 
@@ -169,13 +171,13 @@ export interface TwinProactiveItem {
 // Brain
 export interface BrainFile {
   id: number
-  filename: string
+  title: string
   file_type: 'pdf' | 'image' | 'word' | 'txt'
-  size_bytes: number
+  oss_url?: string
+  hash?: string
   subject_tag: string
   parse_status: 'parsing' | 'ok' | 'failed'
   summary: string
-  chunk_count?: number
   chunks?: Array<{ seq: number; content: string }>
   created_at: string
 }
@@ -218,8 +220,9 @@ export interface BrainFlashcard {
   interval_days: number
   repetitions: number
   due_at: string
-  last_reviewed_at: string | null
+  last_review_at: string | null
   created_at: string
+  updated_at?: string
 }
 
 // Solve

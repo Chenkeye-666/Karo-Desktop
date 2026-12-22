@@ -714,3 +714,25 @@ def test_update_wrong_empty_object_422(client, token, app, seeded):
     resp = client.patch(f"/api/v1/solve/wrongs/{w['id']}", json={}, headers=auth(token))
     assert resp.status_code == 422
     assert resp.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_ocr_vision_provider_parses_sections(client, token, app, seeded, monkeypatch):
+    """桌面端 OCR_PROVIDER=vision 调用 vision_extract 并正确解析【识别题干】与【存疑片段】。"""
+    monkeypatch.setenv("OCR_PROVIDER", "vision")
+    monkeypatch.setattr(
+        solve_service.ai_client,
+        "vision_extract",
+        lambda *args, **kwargs: "【识别题干】\n求极限 $\\lim_{x\\to 0}\\frac{\\sin x}{x}$\n【存疑片段】\n- 分母指数 [?] 不清晰\n",
+    )
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    resp = client.post(
+        "/api/v1/solve/ocr",
+        data={"subject_tag": "数学", "file": (io.BytesIO(png_bytes), "q.png")},
+        content_type="multipart/form-data",
+        headers=auth(token),
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert "\\lim_{x\\to 0}" in data["question_text"]
+    assert data["uncertain_segments"] == ["分母指数 [?] 不清晰"]
+    assert data["image_url"].startswith("/uploads/solve/")

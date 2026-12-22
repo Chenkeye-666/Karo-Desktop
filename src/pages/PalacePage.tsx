@@ -189,7 +189,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     linkType === 'note'
       ? notes.map((n) => ({ id: n.id, label: `[笔记] ${n.title}` }))
       : linkType === 'file'
-        ? files.map((f) => ({ id: f.id, label: `[资料] ${f.filename}` }))
+        ? files.map((f) => ({ id: f.id, label: `[资料] ${f.title}` }))
         : wrongs.map((w) => ({ id: w.id, label: `[错题] ${w.question_text.slice(0, 36)}` }))
 
   const gridW = room?.grid_w || 10
@@ -215,7 +215,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(480px, 600px) 1fr', gap: 18, flex: 1, minHeight: 0 }}>
         {/* 左侧 10x10 房间网格 */}
         <div className="card col" style={{ alignItems: 'center', overflowY: 'auto' }}>
-          <div className="between" style={{ width: '100%' }}>
+          <div className="col" style={{ width: '100%', gap: 8 }}>
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <span className="muted">待摆放：</span>
               {(Object.keys(ITEM_META) as PalaceItemType[]).map((t) => (
@@ -228,6 +228,13 @@ export function PalacePage({ onToast }: PalacePageProps) {
                 </button>
               ))}
             </div>
+            <input
+              className="input"
+              maxLength={64}
+              placeholder="可选：摆放前先给新物品命名（如：高数错题柜），再点击下方空位"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
           </div>
 
           {movingMode && (

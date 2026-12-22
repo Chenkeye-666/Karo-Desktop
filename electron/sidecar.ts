@@ -1,4 +1,4 @@
-import { spawn, ChildProcess } from 'node:child_process'
+import { execFile, spawn, ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
@@ -78,6 +78,28 @@ function httpGetOk(url: string, timeoutMs = 1500): Promise<boolean> {
   })
 }
 
+function killProcessTree(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      // Windows venv python.exe 是 launcher stub，会再派生真实 python 子进程；必须用 taskkill /T /F 杀整棵树
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {
+        resolve()
+      })
+      return
+    }
+    try {
+      process.kill(-pid, 'SIGTERM')
+    } catch {
+      try {
+        process.kill(pid, 'SIGTERM')
+      } catch {
+        // ignore
+      }
+    }
+    resolve()
+  })
+}
+
 export class FlaskSidecar {
   private proc: ChildProcess | null = null
   private port = 15080
@@ -136,9 +158,10 @@ export class FlaskSidecar {
 
     this.port = await findFreePort(15080)
     this.lastError = null
-    this.pushLog(`[sidecar] starting Flask on 127.0.0.1:${this.port} using ${this.pythonPath}`)
+    this.pushLog(`[sidecar] starting Flask on 127.0.0.1:${this.port}`)
 
     const sqliteUri = `sqlite:///${this.dbPath.replace(/\\/g, '/')}`
+    const hasVision = Boolean(settings.visionModel.trim() || settings.visionApiKey.trim())
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       APP_ENV: 'development',
@@ -156,6 +179,7 @@ export class FlaskSidecar {
       VISION_API_KEY: settings.visionApiKey.trim(),
       VISION_BASE_URL: settings.visionBaseUrl.trim(),
       VISION_MODEL: settings.visionModel.trim(),
+      OCR_PROVIDER: hasVision ? 'vision' : 'mock',
       AI_DAILY_QUOTA_PER_USER: String(Math.max(10, settings.aiDailyQuota || 200)),
       OCR_DAILY_QUOTA_PER_USER: String(Math.max(5, settings.ocrDailyQuota || 50)),
     }
@@ -164,6 +188,7 @@ export class FlaskSidecar {
       cwd: this.backendDir,
       env,
       windowsHide: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -213,29 +238,16 @@ export class FlaskSidecar {
   public async stop(): Promise<void> {
     const child = this.proc
     this.proc = null
-    if (!child || child.exitCode !== null) return
+    if (!child || child.exitCode !== null || !child.pid) return
 
+    const pid = child.pid
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          child.kill('SIGKILL')
-        } catch {
-          // ignore
-        }
-        resolve()
-      }, 3000)
-
+      const timer = setTimeout(() => resolve(), 3500)
       child.once('exit', () => {
         clearTimeout(timer)
         resolve()
       })
-
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        clearTimeout(timer)
-        resolve()
-      }
+      void killProcessTree(pid)
     })
   }
 }

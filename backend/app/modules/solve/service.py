@@ -301,12 +301,50 @@ def ocr(user_id, file_storage, payload):
     if ext in (".jpg", ".jpeg") and not raw_bytes.startswith(OCR_JPEG_MAGIC):
         raise ApiError("VALIDATION_ERROR", "无效的 JPEG 图片文件头", 422)
 
-    if solve_settings.ocr_provider() != "mock":
+    provider = solve_settings.ocr_provider()
+    if provider not in ("mock", "vision"):
         raise ApiError("NOT_IMPLEMENTED", "OCR 供应商尚未接入", 501)
 
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
     image_url = storage.save_bytes(user_id, filename, raw_bytes, namespace="solve")
 
-    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+    if provider == "vision":
+        mime = "image/png" if ext == ".png" else "image/jpeg"
+        ocr_prompt = (
+            "请准确识别图片中的题目文本与数学/化学公式（公式请用 LaTeX $...$ 或 $$...$$ 表示）。\n"
+            "严格按以下两段输出，看不清的地方用 [?] 标注，不要脑补：\n"
+            "【识别题干】\n<完整题干>\n"
+            "【存疑片段】\n<每行一条不确定的片段；若完全清晰则写“无”>"
+        )
+        try:
+            raw_ocr = ai_client.vision_extract(
+                raw_bytes,
+                mime_type=mime,
+                prompt=ocr_prompt,
+                system_prompt="你是精准的学科题目 OCR 识别助手，忠实还原题干与公式，不解题。",
+                user_id=user_id,
+                mock_reply=f"【识别题干】\n请核对或补充题干后点击求解\n【存疑片段】\n未配置视觉密钥，当前返回占位文本",
+            )
+        except ai_client.AIClientError as exc:
+            raise ApiError("STREAM_INTERRUPTED", str(exc) or "识图服务暂时不可用，请重试", 502) from None
+
+        q_text = raw_ocr.strip()
+        uncertain_list: list[str] = []
+        m_q = re.search(r"【识别题干】\s*([\s\S]*?)(?:【存疑片段】|$)", raw_ocr)
+        if m_q and m_q.group(1).strip():
+            q_text = m_q.group(1).strip()
+        m_u = re.search(r"【存疑片段】\s*([\s\S]*)$", raw_ocr)
+        if m_u:
+            for line in m_u.group(1).splitlines():
+                cleaned = line.strip(" -•*·\t")
+                if cleaned and cleaned not in ("无", "无。", "暂无", "None", "none"):
+                    uncertain_list.append(cleaned)
+        return {
+            "question_text": q_text,
+            "image_url": image_url,
+            "uncertain_segments": uncertain_list,
+        }
+
     label = f"【拍照识题占位 · {subject_tag}】" if subject_tag != SUBJECT_UNCATEGORIZED else "【拍照识题占位】"
     return {
         "question_text": f"{label}请核对或补充题干后点击求解",

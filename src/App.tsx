@@ -148,14 +148,22 @@ export function App() {
       />
 
       <main className="main-area">
-        {nav === 'timer' && (
+        <div className="tab-pane" style={{ display: nav === 'timer' ? 'flex' : 'none' }}>
           <TimerPage onToast={pushToast} onActiveBadgeChange={setActiveTimerBadge} />
-        )}
-        {nav === 'twin' && <TwinPage onToast={pushToast} />}
-        {nav === 'brain' && <BrainPage onToast={pushToast} />}
-        {nav === 'solve' && <SolvePage onToast={pushToast} />}
-        {nav === 'palace' && <PalacePage onToast={pushToast} />}
-        {nav === 'settings' && (
+        </div>
+        <div className="tab-pane" style={{ display: nav === 'twin' ? 'flex' : 'none' }}>
+          <TwinPage onToast={pushToast} />
+        </div>
+        <div className="tab-pane" style={{ display: nav === 'brain' ? 'flex' : 'none' }}>
+          <BrainPage onToast={pushToast} isActive={nav === 'brain'} />
+        </div>
+        <div className="tab-pane" style={{ display: nav === 'solve' ? 'flex' : 'none' }}>
+          <SolvePage onToast={pushToast} isActive={nav === 'solve'} />
+        </div>
+        <div className="tab-pane" style={{ display: nav === 'palace' ? 'flex' : 'none' }}>
+          <PalacePage onToast={pushToast} />
+        </div>
+        <div className="tab-pane" style={{ display: nav === 'settings' ? 'flex' : 'none' }}>
           <SettingsPage
             onToast={pushToast}
             sidecarStatus={sidecarStatus}
@@ -164,7 +172,7 @@ export function App() {
             onRestartBackend={handleRestartBackend}
             onUserUpdated={setUser}
           />
-        )}
+        </div>
       </main>
 
       <ToastStack items={toasts} />
