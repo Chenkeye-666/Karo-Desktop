@@ -118,12 +118,12 @@ export function App() {
         className="app-shell"
         style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}
       >
-        <div className="brand-orb" style={{ width: 56, height: 56, fontSize: 24, borderRadius: 18 }}>
+        <div className="brand-mark" style={{ width: 58, height: 58, fontSize: 28, borderRadius: 16 }}>
           K
         </div>
-        <h2 style={{ margin: 0 }}>正在启动 Karo 个人学习引擎...</h2>
+        <h2 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: 22 }}>正在唤醒 Karo 书斋引擎…</h2>
         <div className="muted">
-          {bootError ? `启动异常：${bootError}` : '正在连接内置本地 Flask + SQLite 并自动完成登录'}
+          {bootError ? `启动异常：${bootError}` : '连接内置本地 Flask + SQLite 并准备你的个人工作台'}
         </div>
         {bootError && (
           <button className="btn btn-primary" onClick={() => void bootstrap()}>

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, BookMarked, Heart, Search, Send, Sparkles, Square, Trash2 } from 'lucide-react'
+import avatarA1 from '../assets/avatar-a1.jpg'
+import avatarA2 from '../assets/avatar-a2.jpg'
+import avatarA3 from '../assets/avatar-a3.jpg'
 import { api } from '../api/client'
 import { MarkdownView } from '../components/MarkdownView'
 import type {
@@ -14,10 +17,16 @@ interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
-const AVATARS: Array<{ id: 'a1' | 'a2' | 'a3'; name: string; desc: string }> = [
-  { id: 'a1', name: '星屿 · 温和知性', desc: '沉稳鼓励、条理清晰' },
-  { id: 'a2', name: '曦光 · 元气同行', desc: '积极鼓劲、节奏明快' },
-  { id: 'a3', name: '青岚 · 理性教练', desc: '直击要点、数据驱动' },
+const AVATARS: Array<{ id: 'a1' | 'a2' | 'a3'; name: string; title: string; desc: string; img: string }> = [
+  { id: 'a1', name: '星屿', title: '温和知性学姐', desc: '沉稳鼓励、条理清晰', img: avatarA1 },
+  { id: 'a2', name: '曦光', title: '元气同行伙伴', desc: '明亮积极、节奏轻快', img: avatarA2 },
+  { id: 'a3', name: '青岚', title: '理性策略教练', desc: '直击要点、数据驱动', img: avatarA3 },
+]
+
+const QUICK_PROMPTS = [
+  '帮我把今晚 2 小时的复习拆成可执行小步',
+  '我最近刷高数有点焦虑，给我一点稳住节奏的建议',
+  '复盘一下我最近容易拖延的原因',
 ]
 
 export function TwinPage({ onToast }: TwinPageProps) {
@@ -33,12 +42,13 @@ export function TwinPage({ onToast }: TwinPageProps) {
   const abortRef = useRef<AbortController | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
 
-  // 右侧抽屉：长期记忆管理 & 检索
   const [memTab, setMemTab] = useState<'list' | 'search'>('list')
   const [memories, setMemories] = useState<TwinMemoryItem[]>([])
   const [memQuery, setMemQuery] = useState('')
   const [searchResults, setSearchResults] = useState<TwinMemoryItem[]>([])
   const [personalizedEnabled, setPersonalizedEnabled] = useState(true)
+
+  const activeAvatar = AVATARS.find((a) => a.id === (profile?.avatar_id || 'a1')) || AVATARS[0]
 
   const loadAll = useCallback(async () => {
     try {
@@ -51,7 +61,6 @@ export function TwinPage({ onToast }: TwinPageProps) {
       ])
       setProfile(prof)
       setMood(moodRes)
-      // 后端按 id 倒序返回，聊天窗正序展示
       setMessages([...(msgRes.items || [])].reverse())
       setNextBeforeId(msgRes.next_before_id)
       setProactive(proRes.items || [])
@@ -75,7 +84,7 @@ export function TwinPage({ onToast }: TwinPageProps) {
     try {
       const updated = await api.setTwinAvatar(id)
       setProfile(updated)
-      onToast('学伴形象已切换', 'success')
+      onToast(`已切换伴学伙伴：${AVATARS.find((a) => a.id === id)?.name}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '切换失败', 'error')
     }
@@ -92,15 +101,15 @@ export function TwinPage({ onToast }: TwinPageProps) {
     }
   }
 
-  async function handleSend() {
-    const content = input.trim()
+  async function handleSend(textOverride?: string) {
+    const content = (textOverride ?? input).trim()
     if (!content || streaming) return
 
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setStreaming(true)
     setStreamDraft('')
-    setInput('')
+    if (!textOverride) setInput('')
 
     const optimisticUser: TwinMessage = {
       id: -Date.now(),
@@ -126,7 +135,6 @@ export function TwinPage({ onToast }: TwinPageProps) {
       ])
       setStreamDraft('')
 
-      // 亲密度 + 刷新情绪和记忆
       await api.reportIntimacy('chat').catch(() => undefined)
       const [prof, moodRes, memRes] = await Promise.all([
         api.getTwinProfile(),
@@ -137,7 +145,6 @@ export function TwinPage({ onToast }: TwinPageProps) {
       setMood(moodRes)
       setMemories(memRes.items || [])
     } catch (err) {
-      // 中断或失败：恢复输入框，撤掉乐观消息（后端断流不落库）
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
       setInput(content)
       setStreamDraft('')
@@ -150,10 +157,6 @@ export function TwinPage({ onToast }: TwinPageProps) {
       abortRef.current = null
       setStreaming(false)
     }
-  }
-
-  function handleStop() {
-    abortRef.current?.abort()
   }
 
   async function handleSearchMemories() {
@@ -178,177 +181,86 @@ export function TwinPage({ onToast }: TwinPageProps) {
     }
   }
 
+  const intimacyPct = Math.min(100, ((profile?.intimacy ?? 0) % 100))
+
   return (
     <div className="page-full">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">
-            <Sparkles size={22} color="var(--accent)" />
-            AI 学伴 · {profile?.avatar_label || '星屿'}
-          </h1>
-          <p className="page-desc">
-            流式陪伴对话 · 实时情绪感知（{mood?.label || '平静'}）· V0.3 长期记忆自动提炼与注入
-          </p>
-        </div>
-
-        <div className="row">
-          <span className="badge badge-gold">
-            <Heart size={12} /> 亲密度 {profile?.intimacy ?? 0} · Lv.{profile?.level ?? 1} {profile?.level_title || ''}
-          </span>
-          <div className="tabs">
-            {AVATARS.map((a) => (
-              <button
-                key={a.id}
-                className={`tab ${profile?.avatar_id === a.id ? 'active' : ''}`}
-                title={a.desc}
-                onClick={() => void handleSwitchAvatar(a.id)}
-              >
-                {a.name.split(' · ')[0]}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 主区域：左聊天 + 右记忆与关怀 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, flex: 1, minHeight: 0 }}>
-        {/* 左侧对话 */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          {mood && (
-            <div
-              className="between"
-              style={{
-                padding: '8px 12px',
-                borderRadius: 10,
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border)',
-                marginBottom: 10,
-                fontSize: 12.5,
-              }}
-            >
-              <span>
-                当前情绪：<strong>{mood.label}</strong> · 语气策略：{mood.tone_guidance || mood.tone}
-              </span>
-              {mood.reduce_push && <span className="badge badge-warning">低落安抚模式</span>}
-            </div>
-          )}
-
-          <div className="chat-stream">
-            {nextBeforeId && (
-              <div style={{ textAlign: 'center' }}>
-                <button className="btn btn-sm" onClick={() => void handleLoadMore()}>
-                  加载更早对话
-                </button>
-              </div>
-            )}
-
-            {messages.length === 0 && !streaming && (
-              <div className="empty-state">
-                和你的 AI 学伴聊聊今天的备考计划、难题困扰或情绪状态吧（支持自动沉淀长期记忆）
-              </div>
-            )}
-
-            {messages.map((m) => (
-              <div key={m.id} className={`bubble-row ${m.role}`}>
-                <div className="bubble">
-                  <MarkdownView content={m.content} />
-                  <div
-                    style={{
-                      fontSize: 11,
-                      opacity: 0.65,
-                      marginTop: 5,
-                      textAlign: m.role === 'user' ? 'right' : 'left',
-                    }}
-                  >
-                    {new Date(m.created_at).toLocaleTimeString()}
+      <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
+        {/* 左侧角色伴学栏：高清立绘 + 形象切换 + 关怀 + 长期记忆 */}
+        <div className="col" style={{ minHeight: 0, overflow: 'hidden', gap: 14 }}>
+          <div className="card" style={{ padding: 12, flexShrink: 0 }}>
+            <div className="portrait-card">
+              <img src={activeAvatar.img} alt={activeAvatar.name} />
+              <div className="portrait-overlay">
+                <div className="between">
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-serif)', fontSize: 19, fontWeight: 700 }}>
+                      {activeAvatar.name}
+                    </div>
+                    <div style={{ fontSize: 11.5, opacity: 0.8 }}>{activeAvatar.title}</div>
+                  </div>
+                  <span className="glass-pill" style={{ padding: '3px 9px', fontSize: 11 }}>
+                    <Heart size={11} color="#e6b873" fill="#e6b873" /> Lv.{profile?.level ?? 1}
+                  </span>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <div className="between" style={{ fontSize: 11, opacity: 0.78, marginBottom: 4 }}>
+                    <span>{profile?.level_title || '初识同行'}</span>
+                    <span>亲密度 {profile?.intimacy ?? 0}</span>
+                  </div>
+                  <div style={{ height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.18)', overflow: 'hidden' }}>
+                    <div style={{ width: `${intimacyPct}%`, height: '100%', background: '#e6b873' }} />
                   </div>
                 </div>
               </div>
-            ))}
-
-            {streaming && (
-              <div className="bubble-row assistant">
-                <div className="bubble">
-                  <MarkdownView content={streamDraft || '正在思考中...'} />
-                </div>
-              </div>
-            )}
-            <div ref={streamEndRef} />
-          </div>
-
-          <div className="row" style={{ marginTop: 12, alignItems: 'flex-end' }}>
-            <textarea
-              className="textarea"
-              style={{ minHeight: 54, maxHeight: 140 }}
-              placeholder="输入消息，Enter 发送，Shift+Enter 换行（≤500 字）"
-              maxLength={500}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void handleSend()
-                }
-              }}
-            />
-            {streaming ? (
-              <button className="btn btn-danger" style={{ height: 54 }} onClick={handleStop}>
-                <Square size={15} /> 停止
-              </button>
-            ) : (
-              <button
-                className="btn btn-primary"
-                style={{ height: 54, padding: '0 20px' }}
-                disabled={!input.trim()}
-                onClick={() => void handleSend()}
-              >
-                <Send size={15} /> 发送
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 右侧：主动关怀 + 长期记忆 */}
-        <div className="col" style={{ minHeight: 0, overflow: 'hidden' }}>
-          <div className="card" style={{ flexShrink: 0 }}>
-            <div className="card-title">
-              <span className="row" style={{ gap: 6 }}>
-                <Bell size={15} color="var(--gold)" /> 主动关怀
-              </span>
-              <span className="muted">{proactive.length} 条</span>
             </div>
-            {proactive.length === 0 ? (
-              <div className="muted">当前时段暂无待触发主动关怀（遵守夜间静默与日上限）</div>
-            ) : (
-              <div className="col" style={{ gap: 8, maxHeight: 150, overflowY: 'auto' }}>
-                {proactive.map((p) => (
-                  <div
-                    key={p.id}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      background: 'var(--gold-soft)',
-                      border: '1px solid rgba(255,221,166,0.2)',
-                    }}
+
+            {/* 三套立绘缩略切换 */}
+            <div className="between" style={{ marginTop: 10 }}>
+              <span className="muted" style={{ fontSize: 12 }}>切换学伴形象</span>
+              <div className="row" style={{ gap: 8 }}>
+                {AVATARS.map((a) => (
+                  <button
+                    key={a.id}
+                    className={`avatar-thumb ${activeAvatar.id === a.id ? 'active' : ''}`}
+                    title={`${a.name} · ${a.desc}`}
+                    onClick={() => void handleSwitchAvatar(a.id)}
                   >
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>{p.title}</div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}>{p.content}</div>
+                    <img src={a.img} alt={a.name} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 主动关怀 */}
+          {proactive.length > 0 && (
+            <div className="card" style={{ padding: 14, flexShrink: 0, background: 'var(--gold-soft)', borderColor: 'var(--border-strong)' }}>
+              <div className="row" style={{ marginBottom: 6, color: 'var(--accent)', fontWeight: 600, fontSize: 13 }}>
+                <Bell size={14} /> 学伴主动关怀
+              </div>
+              <div className="col" style={{ gap: 6, maxHeight: 110, overflowY: 'auto' }}>
+                {proactive.map((p) => (
+                  <div key={p.id} style={{ fontSize: 12.5 }}>
+                    <strong>{p.title}：</strong>
+                    <span style={{ color: 'var(--text-secondary)' }}>{p.content}</span>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <div className="card-title">
-              <span className="row" style={{ gap: 6 }}>
-                <BookMarked size={15} color="var(--accent)" /> 长期记忆
+          {/* 长期记忆抽屉 */}
+          <div className="card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: 14 }}>
+            <div className="between" style={{ marginBottom: 10 }}>
+              <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13.5 }}>
+                <BookMarked size={14} color="var(--accent)" /> 长期记忆
               </span>
               <div className="tabs">
-                <button className={`tab ${memTab === 'list' ? 'active' : ''}`} onClick={() => setMemTab('list')}>
+                <button className={`tab ${memTab === 'list' ? 'active' : ''}`} style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setMemTab('list')}>
                   全部 ({memories.length})
                 </button>
-                <button className={`tab ${memTab === 'search' ? 'active' : ''}`} onClick={() => setMemTab('search')}>
+                <button className={`tab ${memTab === 'search' ? 'active' : ''}`} style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setMemTab('search')}>
                   检索
                 </button>
               </div>
@@ -356,57 +268,165 @@ export function TwinPage({ onToast }: TwinPageProps) {
 
             {!personalizedEnabled && (
               <div className="badge badge-warning" style={{ marginBottom: 8 }}>
-                已在隐私设置关闭个性化记忆提炼
+                已在隐私设置停用记忆提炼
               </div>
             )}
 
             {memTab === 'search' && (
-              <div className="row" style={{ marginBottom: 10 }}>
+              <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                 <input
                   className="input"
-                  placeholder="输入关键词做 BM25+ 记忆召回"
+                  style={{ padding: '6px 10px', fontSize: 12.5 }}
+                  placeholder="BM25+ 检索记忆..."
                   value={memQuery}
                   onChange={(e) => setMemQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleSearchMemories()}
                 />
                 <button className="btn btn-primary btn-sm" onClick={() => void handleSearchMemories()}>
-                  <Search size={14} />
+                  <Search size={13} />
                 </button>
               </div>
             )}
 
-            <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 8 }}>
+            <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 7 }}>
               {(memTab === 'list' ? memories : searchResults).length === 0 ? (
-                <div className="empty-state" style={{ padding: '24px 8px' }}>
-                  {memTab === 'list'
-                    ? '多和学伴聊几句目标、薄弱点或习惯，系统会自动沉淀长期记忆'
-                    : '输入关键词搜索相关记忆'}
+                <div className="muted" style={{ textAlign: 'center', padding: '18px 8px', fontSize: 12 }}>
+                  {memTab === 'list' ? '对话中提到的目标与弱点会自动沉淀到这里' : '输入关键词搜索记忆'}
                 </div>
               ) : (
                 (memTab === 'list' ? memories : searchResults).map((mem) => (
-                  <div
-                    key={mem.id}
-                    style={{
-                      padding: '9px 10px',
-                      borderRadius: 10,
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    <div className="between" style={{ marginBottom: 4 }}>
-                      <span className="badge">{mem.memory_type}</span>
+                  <div key={mem.id} className="card-subtle" style={{ padding: '8px 10px' }}>
+                    <div className="between" style={{ marginBottom: 3 }}>
+                      <span className="badge" style={{ fontSize: 10.5 }}>{mem.memory_type}</span>
                       <button
-                        className="btn btn-sm btn-danger"
-                        style={{ padding: '2px 6px' }}
-                        title="删除该记忆"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: 3, color: 'var(--danger)' }}
+                        title="删除记忆"
                         onClick={() => void handleDeleteMemory(mem.id)}
                       >
                         <Trash2 size={12} />
                       </button>
                     </div>
-                    <div style={{ fontSize: 13 }}>{mem.content}</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>{mem.content}</div>
                   </div>
                 ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 右侧：宽舒居中对话舞台 */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, padding: '16px 22px 18px' }}>
+          <div className="between" style={{ paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)' }}>
+            <div>
+              <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: 20, margin: 0 }}>
+                与 {activeAvatar.name} 对话
+              </h1>
+              <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                情绪感知：<strong>{mood?.label || '平静'}</strong> · {mood?.tone_guidance || activeAvatar.desc}
+              </div>
+            </div>
+            {mood?.reduce_push && <span className="badge badge-warning">低落安抚保护已开启</span>}
+          </div>
+
+          <div className="chat-stream">
+            <div className="chat-column">
+              {nextBeforeId && (
+                <div style={{ textAlign: 'center' }}>
+                  <button className="btn btn-sm btn-ghost" onClick={() => void handleLoadMore()}>
+                    查看更早对话记录
+                  </button>
+                </div>
+              )}
+
+              {messages.length === 0 && !streaming && (
+                <div className="empty-state" style={{ paddingTop: 48 }}>
+                  <img
+                    src={activeAvatar.img}
+                    alt={activeAvatar.name}
+                    style={{
+                      width: 82,
+                      height: 82,
+                      borderRadius: 22,
+                      objectFit: 'cover',
+                      border: '2px solid var(--border-strong)',
+                      boxShadow: 'var(--shadow)',
+                    }}
+                  />
+                  <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)', marginTop: 4 }}>
+                    晚上好，今天想从哪一科开始？
+                  </div>
+                  <div className="muted">我会结合你的 25 题学习画像与长期记忆陪你推进备考节奏</div>
+                  <div className="chips" style={{ justifyContent: 'center', marginTop: 8, maxWidth: 560 }}>
+                    {QUICK_PROMPTS.map((q) => (
+                      <button key={q} className="chip" onClick={() => void handleSend(q)}>
+                        <Sparkles size={11} style={{ marginRight: 5, verticalAlign: -1 }} />
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((m) => (
+                <div key={m.id} className={`bubble-row ${m.role}`}>
+                  {m.role === 'assistant' && (
+                    <div className="chat-avatar">
+                      <img src={activeAvatar.img} alt={activeAvatar.name} />
+                    </div>
+                  )}
+                  <div className="bubble">
+                    <MarkdownView content={m.content} />
+                    <div
+                      style={{
+                        fontSize: 11,
+                        opacity: 0.55,
+                        marginTop: 6,
+                        textAlign: m.role === 'user' ? 'right' : 'left',
+                      }}
+                    >
+                      {new Date(m.created_at).toLocaleTimeString()}
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {streaming && (
+                <div className="bubble-row assistant">
+                  <div className="chat-avatar">
+                    <img src={activeAvatar.img} alt={activeAvatar.name} />
+                  </div>
+                  <div className="bubble">
+                    <MarkdownView content={streamDraft || '正在斟酌回复...'} />
+                  </div>
+                </div>
+              )}
+              <div ref={streamEndRef} />
+            </div>
+          </div>
+
+          <div style={{ maxWidth: 780, width: '100%', margin: '6px auto 0' }}>
+            <div className="composer-box">
+              <textarea
+                placeholder={`给 ${activeAvatar.name} 发消息…（Enter 发送，Shift+Enter 换行）`}
+                maxLength={500}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void handleSend()
+                  }
+                }}
+              />
+              {streaming ? (
+                <button className="btn btn-danger" onClick={() => abortRef.current?.abort()}>
+                  <Square size={14} /> 停止
+                </button>
+              ) : (
+                <button className="btn btn-primary" disabled={!input.trim()} onClick={() => void handleSend()}>
+                  <Send size={14} /> 发送
+                </button>
               )}
             </div>
           </div>

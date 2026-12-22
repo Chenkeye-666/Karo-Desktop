@@ -5,13 +5,15 @@ import {
   Flower2,
   Frame,
   Lamp,
-  Landmark,
+  LampDesk,
   Link2,
   Move,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
+import palaceLibraryImg from '../assets/palace-library.jpg'
 import { api } from '../api/client'
 import { MarkdownView } from '../components/MarkdownView'
 import type {
@@ -28,13 +30,13 @@ interface PalacePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
-const ITEM_META: Record<PalaceItemType, { label: string; emoji: string }> = {
-  bookshelf: { label: '书架', emoji: '📚' },
-  desk: { label: '书桌', emoji: '🪑' },
-  box: { label: '记忆箱', emoji: '📦' },
-  frame: { label: '画框', emoji: '🖼️' },
-  plant: { label: '绿植', emoji: '🪴' },
-  lamp: { label: '台灯', emoji: '💡' },
+const ITEM_META: Record<PalaceItemType, { label: string; icon: typeof BookOpen }> = {
+  bookshelf: { label: '书架', icon: BookOpen },
+  desk: { label: '书桌', icon: LampDesk },
+  box: { label: '记忆箱', icon: Box },
+  frame: { label: '挂画', icon: Frame },
+  plant: { label: '绿植', icon: Flower2 },
+  lamp: { label: '台灯', icon: Lamp },
 }
 
 export function PalacePage({ onToast }: PalacePageProps) {
@@ -43,19 +45,16 @@ export function PalacePage({ onToast }: PalacePageProps) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [movingMode, setMovingMode] = useState(false)
 
-  // 新增物品表单
   const [newType, setNewType] = useState<PalaceItemType>('bookshelf')
   const [newName, setNewName] = useState('')
   const [renameDraft, setRenameDraft] = useState('')
 
-  // 关联资源候选
   const [files, setFiles] = useState<BrainFile[]>([])
   const [notes, setNotes] = useState<BrainNote[]>([])
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
   const [linkType, setLinkType] = useState<'file' | 'note' | 'wrong'>('note')
   const [linkId, setLinkId] = useState<number | ''>('')
 
-  // 复习抽屉
   const [reviewResult, setReviewResult] = useState<PalaceReviewResult | null>(null)
 
   const loadAll = useCallback(async () => {
@@ -110,13 +109,12 @@ export function PalacePage({ onToast }: PalacePageProps) {
         const updated = await api.updatePalaceItem(selectedItem.id, { grid_x: x, grid_y: y })
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
         setMovingMode(false)
-        onToast(`已移动到 (${x}, ${y})`, 'success')
+        onToast(`已将锚点移至 (${x}, ${y})`, 'success')
       } catch (err) {
         onToast(err instanceof Error ? err.message : '移动失败', 'error')
       }
       return
     }
-    // 点击空位快速摆放
     try {
       const created = await api.createPalaceItem({
         item_type: newType,
@@ -127,7 +125,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
       setItems((prev) => [...prev, created])
       setSelectedId(created.id)
       setNewName('')
-      onToast(`已在 (${created.grid_x}, ${created.grid_y}) 摆放${ITEM_META[created.item_type].label}`, 'success')
+      onToast(`已在 (${created.grid_x}, ${created.grid_y}) 放置${ITEM_META[created.item_type].label}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '摆放失败', 'error')
     }
@@ -138,7 +136,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     try {
       const updated = await api.updatePalaceItem(selectedItem.id, { name: renameDraft.trim() })
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
-      onToast('重命名成功', 'success')
+      onToast('锚点名称已更新', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '重命名失败', 'error')
     }
@@ -150,7 +148,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
       await api.deletePalaceItem(selectedItem.id)
       setItems((prev) => prev.filter((it) => it.id !== selectedItem.id))
       setSelectedId(null)
-      onToast('物品已移除', 'success')
+      onToast('已移出宫殿', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error')
     }
@@ -161,7 +159,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     try {
       const updated = await api.linkPalaceItem(selectedItem.id, linkType, Number(linkId))
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
-      onToast('已将学习资源绑定到该空间坐标', 'success')
+      onToast('已绑定学习资源至该空间锚点', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '绑定失败', 'error')
     }
@@ -179,7 +177,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
             : it
         )
       )
-      onToast(`复习完成！累计复习 ${res.review_count} 次`, 'success')
+      onToast(`空间复习完成 · 累计第 ${res.review_count} 次`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '复习失败', 'error')
     }
@@ -194,120 +192,151 @@ export function PalacePage({ onToast }: PalacePageProps) {
 
   const gridW = room?.grid_w || 10
   const gridH = room?.grid_h || 10
+  const SelectedIcon = selectedItem ? ITEM_META[selectedItem.item_type]?.icon || Box : Box
 
   return (
     <div className="page-full">
       <div className="page-header">
         <div>
-          <h1 className="page-title">
-            <Landmark size={22} color="var(--accent)" />
-            记忆宫殿 · {room?.theme || 'library'}
-          </h1>
+          <h1 className="page-title">记忆宫殿 · 星夜藏书室</h1>
           <p className="page-desc">
-            10×10 空间定位法（已摆放 {items.length}/20 件）· 点击空位放置物品 · 绑定笔记/资料/错题进行空间记忆复习
+            空间位置记忆法（已布置 {items.length}/20 枚锚点）· 将笔记、讲义与错题安放进你的专属书房
           </p>
         </div>
-        <button className="btn" onClick={() => void loadAll()}>
-          <RotateCcw size={14} /> 刷新宫殿
+        <button className="btn btn-sm" onClick={() => void loadAll()}>
+          <RotateCcw size={13} /> 刷新空间
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(480px, 600px) 1fr', gap: 18, flex: 1, minHeight: 0 }}>
-        {/* 左侧 10x10 房间网格 */}
-        <div className="card col" style={{ alignItems: 'center', overflowY: 'auto' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(520px, 680px) 1fr', gap: 20, flex: 1, minHeight: 0 }}>
+        {/* 左侧：实景插画空间舞台 */}
+        <div className="card col" style={{ alignItems: 'center', overflowY: 'auto', padding: 18 }}>
           <div className="col" style={{ width: '100%', gap: 8 }}>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <span className="muted">待摆放：</span>
-              {(Object.keys(ITEM_META) as PalaceItemType[]).map((t) => (
-                <button
-                  key={t}
-                  className={`chip ${newType === t ? 'selected' : ''}`}
-                  onClick={() => setNewType(t)}
-                >
-                  {ITEM_META[t].emoji} {ITEM_META[t].label}
-                </button>
-              ))}
+            <div className="between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div className="chips">
+                {(Object.keys(ITEM_META) as PalaceItemType[]).map((t) => {
+                  const Icon = ITEM_META[t].icon
+                  return (
+                    <button
+                      key={t}
+                      className={`chip ${newType === t ? 'selected' : ''}`}
+                      onClick={() => setNewType(t)}
+                    >
+                      <Icon size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
+                      {ITEM_META[t].label}
+                    </button>
+                  )
+                })}
+              </div>
+              <input
+                className="input"
+                style={{ width: 200, padding: '6px 10px', fontSize: 12.5 }}
+                maxLength={64}
+                placeholder="摆放前命名（选填）"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
             </div>
-            <input
-              className="input"
-              maxLength={64}
-              placeholder="可选：摆放前先给新物品命名（如：高数错题柜），再点击下方空位"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
+
+            {movingMode && selectedItem && (
+              <div className="badge badge-gold" style={{ justifyContent: 'center', padding: '7px 12px', borderRadius: 10 }}>
+                <Move size={13} /> 移动模式：点击房间中任意空位将「{selectedItem.name || ITEM_META[selectedItem.item_type].label}」移过去
+              </div>
+            )}
           </div>
 
-          {movingMode && (
-            <div className="badge badge-gold" style={{ width: '100%', justifyContent: 'center', padding: 8 }}>
-              移动模式：点击任意空格将「{selectedItem?.name || ITEM_META[selectedItem!.item_type].label}」移动到该位置
+          <div className="palace-stage">
+            <img className="palace-bg" src={palaceLibraryImg} alt="星夜记忆宫殿" />
+            <div className="palace-vignette" />
+            <div className="palace-grid-overlay">
+              {Array.from({ length: gridH }).map((_, y) =>
+                Array.from({ length: gridW }).map((__, x) => {
+                  const it = slotMap.get(`${x},${y}`)
+                  const isSelected = it && it.id === selectedId
+                  const Icon = it ? ITEM_META[it.item_type]?.icon || Box : Plus
+                  return (
+                    <button
+                      key={`${x}-${y}`}
+                      className={`palace-slot ${it ? 'occupied' : ''} ${isSelected ? 'selected' : ''}`}
+                      title={
+                        it
+                          ? `${it.name || ITEM_META[it.item_type].label} (${x},${y}) · 复习 ${it.review_count} 次`
+                          : `空位 (${x},${y}) 点击摆放${ITEM_META[newType].label}`
+                      }
+                      onClick={() => void handleCellClick(x, y)}
+                    >
+                      {it ? (
+                        <>
+                          <Icon size={15} color={it.link_type !== 'none' ? '#e6b873' : '#d8dfec'} />
+                          <span className="palace-slot-label">{it.name || ITEM_META[it.item_type].label}</span>
+                          {it.link_type !== 'none' && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: 3,
+                                right: 3,
+                                width: 6,
+                                height: 6,
+                                borderRadius: 99,
+                                background: '#e6b873',
+                                boxShadow: '0 0 6px #e6b873',
+                              }}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <Plus size={11} color="#fff" opacity={0.14} />
+                      )}
+                    </button>
+                  )
+                })
+              )}
             </div>
-          )}
+          </div>
 
-          <div className="palace-grid">
-            {Array.from({ length: gridH }).map((_, y) =>
-              Array.from({ length: gridW }).map((__, x) => {
-                const it = slotMap.get(`${x},${y}`)
-                const isSelected = it && it.id === selectedId
-                return (
-                  <button
-                    key={`${x}-${y}`}
-                    className={`palace-cell ${it ? 'occupied' : ''} ${isSelected ? 'selected' : ''}`}
-                    title={it ? `${it.name || ITEM_META[it.item_type].label} (${x},${y})` : `空位 (${x},${y}) 点击摆放`}
-                    onClick={() => void handleCellClick(x, y)}
-                  >
-                    {it ? (
-                      <>
-                        <span style={{ fontSize: 18, lineHeight: 1 }}>{ITEM_META[it.item_type]?.emoji || '📦'}</span>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            color: 'var(--text-primary)',
-                            maxWidth: '100%',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            marginTop: 2,
-                          }}
-                        >
-                          {it.name || ITEM_META[it.item_type]?.label}
-                        </span>
-                        {it.link_type !== 'none' && (
-                          <span
-                            style={{
-                              position: 'absolute',
-                              top: 3,
-                              right: 3,
-                              width: 6,
-                              height: 6,
-                              borderRadius: 99,
-                              background: 'var(--gold)',
-                            }}
-                          />
-                        )}
-                      </>
-                    ) : (
-                      <Plus size={12} opacity={0.18} />
-                    )}
-                  </button>
-                )
-              })
-            )}
+          <div className="between" style={{ width: '100%', fontSize: 12, color: 'var(--text-muted)' }}>
+            <span>点击空位即刻放置物品 · 点击物品检视或复习</span>
+            <span className="row" style={{ gap: 6 }}>
+              <span style={{ width: 7, height: 7, borderRadius: 99, background: '#e6b873', display: 'inline-block' }} />
+              亮金点表示已绑定知识资源
+            </span>
           </div>
         </div>
 
-        {/* 右侧物品管理与复习面板 */}
-        <div className="col" style={{ minHeight: 0, overflowY: 'auto' }}>
+        {/* 右侧：锚点检视器 + 空间复习卡 */}
+        <div className="col" style={{ minHeight: 0, overflowY: 'auto', gap: 14 }}>
           {!selectedItem ? (
-            <div className="card empty-state">
-              点击左侧网格中的物品进行重命名、移动、绑定学习资源或复习；点击空位可直接摆放新物品
+            <div className="card empty-state" style={{ flex: 1 }}>
+              <Sparkles size={26} color="var(--accent)" />
+              <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
+                选择书房中的任意记忆锚点
+              </div>
+              <div className="muted" style={{ maxWidth: 280 }}>
+                点击已有物品可关联笔记/讲义/错题并发起空间复习；点击任意空位可布置新物品
+              </div>
             </div>
           ) : (
-            <div className="card col">
+            <div className="card col" style={{ gap: 14 }}>
               <div className="between">
-                <div className="row">
-                  <span style={{ fontSize: 22 }}>{ITEM_META[selectedItem.item_type]?.emoji}</span>
+                <div className="row" style={{ gap: 12 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--border-strong)',
+                      display: 'grid',
+                      placeItems: 'center',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <SelectedIcon size={20} />
+                  </div>
                   <div>
-                    <strong>{selectedItem.name || ITEM_META[selectedItem.item_type]?.label}</strong>
+                    <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, fontWeight: 700 }}>
+                      {selectedItem.name || ITEM_META[selectedItem.item_type]?.label}
+                    </div>
                     <div className="muted">
                       坐标 ({selectedItem.grid_x}, {selectedItem.grid_y}) · 累计复习 {selectedItem.review_count} 次
                     </div>
@@ -318,7 +347,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
                     className={`btn btn-sm ${movingMode ? 'btn-gold' : ''}`}
                     onClick={() => setMovingMode((v) => !v)}
                   >
-                    <Move size={13} /> {movingMode ? '取消移动' : '移动位置'}
+                    <Move size={13} /> {movingMode ? '取消移动' : '移动'}
                   </button>
                   <button
                     className="btn btn-sm btn-danger"
@@ -326,7 +355,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
                     title={selectedItem.is_reward ? '奖励物品不可删除' : '删除物品'}
                     onClick={() => void handleDelete()}
                   >
-                    <Trash2 size={13} /> 删除
+                    <Trash2 size={13} />
                   </button>
                 </div>
               </div>
@@ -334,7 +363,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
               <div className="row">
                 <input
                   className="input"
-                  placeholder="为这件物品起一个记忆锚点名称"
+                  placeholder="修改锚点名称"
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
                 />
@@ -343,29 +372,19 @@ export function PalacePage({ onToast }: PalacePageProps) {
                 </button>
               </div>
 
-              <div
-                className="col"
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border)',
-                }}
-              >
+              <div className="card-subtle col" style={{ gap: 10 }}>
                 <div className="between">
-                  <strong style={{ fontSize: 13.5 }}>
-                    <Link2 size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
-                    关联学习资料
-                  </strong>
-                  <span className="badge">
-                    当前：{selectedItem.link_type === 'none' ? '未绑定' : `${selectedItem.link_type} #${selectedItem.link_id}`}
+                  <span className="row" style={{ fontWeight: 600, fontSize: 13 }}>
+                    <Link2 size={14} color="var(--accent)" /> 绑定知识锚点
+                  </span>
+                  <span className="badge badge-gold">
+                    {selectedItem.link_type === 'none' ? '未绑定' : `${selectedItem.link_type} #${selectedItem.link_id}`}
                   </span>
                 </div>
-
                 <div className="row">
                   <select
                     className="select"
-                    style={{ width: 110 }}
+                    style={{ width: 96 }}
                     value={linkType}
                     onChange={(e) => {
                       setLinkType(e.target.value as 'file' | 'note' | 'wrong')
@@ -381,7 +400,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
                     value={linkId}
                     onChange={(e) => setLinkId(e.target.value ? Number(e.target.value) : '')}
                   >
-                    <option value="">选择要绑定的内容...</option>
+                    <option value="">选择学习内容…</option>
                     {linkCandidates.map((c) => (
                       <option key={c.id} value={c.id}>{c.label}</option>
                     ))}
@@ -396,44 +415,29 @@ export function PalacePage({ onToast }: PalacePageProps) {
                 className="btn btn-gold"
                 disabled={selectedItem.link_type === 'none'}
                 onClick={() => void handleReview()}
+                style={{ padding: '11px 16px' }}
               >
-                <BookOpen size={15} /> 开始空间记忆复习
+                <BookOpen size={15} /> 调取记忆并打卡复习
               </button>
             </div>
           )}
 
           {reviewResult && (
-            <div className="card col">
+            <div className="card col" style={{ borderColor: 'var(--border-strong)' }}>
               <div className="between">
-                <strong>复习内容：{reviewResult.title}</strong>
-                <span className="badge badge-success">第 {reviewResult.review_count} 次复习</span>
+                <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 16 }}>
+                  {reviewResult.title}
+                </strong>
+                <span className="badge badge-success">第 {reviewResult.review_count} 次回忆</span>
               </div>
               <div
-                style={{
-                  padding: 12,
-                  borderRadius: 10,
-                  background: 'var(--bg-input)',
-                  maxHeight: 280,
-                  overflowY: 'auto',
-                }}
+                className="card-subtle"
+                style={{ maxHeight: 300, overflowY: 'auto' }}
               >
                 <MarkdownView content={reviewResult.content} />
               </div>
             </div>
           )}
-
-          {/* 图例卡片 */}
-          <div className="card">
-            <div className="card-title">宫殿图例</div>
-            <div className="chips" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              <span className="row"><BookOpen size={14} /> 书架</span>
-              <span className="row"><Box size={14} /> 记忆箱</span>
-              <span className="row"><Frame size={14} /> 画框</span>
-              <span className="row"><Flower2 size={14} /> 绿植</span>
-              <span className="row"><Lamp size={14} /> 台灯</span>
-              <span className="badge badge-gold">右上角金点 = 已绑定知识</span>
-            </div>
-          </div>
         </div>
       </div>
     </div>

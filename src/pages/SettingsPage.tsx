@@ -6,7 +6,6 @@ import {
   KeyRound,
   RefreshCw,
   Save,
-  Settings,
   Shield,
   Trash2,
   User,
@@ -37,11 +36,9 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>('ai')
 
-  // AI / Desktop config
   const [form, setForm] = useState<DesktopSettings>(desktopSettings)
   const [savingAi, setSavingAi] = useState(false)
 
-  // Account & Profile
   const [me, setMe] = useState<UserAccount | null>(null)
   const [nickname, setNickname] = useState('')
   const [grade, setGrade] = useState('')
@@ -54,7 +51,6 @@ export function SettingsPage({
   const [dataRequests, setDataRequests] = useState<DataRequestItem[]>([])
   const [deleteConfirm, setDeleteConfirm] = useState('')
 
-  // 25 题问卷状态
   const [answers, setAnswers] = useState<Record<string, unknown>>({})
   const [submittingQ, setSubmittingQ] = useState(false)
 
@@ -96,7 +92,7 @@ export function SettingsPage({
     setSavingAi(true)
     try {
       await onSaveDesktopSettings(form, true)
-      onToast('AI 密钥与引擎配置已保存并热重启本地后端！', 'success')
+      onToast('AI 密钥已 DPAPI 加密保存并热重启本地引擎', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '保存失败', 'error')
     } finally {
@@ -120,7 +116,7 @@ export function SettingsPage({
     try {
       const res = await api.updatePrivacy({ [key]: nextVal })
       setPrivacy(res)
-      onToast('隐私设置已实时生效', 'success')
+      onToast('隐私偏好已实时生效', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '更新隐私设置失败', 'error')
     }
@@ -190,7 +186,7 @@ export function SettingsPage({
       }))
       const updated = await api.submitQuestionnaire(payload)
       setProfile(updated)
-      onToast('25 题学习画像问卷已提交并生成专属学伴人格！', 'success')
+      onToast('25 题学习画像已生成并同步至 AI 学伴！', 'success')
       setTab('profile')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '提交问卷失败', 'error')
@@ -198,6 +194,10 @@ export function SettingsPage({
       setSubmittingQ(false)
     }
   }
+
+  const answeredCount = Object.values(answers).filter(
+    (v) => v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)
+  ).length
 
   const allTagGroups = [
     { label: '性格特征', list: profile?.tags?.personality ?? profile?.personality ?? [] },
@@ -211,172 +211,140 @@ export function SettingsPage({
     <div className="page-scroll">
       <div className="page-header">
         <div>
-          <h1 className="page-title">
-            <Settings size={22} color="var(--accent)" />
-            个人中心与桌面引擎设置
-          </h1>
-          <p className="page-desc">配置你自己的大模型 API Key（本机保存不进 Git）、个人资料、25 题画像问卷与数据导出</p>
+          <h1 className="page-title">个人与引擎设置</h1>
+          <p className="page-desc">本机 DPAPI 加密大模型密钥 · 本地 SQLite 引擎监控 · 25 题画像与数据归档</p>
         </div>
         <div className="tabs">
           <button className={`tab ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
-            <KeyRound size={14} /> AI 与本地引擎
+            <KeyRound size={13} /> AI 与引擎
           </button>
           <button className={`tab ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
-            <User size={14} /> 资料与画像
+            <User size={13} /> 资料与画像
           </button>
           <button className={`tab ${tab === 'questionnaire' ? 'active' : ''}`} onClick={() => setTab('questionnaire')}>
-            25 题画像问卷
+            25 题问卷
           </button>
           <button className={`tab ${tab === 'privacy' ? 'active' : ''}`} onClick={() => setTab('privacy')}>
-            <Shield size={14} /> 隐私与数据
+            <Shield size={13} /> 隐私与数据
           </button>
         </div>
       </div>
 
-      {/* TAB 1: AI Key 与本地引擎 */}
       {tab === 'ai' && (
         <div className="grid-2" style={{ alignItems: 'start' }}>
           <div className="card col">
-            <div className="card-title">大模型 API 配置（OpenAI 兼容，留空则使用本地离线 Mock）</div>
-            <div className="col" style={{ gap: 10 }}>
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>LLM API Key（仅存在你本机 AppData，绝不上传 Git）</div>
-                <input
-                  type="password"
-                  className="input"
-                  placeholder="sk-..."
-                  value={form.llmApiKey}
-                  onChange={(e) => setForm({ ...form, llmApiKey: e.target.value })}
-                />
-              </label>
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>LLM Base URL</div>
-                <input
-                  className="input"
-                  value={form.llmBaseUrl}
-                  onChange={(e) => setForm({ ...form, llmBaseUrl: e.target.value })}
-                />
-              </label>
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>LLM 模型名称（如 deepseek-chat / gpt-4o-mini）</div>
-                <input
-                  className="input"
-                  value={form.llmModel}
-                  onChange={(e) => setForm({ ...form, llmModel: e.target.value })}
-                />
-              </label>
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>视觉 OCR 模型（选填，例如 qwen-vl-plus / deepseek-flash）</div>
-                <input
-                  className="input"
-                  placeholder="留空则使用占位 OCR 或复用 LLM"
-                  value={form.visionModel}
-                  onChange={(e) => setForm({ ...form, visionModel: e.target.value })}
-                />
-              </label>
-              <div className="grid-2">
-                <label>
-                  <div className="muted" style={{ marginBottom: 4 }}>每日 AI 对话额度上限</div>
-                  <input
-                    type="number"
-                    className="input"
-                    value={form.aiDailyQuota}
-                    onChange={(e) => setForm({ ...form, aiDailyQuota: Number(e.target.value) })}
-                  />
-                </label>
-                <label>
-                  <div className="muted" style={{ marginBottom: 4 }}>每日 OCR 识图额度上限</div>
-                  <input
-                    type="number"
-                    className="input"
-                    value={form.ocrDailyQuota}
-                    onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })}
-                  />
-                </label>
-              </div>
-              <button className="btn btn-primary" disabled={savingAi} onClick={() => void handleSaveAi()}>
-                <Save size={15} /> {savingAi ? '正在热重启本地后端...' : '保存并立即生效'}
-              </button>
-            </div>
-          </div>
-
-          <div className="card col">
-            <div className="card-title">
-              <span className="row"><Cpu size={16} color="var(--accent)" /> 内置 Flask Sidecar 状态</span>
-              <div className="row">
-                <button
-                  className="btn btn-sm"
-                  onClick={() => void window.karoDesktop?.openDataDir()}
-                >
-                  <FolderOpen size={13} /> 打开数据目录
-                </button>
-                <button className="btn btn-sm" onClick={() => void onRestartBackend()}>
-                  <RefreshCw size={13} /> 重启引擎
-                </button>
-              </div>
-            </div>
-            <div className="col" style={{ gap: 6, fontSize: 13 }}>
-              <div>运行状态：<span className={`badge ${sidecarStatus?.running ? 'badge-success' : 'badge-danger'}`}>{sidecarStatus?.running ? '运行中' : '未运行'}</span></div>
-              <div>接口地址：<code>{sidecarStatus?.apiBaseUrl || api.getBaseUrl()}</code></div>
-              <div>SQLite 库：<code>{sidecarStatus?.dbPath || '浏览器开发模式'}</code></div>
-              <div>上传目录：<code>{sidecarStatus?.uploadDir || '—'}</code></div>
-              <div>Python 环境：<code>{sidecarStatus?.pythonPath || '—'}</code></div>
-              {sidecarStatus?.lastError && (
-                <div className="badge badge-danger">错误：{sidecarStatus.lastError}</div>
-              )}
-            </div>
-            <div
-              style={{
-                background: '#0b0d19',
-                color: '#aeb6d9',
-                borderRadius: 10,
-                padding: 10,
-                fontFamily: 'Cascadia Code, Consolas, monospace',
-                fontSize: 11.5,
-                maxHeight: 210,
-                overflowY: 'auto',
-                whiteSpace: 'pre-wrap',
-              }}
-            >
-              {(sidecarStatus?.logs || ['[web] 当前不在 Electron 壳内运行']).join('\n')}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: 个人资料与画像标签 */}
-      {tab === 'profile' && (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
-          <div className="card col">
-            <div className="card-title">基础学习资料</div>
-            <div className="muted">当前本地账号：{me?.phone || '—'}（ID #{me?.id || '—'}）</div>
+            <div className="card-title">大模型 API 配置（OpenAI 兼容，留空使用离线 Mock）</div>
             <label>
-              <div className="muted" style={{ marginBottom: 4 }}>昵称（≤20 字）</div>
-              <input className="input" maxLength={20} value={nickname} onChange={(e) => setNickname(e.target.value)} />
+              <div className="muted" style={{ marginBottom: 4 }}>LLM API Key（Windows DPAPI 加密存储，绝不上传 Git）</div>
+              <input
+                type="password"
+                className="input"
+                placeholder="sk-..."
+                value={form.llmApiKey}
+                onChange={(e) => setForm({ ...form, llmApiKey: e.target.value })}
+              />
             </label>
             <label>
-              <div className="muted" style={{ marginBottom: 4 }}>阶段 / 年级</div>
-              <input className="input" maxLength={16} placeholder="如：大三 / 27考研" value={grade} onChange={(e) => setGrade(e.target.value)} />
+              <div className="muted" style={{ marginBottom: 4 }}>LLM Base URL</div>
+              <input className="input" value={form.llmBaseUrl} onChange={(e) => setForm({ ...form, llmBaseUrl: e.target.value })} />
             </label>
             <label>
-              <div className="muted" style={{ marginBottom: 4 }}>专业方向</div>
-              <input className="input" maxLength={32} placeholder="如：计算机科学" value={major} onChange={(e) => setMajor(e.target.value)} />
+              <div className="muted" style={{ marginBottom: 4 }}>对话与解题模型（如 deepseek-chat / gpt-4o-mini）</div>
+              <input className="input" value={form.llmModel} onChange={(e) => setForm({ ...form, llmModel: e.target.value })} />
             </label>
             <label>
-              <div className="muted" style={{ marginBottom: 4 }}>备考目标</div>
-              <input className="input" maxLength={128} placeholder="如：今年 12 月上岸目标院校" value={goal} onChange={(e) => setGoal(e.target.value)} />
+              <div className="muted" style={{ marginBottom: 4 }}>视觉 OCR 模型（填后自动激活解题室 & 智脑真识图）</div>
+              <input
+                className="input"
+                placeholder="如 qwen-vl-plus / deepseek-flash，留空回退占位"
+                value={form.visionModel}
+                onChange={(e) => setForm({ ...form, visionModel: e.target.value })}
+              />
             </label>
-            <button className="btn btn-primary" onClick={() => void handleSaveMe()}>
-              <Save size={14} /> 保存个人资料
+            <div className="grid-2">
+              <label>
+                <div className="muted" style={{ marginBottom: 4 }}>每日 AI 额度</div>
+                <input type="number" className="input" value={form.aiDailyQuota} onChange={(e) => setForm({ ...form, aiDailyQuota: Number(e.target.value) })} />
+              </label>
+              <label>
+                <div className="muted" style={{ marginBottom: 4 }}>每日 OCR 额度</div>
+                <input type="number" className="input" value={form.ocrDailyQuota} onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })} />
+              </label>
+            </div>
+            <button className="btn btn-primary" disabled={savingAi} onClick={() => void handleSaveAi()}>
+              <Save size={14} /> {savingAi ? '正在热重启本地引擎…' : '保存并立即生效'}
             </button>
           </div>
 
           <div className="card col">
             <div className="card-title">
-              <span>学习画像标签（学伴人格派生来源）</span>
-              <button className="btn btn-sm btn-primary" onClick={() => setTab('questionnaire')}>
-                填写 / 重测问卷
-              </button>
+              <span className="row"><Cpu size={15} color="var(--accent)" /> 内置 Flask Sidecar</span>
+              <div className="row">
+                <button className="btn btn-sm" onClick={() => void window.karoDesktop?.openDataDir()}>
+                  <FolderOpen size={13} /> 数据目录
+                </button>
+                <button className="btn btn-sm" onClick={() => void onRestartBackend()}>
+                  <RefreshCw size={13} /> 重启
+                </button>
+              </div>
+            </div>
+            <div className="col" style={{ gap: 6, fontSize: 13 }}>
+              <div>运行态：<span className={`badge ${sidecarStatus?.running ? 'badge-success' : 'badge-danger'}`}>{sidecarStatus?.running ? '运行中' : '未运行'}</span></div>
+              <div>接口地址：<code>{sidecarStatus?.apiBaseUrl || api.getBaseUrl()}</code></div>
+              <div>SQLite：<code>{sidecarStatus?.dbPath || '浏览器调试模式'}</code></div>
+              <div>上传目录：<code>{sidecarStatus?.uploadDir || '—'}</code></div>
+              {sidecarStatus?.lastError && <div className="badge badge-danger">{sidecarStatus.lastError}</div>}
+            </div>
+            <div
+              style={{
+                background: '#090c12',
+                color: '#9aa4ba',
+                borderRadius: 12,
+                padding: 12,
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11.5,
+                maxHeight: 220,
+                overflowY: 'auto',
+                whiteSpace: 'pre-wrap',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              {(sidecarStatus?.logs || ['[web] 浏览器调试模式']).join('\n')}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'profile' && (
+        <div className="grid-2" style={{ alignItems: 'start' }}>
+          <div className="card col">
+            <div className="card-title">基础学习资料</div>
+            <div className="muted">本地账号：{me?.phone || '—'}（ID #{me?.id || '—'}）</div>
+            <label>
+              <div className="muted" style={{ marginBottom: 4 }}>昵称</div>
+              <input className="input" maxLength={20} value={nickname} onChange={(e) => setNickname(e.target.value)} />
+            </label>
+            <label>
+              <div className="muted" style={{ marginBottom: 4 }}>阶段 / 年级</div>
+              <input className="input" maxLength={16} value={grade} onChange={(e) => setGrade(e.target.value)} />
+            </label>
+            <label>
+              <div className="muted" style={{ marginBottom: 4 }}>专业方向</div>
+              <input className="input" maxLength={32} value={major} onChange={(e) => setMajor(e.target.value)} />
+            </label>
+            <label>
+              <div className="muted" style={{ marginBottom: 4 }}>备考目标</div>
+              <input className="input" maxLength={128} value={goal} onChange={(e) => setGoal(e.target.value)} />
+            </label>
+            <button className="btn btn-primary" onClick={() => void handleSaveMe()}>
+              <Save size={14} /> 保存资料
+            </button>
+          </div>
+
+          <div className="card col">
+            <div className="card-title">
+              <span>学习画像标签</span>
+              <button className="btn btn-sm btn-primary" onClick={() => setTab('questionnaire')}>填写 / 重测问卷</button>
             </div>
             {profile?.derived_tags && profile.derived_tags.length > 0 && (
               <div>
@@ -390,7 +358,7 @@ export function SettingsPage({
               <div key={g.label}>
                 <div className="muted" style={{ marginBottom: 5 }}>{g.label}</div>
                 <div className="chips">
-                  {g.list.length > 0 ? g.list.map((t) => <span key={t} className="badge">{t}</span>) : <span className="muted">未评估</span>}
+                  {g.list.length > 0 ? g.list.map((t) => <span key={t} className="badge">{t}</span>) : <span className="muted">尚未评估</span>}
                 </div>
               </div>
             ))}
@@ -398,35 +366,30 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* TAB 3: 25 题注册画像问卷 */}
       {tab === 'questionnaire' && (
         <div className="card col">
           <div className="between">
             <div>
-              <strong>25 题学习画像问卷（允许跳过任意题，提交后实时刷新 AI 学伴人格）</strong>
-              <div className="muted">已答 {Object.values(answers).filter((v) => v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)).length} / 25 题</div>
+              <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 17 }}>25 题学习画像问卷</strong>
+              <div className="muted">已作答 {answeredCount} / 25 题（允许跳过任意题，提交后实时派生学伴人格）</div>
             </div>
             <button className="btn btn-primary" disabled={submittingQ} onClick={() => void handleSubmitQuestionnaire()}>
-              {submittingQ ? '提交中...' : '提交生成我的学习画像'}
+              {submittingQ ? '提交中…' : '提交生成我的学习画像'}
             </button>
           </div>
 
-          <div className="col" style={{ gap: 14 }}>
+          <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
+            <div style={{ width: `${Math.round((answeredCount / 25) * 100)}%`, height: '100%', background: 'var(--accent)', transition: 'width 0.3s ease' }} />
+          </div>
+
+          <div className="col" style={{ gap: 12 }}>
             {QUESTIONNAIRE.map((q) => {
               const val = answers[q.id]
               return (
-                <div
-                  key={q.id}
-                  style={{
-                    padding: 14,
-                    borderRadius: 12,
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border)',
-                  }}
-                >
-                  <div className="between" style={{ marginBottom: 8 }}>
+                <div key={q.id} className="card-subtle">
+                  <div className="between" style={{ marginBottom: 9 }}>
                     <strong>{q.id}. {q.title}</strong>
-                    <span className="muted">{q.section}</span>
+                    <span className="muted" style={{ fontSize: 11.5 }}>{q.section}</span>
                   </div>
                   {q.type === 'single' && (
                     <div className="chips">
@@ -483,21 +446,16 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* TAB 4: 隐私、设备、数据导出与注销 */}
       {tab === 'privacy' && (
         <div className="grid-2" style={{ alignItems: 'start' }}>
           <div className="card col">
             <div className="card-title">隐私与通知开关</div>
             {[
-              { key: 'personalized_rec' as const, title: '学伴个性化长期记忆', desc: '关闭后立即停用记忆提炼、对话注入与召回' },
-              { key: 'push_enabled' as const, title: '学伴主动关怀消息', desc: '允许在 07:30-22:30 间按情绪生成关怀消息' },
-              { key: 'show_online' as const, title: '展示学习在线状态', desc: '用于后续学习室状态展示' },
+              { key: 'personalized_rec' as const, title: '学伴个性化长期记忆', desc: '关闭后立即停用记忆提炼、对话注入与检索' },
+              { key: 'push_enabled' as const, title: '学伴主动关怀', desc: '07:30–22:30 内按情绪与间隔温和触发' },
+              { key: 'show_online' as const, title: '在线学习状态', desc: '用于后续共学状态展示' },
             ].map((item) => (
-              <div
-                key={item.key}
-                className="between"
-                style={{ padding: 12, borderRadius: 10, background: 'var(--bg-input)' }}
-              >
+              <div key={item.key} className="card-subtle between">
                 <div>
                   <strong>{item.title}</strong>
                   <div className="muted">{item.desc}</div>
@@ -511,12 +469,12 @@ export function SettingsPage({
               </div>
             ))}
 
-            <div className="card-title" style={{ marginTop: 10 }}>登录设备管理（{devices.length}）</div>
+            <div className="card-title" style={{ marginTop: 8 }}>登录设备（{devices.length}）</div>
             <div className="col" style={{ gap: 8 }}>
               {devices.map((d) => {
                 const isCurrent = d.device_id === api.getCurrentDeviceId()
                 return (
-                  <div key={d.id} className="between" style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)' }}>
+                  <div key={d.id} className="card-subtle between">
                     <div>
                       <strong>{d.device_id}</strong> <span className="badge">{d.platform || 'unknown'}</span>
                       {isCurrent && <span className="badge badge-success" style={{ marginLeft: 6 }}>当前设备</span>}
@@ -525,7 +483,6 @@ export function SettingsPage({
                     <button
                       className="btn btn-sm btn-danger"
                       disabled={isCurrent}
-                      title={isCurrent ? '当前使用中的桌面端设备不可下线' : '下线该设备'}
                       onClick={() => void handleRevokeDevice(d.id)}
                     >
                       <Trash2 size={12} /> {isCurrent ? '使用中' : '下线'}
@@ -537,15 +494,12 @@ export function SettingsPage({
           </div>
 
           <div className="card col">
-            <div className="card-title">V0.3 个人学习数据导出与冷静期注销（ACC-08）</div>
+            <div className="card-title">个人学习数据归档与注销（V0.3）</div>
             <button className="btn btn-gold" onClick={() => void handleExportData()}>
               <Download size={15} /> 一键导出全部个人学习数据（JSON）
             </button>
 
-            <div
-              className="col"
-              style={{ padding: 12, borderRadius: 10, background: 'var(--bg-input)', border: '1px solid var(--border)' }}
-            >
+            <div className="card-subtle col">
               <strong style={{ color: 'var(--danger)' }}>7 天冷静期注销申请</strong>
               <div className="row">
                 <input
@@ -554,27 +508,19 @@ export function SettingsPage({
                   value={deleteConfirm}
                   onChange={(e) => setDeleteConfirm(e.target.value)}
                 />
-                <button className="btn btn-danger btn-sm" onClick={() => void handleRequestDelete()}>
-                  提交注销
-                </button>
-                <button className="btn btn-sm" onClick={() => void handleCancelDelete()}>
-                  撤回申请
-                </button>
+                <button className="btn btn-danger btn-sm" onClick={() => void handleRequestDelete()}>提交</button>
+                <button className="btn btn-sm" onClick={() => void handleCancelDelete()}>撤回</button>
               </div>
             </div>
 
             <div className="muted">历史申请记录（{dataRequests.length}）</div>
             <div className="col" style={{ gap: 6, maxHeight: 240, overflowY: 'auto' }}>
               {dataRequests.map((r) => (
-                <div key={r.id} className="between" style={{ padding: 8, borderRadius: 8, background: 'var(--bg-input)', fontSize: 12.5 }}>
+                <div key={r.id} className="card-subtle between" style={{ padding: '8px 10px', fontSize: 12.5 }}>
                   <span>
-                    <span className="badge" style={{ marginRight: 6 }}>{r.request_type}</span>
+                    <span className="badge badge-gold" style={{ marginRight: 6 }}>{r.request_type}</span>
                     {r.status}
-                    {r.scheduled_at && (
-                      <span className="muted" style={{ marginLeft: 8 }}>
-                        预计执行：{new Date(r.scheduled_at).toLocaleString()}
-                      </span>
-                    )}
+                    {r.scheduled_at && <span className="muted" style={{ marginLeft: 8 }}>预计执行：{new Date(r.scheduled_at).toLocaleString()}</span>}
                   </span>
                   <span className="muted">{new Date(r.created_at).toLocaleString()}</span>
                 </div>

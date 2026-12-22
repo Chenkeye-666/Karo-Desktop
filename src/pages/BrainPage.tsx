@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
-  Brain,
   Calendar,
+  Columns2,
+  Eye,
   FileText,
   Layers,
   MessageSquare,
+  PenLine,
   Plus,
+  RotateCw,
   Save,
   Send,
   Square,
@@ -29,13 +32,15 @@ interface BrainPageProps {
   isActive?: boolean
 }
 
-type BrainTab = 'files' | 'notes' | 'rag' | 'flashcards' | 'diaries'
+type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'diaries'
+type EditorView = 'split' | 'edit' | 'preview'
 
 const ALLOWED_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [tab, setTab] = useState<BrainTab>('notes')
+  const [editorView, setEditorView] = useState<EditorView>('split')
 
   // Files state
   const [files, setFiles] = useState<BrainFile[]>([])
@@ -72,7 +77,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [cardFront, setCardFront] = useState('')
   const [cardBack, setCardBack] = useState('')
   const [cardSubject, setCardSubject] = useState('数学')
-  const [flippedCardId, setFlippedCardId] = useState<number | null>(null)
+  const [showCardForm, setShowCardForm] = useState(false)
+  const [cardIndex, setCardIndex] = useState(0)
+  const [cardFlipped, setCardFlipped] = useState(false)
 
   // Diaries state
   const [diaries, setDiaries] = useState<BrainDiary[]>([])
@@ -105,8 +112,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
   const loadFlashcards = useCallback(async () => {
     const res = await api.listFlashcards({ due_only: dueOnly, page: 1, page_size: 50 })
-    setCards(res.items || [])
+    const items = res.items || []
+    setCards(items)
     setDueCount(res.due_count ?? 0)
+    setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
+    setCardFlipped(false)
   }, [dueOnly])
 
   const loadDiaries = useCallback(async () => {
@@ -130,7 +140,6 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     void loadDiaries().catch((err) => onToast(err instanceof Error ? err.message : '加载日记失败', 'error'))
   }, [loadDiaries, onToast])
 
-  // 自动轮询 parsing 中的文件
   useEffect(() => {
     const hasParsing = files.some((f) => f.parse_status === 'parsing')
     if (!hasParsing) return
@@ -158,7 +167,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
           continue
         }
         const created = await api.uploadBrainFile(file, fileSubject)
-        onToast(`已上传《${created.title}》，正在后台解析切片`, 'success')
+        onToast(`已上传《${created.title}》，后台正在切片`, 'success')
       }
       await loadFiles()
     } catch (err) {
@@ -190,9 +199,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   }
 
   async function handleSelectNote(id: number) {
-    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定切换并放弃未保存内容吗？')) {
-      return
-    }
+    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定切换并放弃未保存内容吗？')) return
     try {
       const detail = await api.getBrainNote(id)
       setActiveNote(detail)
@@ -206,9 +213,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   }
 
   function handleNewNote() {
-    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定新建并清空编辑区吗？')) {
-      return
-    }
+    if (noteDirty && !window.confirm('当前笔记有未保存修改，确定新建并清空编辑区吗？')) return
     setActiveNote(null)
     setNoteTitle('')
     setNoteContent('')
@@ -258,7 +263,6 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
-  // Ctrl+S 快捷保存笔记
   useEffect(() => {
     if (!isActive || tab !== 'notes') return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -275,7 +279,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   async function handleDeleteNote(id: number) {
     try {
       await api.deleteBrainNote(id)
-      if (activeNote?.id === id) handleNewNote()
+      if (activeNote?.id === id) {
+        setActiveNote(null)
+        setNoteTitle('')
+        setNoteContent('')
+        setNoteTagsInput('')
+        setNoteDirty(false)
+      }
       await loadNotes()
       onToast('笔记已删除', 'success')
     } catch (err) {
@@ -326,7 +336,8 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
       })
       setCardFront('')
       setCardBack('')
-      onToast('闪卡已创建', 'success')
+      setShowCardForm(false)
+      onToast('已加入 SM-2 复习队列', 'success')
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '创建闪卡失败', 'error')
@@ -336,8 +347,8 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   async function handleReviewCard(id: number, quality: number) {
     try {
       const updated = await api.reviewFlashcard(id, quality)
-      setFlippedCardId(null)
-      onToast(`已按 SM-2 调度下次复习（间隔 ${updated.interval_days} 天）`, 'success')
+      setCardFlipped(false)
+      onToast(`记忆已调度 · 下次间隔 ${updated.interval_days} 天`, 'success')
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '评分失败', 'error')
@@ -370,53 +381,54 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
+  const currentCard = cards[cardIndex] || null
+
   return (
     <div className="page-full">
       <div className="page-header">
         <div>
-          <h1 className="page-title">
-            <Brain size={22} color="var(--accent)" />
-            学习智脑（知识库 · 笔记 · RAG · 闪卡）
-          </h1>
-          <p className="page-desc">真 PDF / DOCX / 图片 OCR 切片 · 双栏 Markdown+KaTeX · 带引用流式问答 · SM-2 复习闪卡</p>
+          <h1 className="page-title">学习智脑</h1>
+          <p className="page-desc">Markdown + KaTeX 知识工坊 · 真 PDF 切片 · 带引用流式 RAG · SM-2 闪卡</p>
         </div>
         <div className="tabs">
           <button className={`tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
-            <BookOpen size={14} /> 笔记 ({notes.length})
+            <BookOpen size={13} /> 笔记 ({notes.length})
           </button>
           <button className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>
-            <FileText size={14} /> 资料 ({files.length})
+            <FileText size={13} /> 资料库 ({files.length})
           </button>
           <button className={`tab ${tab === 'rag' ? 'active' : ''}`} onClick={() => setTab('rag')}>
-            <MessageSquare size={14} /> 资料问答
+            <MessageSquare size={13} /> 资料问答
           </button>
           <button className={`tab ${tab === 'flashcards' ? 'active' : ''}`} onClick={() => setTab('flashcards')}>
-            <Layers size={14} /> 闪卡 {dueCount > 0 ? `(${dueCount})` : ''}
+            <Layers size={13} /> 闪卡 {dueCount > 0 ? `(${dueCount})` : ''}
           </button>
           <button className={`tab ${tab === 'diaries' ? 'active' : ''}`} onClick={() => setTab('diaries')}>
-            <Calendar size={14} /> 日记
+            <Calendar size={13} /> 日记
           </button>
         </div>
       </div>
 
-      {/* TAB 1: 双栏 Markdown 笔记 */}
+      {/* TAB 1: Notion / Obsidian 风格笔记工坊 */}
       {tab === 'notes' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr 1fr', gap: 14, flex: 1, minHeight: 0 }}>
-          <div className="card col" style={{ minHeight: 0, overflow: 'hidden' }}>
-            <div className="row">
+        <div style={{ display: 'grid', gridTemplateColumns: '256px 1fr', gap: 16, flex: 1, minHeight: 0 }}>
+          {/* 左侧笔记目录 */}
+          <div className="card col" style={{ minHeight: 0, padding: 14, gap: 10 }}>
+            <div className="row" style={{ gap: 6 }}>
               <input
                 className="input"
-                placeholder="搜索笔记标题/正文"
+                style={{ padding: '7px 10px', fontSize: 12.5 }}
+                placeholder="搜索笔记…"
                 value={noteKeyword}
                 onChange={(e) => setNoteKeyword(e.target.value)}
               />
-              <button className="btn btn-primary btn-sm" onClick={handleNewNote} title="新建笔记">
+              <button className="btn btn-primary btn-sm" style={{ padding: '7px 10px' }} onClick={handleNewNote} title="新建笔记">
                 <Plus size={14} />
               </button>
             </div>
-            <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 8 }}>
+            <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 6 }}>
               {notes.length === 0 ? (
-                <div className="empty-state">还没有笔记，点右上角新建</div>
+                <div className="empty-state" style={{ padding: '24px 8px' }}>还没有笔记，点右上角新建</div>
               ) : (
                 notes.map((n) => (
                   <div
@@ -424,17 +436,20 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     onClick={() => void handleSelectNote(n.id)}
                     style={{
                       padding: '10px 12px',
-                      borderRadius: 10,
+                      borderRadius: 11,
                       cursor: 'pointer',
-                      background: activeNote?.id === n.id ? 'var(--accent-soft)' : 'var(--bg-input)',
-                      border: `1px solid ${activeNote?.id === n.id ? 'var(--accent)' : 'var(--border)'}`,
+                      background: activeNote?.id === n.id ? 'var(--accent-soft)' : 'var(--bg-card-subtle)',
+                      border: `1px solid ${activeNote?.id === n.id ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                      transition: 'all 0.14s ease',
                     }}
                   >
                     <div className="between">
-                      <strong style={{ fontSize: 13.5 }}>{n.title}</strong>
+                      <strong style={{ fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {n.title}
+                      </strong>
                       <button
-                        className="btn btn-sm btn-danger"
-                        style={{ padding: '2px 6px' }}
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: 3, color: 'var(--text-muted)' }}
                         onClick={(e) => {
                           e.stopPropagation()
                           void handleDeleteNote(n.id)
@@ -443,13 +458,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                         <Trash2 size={12} />
                       </button>
                     </div>
-                    <div className="muted" style={{ marginTop: 4 }}>
+                    <div className="muted" style={{ marginTop: 3, fontSize: 11.5 }}>
                       v{n.version} · {new Date(n.updated_at).toLocaleDateString()}
                     </div>
                     {n.tags?.length > 0 && (
                       <div className="chips" style={{ marginTop: 6, gap: 4 }}>
-                        {n.tags.map((t) => (
-                          <span key={t} className="badge" style={{ fontSize: 10.5 }}>#{t}</span>
+                        {n.tags.slice(0, 4).map((t) => (
+                          <span key={t} className="badge" style={{ fontSize: 10 }}>#{t}</span>
                         ))}
                       </div>
                     )}
@@ -459,82 +474,119 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             </div>
           </div>
 
-          <div className="card col" style={{ minHeight: 0 }}>
-            <div className="between">
+          {/* 右侧沉浸工作台（支持编辑 / 分栏 / 预览三模式） */}
+          <div className="card col" style={{ minHeight: 0, padding: '16px 22px 14px', gap: 10 }}>
+            <div className="between" style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: 10 }}>
               <input
-                className="input"
-                placeholder="笔记标题（必填）"
+                className="editor-title-input"
+                placeholder="无标题笔记…"
                 value={noteTitle}
                 onChange={(e) => {
                   setNoteTitle(e.target.value)
                   setNoteDirty(true)
                 }}
-                style={{ fontWeight: 600 }}
               />
-              <button className="btn btn-primary" disabled={savingNote} onClick={() => void handleSaveNote()}>
-                <Save size={14} /> {activeNote ? (noteDirty ? '保存* (Ctrl+S)' : '已保存') : '创建笔记'}
-              </button>
+              <div className="row" style={{ flexShrink: 0 }}>
+                <div className="tabs">
+                  <button className={`tab ${editorView === 'edit' ? 'active' : ''}`} style={{ padding: '5px 8px' }} title="纯编辑" onClick={() => setEditorView('edit')}>
+                    <PenLine size={13} />
+                  </button>
+                  <button className={`tab ${editorView === 'split' ? 'active' : ''}`} style={{ padding: '5px 8px' }} title="双栏对照" onClick={() => setEditorView('split')}>
+                    <Columns2 size={13} />
+                  </button>
+                  <button className={`tab ${editorView === 'preview' ? 'active' : ''}`} style={{ padding: '5px 8px' }} title="纯净阅读" onClick={() => setEditorView('preview')}>
+                    <Eye size={13} />
+                  </button>
+                </div>
+                <button className="btn btn-primary btn-sm" style={{ padding: '7px 14px' }} disabled={savingNote} onClick={() => void handleSaveNote()}>
+                  <Save size={13} /> {activeNote ? (noteDirty ? '保存*' : '已保存') : '保存笔记'}
+                </button>
+              </div>
             </div>
+
             <input
               className="input"
-              placeholder="自由标签，用逗号或空格分隔（如：线代, 特征值, 易错）"
+              style={{ padding: '6px 10px', fontSize: 12.5, background: 'transparent', borderColor: 'var(--border-subtle)' }}
+              placeholder="自由标签（逗号或空格分隔，例如：高数 泰勒公式 易错点）"
               value={noteTagsInput}
               onChange={(e) => {
                 setNoteTagsInput(e.target.value)
                 setNoteDirty(true)
               }}
             />
-            <textarea
-              className="textarea"
-              style={{ flex: 1, minHeight: 0, fontFamily: 'Cascadia Code, Consolas, monospace' }}
-              placeholder="支持 Markdown 与 LaTeX 数学公式（如 $E = mc^2$ 或 $$\int_0^1 x^2 dx$$）..."
-              value={noteContent}
-              onChange={(e) => {
-                setNoteContent(e.target.value)
-                setNoteDirty(true)
-              }}
-            />
-          </div>
 
-          <div className="card col" style={{ minHeight: 0, overflow: 'hidden' }}>
-            <div className="card-title" style={{ marginBottom: 4 }}>
-              <span>实时预览（Markdown + KaTeX）</span>
-              {activeNote && <span className="badge">版本 v{activeNote.version}</span>}
-            </div>
-            <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
-              {noteContent.trim() ? (
-                <MarkdownView content={noteContent} />
-              ) : (
-                <div className="empty-state">在左侧输入 Markdown / 公式后这里实时渲染</div>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns: editorView === 'split' ? '1fr 1fr' : '1fr',
+                gap: 18,
+              }}
+            >
+              {editorView !== 'preview' && (
+                <textarea
+                  className="textarea"
+                  style={{
+                    height: '100%',
+                    minHeight: 0,
+                    resize: 'none',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 13.5,
+                    background: 'var(--bg-card-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    padding: 16,
+                  }}
+                  placeholder="支持 Markdown 语法与 LaTeX 数学公式，例如 $\int_0^\pi \sin x\,dx = 2$…"
+                  value={noteContent}
+                  onChange={(e) => {
+                    setNoteContent(e.target.value)
+                    setNoteDirty(true)
+                  }}
+                />
               )}
+
+              {editorView !== 'edit' && (
+                <div
+                  style={{
+                    height: '100%',
+                    overflowY: 'auto',
+                    padding: '12px 16px',
+                    borderRadius: 12,
+                    background: 'var(--bg-card-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  {noteContent.trim() ? (
+                    <MarkdownView content={noteContent} />
+                  ) : (
+                    <div className="empty-state">左侧输入 Markdown / 公式后在此实时排版预览</div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="between" style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingTop: 4 }}>
+              <span>{noteContent.length} 字 · Ctrl+S 快捷保存</span>
+              <span>{activeNote ? `乐观锁版本 v${activeNote.version}` : '新建草稿'}</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: 资料库拖拽上传与切片查看 */}
+      {/* TAB 2: 资料库 */}
       {tab === 'files' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 16, flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col" style={{ minHeight: 0 }}>
             <div className="between">
               <div className="row">
-                <span className="muted">上传科目：</span>
-                <select
-                  className="select"
-                  style={{ width: 120 }}
-                  value={fileSubject}
-                  onChange={(e) => setFileSubject(e.target.value)}
-                >
+                <span className="muted">上传归类：</span>
+                <select className="select" style={{ width: 116 }} value={fileSubject} onChange={(e) => setFileSubject(e.target.value)}>
                   {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
-              <select
-                className="select"
-                style={{ width: 140 }}
-                value={fileFilterSubject}
-                onChange={(e) => setFileFilterSubject(e.target.value)}
-              >
-                <option value="">筛选：全部科目</option>
+              <select className="select" style={{ width: 140 }} value={fileFilterSubject} onChange={(e) => setFileFilterSubject(e.target.value)}>
+                <option value="">全部科目</option>
                 {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
@@ -553,11 +605,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 void handleUploadFiles(e.dataTransfer.files)
               }}
             >
-              <Upload size={24} color="var(--accent)" />
+              <Upload size={22} color="var(--accent)" />
               <div style={{ fontWeight: 600, marginTop: 6 }}>
-                {uploading ? '正在上传...' : '拖拽或点击上传学习资料（PDF / DOCX / TXT / 图片，≤20MB）'}
+                {uploading ? '正在上传解析…' : '拖入或点击上传 PDF / DOCX / TXT / 图片（≤20MB）'}
               </div>
-              <div className="muted">中文 PDF 自动提取正文并按 450/80 滑动重叠切片，供 RAG 精准引用</div>
+              <div className="muted">中文 PDF 自动提取正文并做 450/80 滑动重叠切片，供资料问答精准溯源</div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -570,7 +622,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
             <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 8 }}>
               {files.length === 0 ? (
-                <div className="empty-state">暂无资料，拖拽一份真题 PDF 或讲义试试</div>
+                <div className="empty-state">暂无资料，把考研讲义或真题 PDF 拖进来吧</div>
               ) : (
                 files.map((f) => (
                   <div
@@ -578,11 +630,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     onClick={() => void handleOpenFile(f.id)}
                     className="between"
                     style={{
-                      padding: '10px 12px',
-                      borderRadius: 10,
+                      padding: '11px 14px',
+                      borderRadius: 12,
                       cursor: 'pointer',
-                      background: selectedFile?.id === f.id ? 'var(--accent-soft)' : 'var(--bg-input)',
-                      border: `1px solid ${selectedFile?.id === f.id ? 'var(--accent)' : 'var(--border)'}`,
+                      background: selectedFile?.id === f.id ? 'var(--accent-soft)' : 'var(--bg-card-subtle)',
+                      border: `1px solid ${selectedFile?.id === f.id ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
@@ -598,15 +650,16 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                                 : 'badge-danger'
                           }`}
                         >
-                          {f.parse_status === 'ok' ? '已切片' : f.parse_status === 'parsing' ? '解析中...' : '解析失败'}
+                          {f.parse_status === 'ok' ? '已切片' : f.parse_status === 'parsing' ? '解析中' : '失败'}
                         </span>
                       </div>
                       <div className="muted" style={{ marginTop: 3 }}>
-                        {f.file_type.toUpperCase()} · {new Date(f.created_at).toLocaleDateString()} · {f.summary || '等待生成摘要'}
+                        {f.file_type.toUpperCase()} · {new Date(f.created_at).toLocaleDateString()} · {f.summary || '解析中'}
                       </div>
                     </div>
                     <button
-                      className="btn btn-sm btn-danger"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--danger)' }}
                       onClick={(e) => {
                         e.stopPropagation()
                         void handleDeleteFile(f.id)
@@ -622,29 +675,20 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
           <div className="card col" style={{ minHeight: 0 }}>
             <div className="card-title">
-              <span>文件切片详情</span>
-              {selectedFile && <span className="badge">{selectedFile.chunks?.length || 0} 切片</span>}
+              <span>知识切片预览</span>
+              {selectedFile && <span className="badge badge-gold">{selectedFile.chunks?.length || 0} 切片</span>}
             </div>
             {!selectedFile ? (
-              <div className="empty-state">点击左侧任意文件查看提取摘要与 RAG 切片内容</div>
+              <div className="empty-state">选择左侧资料查看摘要与分段切片</div>
             ) : (
               <div className="col" style={{ flex: 1, overflowY: 'auto' }}>
-                <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-input)' }}>
+                <div className="card-subtle">
                   <strong>{selectedFile.title}</strong>
                   <div className="muted" style={{ marginTop: 4 }}>{selectedFile.summary}</div>
                 </div>
                 {(selectedFile.chunks || []).map((c) => (
-                  <div
-                    key={c.seq}
-                    style={{
-                      padding: 10,
-                      borderRadius: 10,
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border)',
-                      fontSize: 13,
-                    }}
-                  >
-                    <div className="muted" style={{ marginBottom: 4 }}>切片 #{c.seq}</div>
+                  <div key={c.seq} className="card-subtle" style={{ fontSize: 13 }}>
+                    <div className="muted" style={{ marginBottom: 4, fontFamily: 'var(--font-mono)' }}>CHUNK #{c.seq}</div>
                     <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
                   </div>
                 ))}
@@ -654,23 +698,23 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         </div>
       )}
 
-      {/* TAB 3: 带引用流式 RAG 问答 */}
+      {/* TAB 3: 引用流式 RAG 问答 */}
       {tab === 'rag' && (
         <div className="card col" style={{ flex: 1, minHeight: 0 }}>
           <div className="row">
             <select
               className="select"
-              style={{ width: 140 }}
+              style={{ width: 155 }}
               value={ragScope}
               onChange={(e) => setRagScope(e.target.value as 'all' | 'file' | 'note')}
             >
-              <option value="all">范围：全部资料+笔记</option>
+              <option value="all">全部资料与笔记</option>
               <option value="file">仅上传资料</option>
               <option value="note">仅 Markdown 笔记</option>
             </select>
             <input
               className="input"
-              placeholder="向你的个人知识库提问（零命中时不瞎编、不扣配额）..."
+              placeholder="基于你的个人知识库提问（零命中不编造、不扣配额）…"
               value={ragQuestion}
               onChange={(e) => setRagQuestion(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleRagAsk()}
@@ -681,48 +725,35 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
               </button>
             ) : (
               <button className="btn btn-primary" disabled={!ragQuestion.trim()} onClick={() => void handleRagAsk()}>
-                <Send size={14} /> 提问
+                <Send size={14} /> 检索问答
               </button>
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, flex: 1, minHeight: 0 }}>
-            <div
-              style={{
-                overflowY: 'auto',
-                padding: 16,
-                borderRadius: 12,
-                background: 'var(--bg-input)',
-                border: '1px solid var(--border)',
-              }}
-            >
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 330px', gap: 18, flex: 1, minHeight: 0 }}>
+            <div className="card-subtle" style={{ overflowY: 'auto', padding: 20 }}>
               {ragAnswer ? (
                 <MarkdownView content={ragAnswer} />
               ) : (
                 <div className="empty-state">
-                  输入问题后，智脑将基于你的 PDF/DOCX/图片与 Markdown 笔记进行 BM25+ 召回并流式回答
+                  <MessageSquare size={26} color="var(--accent)" />
+                  <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
+                    向你的私人知识库发问
+                  </div>
+                  <div className="muted">系统使用 BM25+ 召回你的 PDF / DOCX / 笔记片段并给出带引用的精准解答</div>
                 </div>
               )}
             </div>
 
             <div className="col" style={{ overflowY: 'auto' }}>
-              <strong style={{ fontSize: 13.5 }}>引用来源（{ragCitations.length}）</strong>
+              <strong style={{ fontSize: 13.5 }}>引用溯源（{ragCitations.length}）</strong>
               {ragCitations.length === 0 ? (
-                <div className="muted">回答完成后将在此展示命中的资料片段来源</div>
+                <div className="muted">回答生成后将在此展示命中的原文出处</div>
               ) : (
                 ragCitations.map((c, idx) => (
-                  <div
-                    key={`${c.source_type}-${c.source_id}-${c.seq}-${idx}`}
-                    style={{
-                      padding: 10,
-                      borderRadius: 10,
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border)',
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <div className="row" style={{ marginBottom: 4 }}>
-                      <span className="badge">{c.source_type === 'file' ? '资料' : '笔记'}</span>
+                  <div key={`${c.source_type}-${c.source_id}-${c.seq}-${idx}`} className="card-subtle" style={{ fontSize: 12.5 }}>
+                    <div className="row" style={{ marginBottom: 5 }}>
+                      <span className="badge badge-gold">{c.source_type === 'file' ? '资料' : '笔记'}</span>
                       <strong>{c.title}</strong>
                       <span className="muted">#{c.seq}</span>
                     </div>
@@ -735,119 +766,139 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         </div>
       )}
 
-      {/* TAB 4: V0.3 SM-2 复习闪卡 */}
+      {/* TAB 4: SM-2 实体闪卡舞台 */}
       {tab === 'flashcards' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: 16, flex: 1, minHeight: 0 }}>
-          <div className="card col">
-            <div className="card-title">新建复习闪卡</div>
-            <select className="select" value={cardSubject} onChange={(e) => setCardSubject(e.target.value)}>
-              {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <textarea
-              className="textarea"
-              placeholder="正面：问题 / 概念 / 公式提示"
-              value={cardFront}
-              onChange={(e) => setCardFront(e.target.value)}
-            />
-            <textarea
-              className="textarea"
-              placeholder="背面：标准答案 / 推导过程（支持 Markdown + LaTeX）"
-              value={cardBack}
-              onChange={(e) => setCardBack(e.target.value)}
-            />
-            <button className="btn btn-primary" onClick={() => void handleCreateCard()}>
-              <Plus size={14} /> 加入 SM-2 闪卡队列
+        <div className="card col" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <div className="between">
+            <div className="row">
+              <span className="badge badge-gold">到期复习 {dueCount} 张</span>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 13, color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
+                仅看到期卡片
+              </label>
+            </div>
+            <button className="btn btn-primary btn-sm" onClick={() => setShowCardForm((v) => !v)}>
+              <Plus size={14} /> {showCardForm ? '收起新建' : '新建闪卡'}
             </button>
           </div>
 
-          <div className="card col" style={{ minHeight: 0 }}>
-            <div className="between">
-              <div className="row">
-                <strong>闪卡列表</strong>
-                <span className="badge badge-gold">待复习 {dueCount} 张</span>
+          {showCardForm && (
+            <div className="card-subtle col" style={{ maxWidth: 680, width: '100%', margin: '0 auto' }}>
+              <div className="between">
+                <strong>新增复习闪卡</strong>
+                <select className="select" style={{ width: 120 }} value={cardSubject} onChange={(e) => setCardSubject(e.target.value)}>
+                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
               </div>
-              <label className="row" style={{ cursor: 'pointer', fontSize: 13 }}>
-                <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
-                仅看到期复习
-              </label>
+              <textarea
+                className="textarea"
+                style={{ minHeight: 72 }}
+                placeholder="正面：问题 / 概念 / 公式提示…"
+                value={cardFront}
+                onChange={(e) => setCardFront(e.target.value)}
+              />
+              <textarea
+                className="textarea"
+                style={{ minHeight: 88 }}
+                placeholder="背面：标准答案 / 推导（支持 Markdown 与 LaTeX）…"
+                value={cardBack}
+                onChange={(e) => setCardBack(e.target.value)}
+              />
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button className="btn btn-sm" onClick={() => setShowCardForm(false)}>取消</button>
+                <button className="btn btn-primary btn-sm" onClick={() => void handleCreateCard()}>保存并入队</button>
+              </div>
             </div>
-            <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 10 }}>
-              {cards.length === 0 ? (
-                <div className="empty-state">{dueOnly ? '太棒了，当前没有到期需要复习的闪卡！' : '暂无闪卡'}</div>
-              ) : (
-                cards.map((c) => {
-                  const flipped = flippedCardId === c.id
-                  return (
-                    <div
-                      key={c.id}
-                      style={{
-                        padding: 14,
-                        borderRadius: 12,
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border)',
+          )}
+
+          {!currentCard ? (
+            <div className="empty-state" style={{ flex: 1 }}>
+              <Layers size={28} color="var(--teal)" />
+              <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)' }}>
+                {dueOnly ? '今天到期的闪卡已经全部复习完毕' : '还没有创建复习闪卡'}
+              </div>
+              <div className="muted">点击右上角「新建闪卡」或取消勾选「仅看到期卡片」浏览全部</div>
+            </div>
+          ) : (
+            <div className="col" style={{ alignItems: 'center', justifyContent: 'center', flex: 1, gap: 18, padding: '10px 0' }}>
+              <div className="muted">
+                卡片 {cardIndex + 1} / {cards.length} · 间隔 {currentCard.interval_days} 天 · EF {currentCard.ease_factor.toFixed(2)}
+              </div>
+
+              <div className="flashcard-stage">
+                <div className="flashcard-surface" onClick={() => setCardFlipped((v) => !v)}>
+                  <div className="between">
+                    <span className="badge badge-gold">{currentCard.subject_tag}</span>
+                    <span className="row muted" style={{ fontSize: 12 }}>
+                      <RotateCw size={12} /> {cardFlipped ? '答案面（点击翻回）' : '问题面（点击翻转看答案）'}
+                    </span>
+                  </div>
+
+                  <div style={{ margin: '22px 0', fontSize: 16 }}>
+                    <MarkdownView content={cardFlipped ? currentCard.back : currentCard.front} />
+                  </div>
+
+                  <div className="between">
+                    <span className="muted">已复习 {currentCard.repetitions} 次</span>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--danger)' }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleDeleteCard(currentCard.id)
                       }}
                     >
-                      <div className="between" style={{ marginBottom: 8 }}>
-                        <div className="row">
-                          <span className="badge">{c.subject_tag}</span>
-                          <span className="muted">
-                            间隔 {c.interval_days} 天 · EF {c.ease_factor.toFixed(2)} · 复习 {c.repetitions} 次
-                          </span>
-                        </div>
-                        <button className="btn btn-sm btn-danger" onClick={() => void handleDeleteCard(c.id)}>
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                      <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8 }}>
-                        <MarkdownView content={c.front} />
-                      </div>
-                      {!flipped ? (
-                        <button className="btn btn-sm" onClick={() => setFlippedCardId(c.id)}>
-                          显示背面答案
-                        </button>
-                      ) : (
-                        <div className="col" style={{ gap: 10 }}>
-                          <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-card)' }}>
-                            <MarkdownView content={c.back} />
-                          </div>
-                          <div className="row" style={{ flexWrap: 'wrap' }}>
-                            <span className="muted">记忆评分：</span>
-                            {[
-                              { q: 1, label: '1 忘了', cls: 'btn-danger' },
-                              { q: 3, label: '3 吃力', cls: '' },
-                              { q: 4, label: '4 记得', cls: 'btn-primary' },
-                              { q: 5, label: '5 秒答', cls: 'btn-gold' },
-                            ].map((opt) => (
-                              <button
-                                key={opt.q}
-                                className={`btn btn-sm ${opt.cls}`}
-                                onClick={() => void handleReviewCard(c.id, opt.q)}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })
+                      <Trash2 size={13} /> 删除
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {cardFlipped ? (
+                <div className="row" style={{ gap: 10 }}>
+                  {[
+                    { q: 1, label: '1 · 忘了', cls: 'btn-danger' },
+                    { q: 3, label: '3 · 吃力', cls: '' },
+                    { q: 4, label: '4 · 记得', cls: 'btn-teal' },
+                    { q: 5, label: '5 · 秒答', cls: 'btn-primary' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.q}
+                      className={`btn ${opt.cls}`}
+                      onClick={() => void handleReviewCard(currentCard.id, opt.q)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="row">
+                  <button className="btn btn-sm" disabled={cardIndex <= 0} onClick={() => { setCardIndex((i) => i - 1); setCardFlipped(false) }}>
+                    上一张
+                  </button>
+                  <button className="btn btn-primary" onClick={() => setCardFlipped(true)}>
+                    翻转查看答案
+                  </button>
+                  <button className="btn btn-sm" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setCardFlipped(false) }}>
+                    下一张
+                  </button>
+                </div>
               )}
             </div>
-          </div>
+          )}
         </div>
       )}
 
       {/* TAB 5: 学习日记 */}
       {tab === 'diaries' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 16, flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col">
-            <div className="card-title">写一条学习日记</div>
+            <div className="card-title">写一篇今日复盘</div>
             <div className="row">
               <input type="date" className="input" value={diaryDate} onChange={(e) => setDiaryDate(e.target.value)} />
               <input
                 className="input"
-                placeholder="心情（如：充实/有点累）"
+                placeholder="心情（如：充实）"
                 maxLength={16}
                 value={diaryMood}
                 onChange={(e) => setDiaryMood(e.target.value)}
@@ -855,8 +906,8 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             </div>
             <textarea
               className="textarea"
-              style={{ minHeight: 180 }}
-              placeholder="记录今天攻克的难题、复盘心得..."
+              style={{ flex: 1, minHeight: 180 }}
+              placeholder="记下今天攻克的知识点、心得或明天最重要的 3 件事…"
               value={diaryContent}
               onChange={(e) => setDiaryContent(e.target.value)}
             />
@@ -866,26 +917,18 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
           </div>
 
           <div className="card col" style={{ minHeight: 0 }}>
-            <div className="card-title">日记时间线（{diaries.length}）</div>
+            <div className="card-title">复盘时间线（{diaries.length}）</div>
             <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 10 }}>
               {diaries.length === 0 ? (
-                <div className="empty-state">还没有学习日记</div>
+                <div className="empty-state">还没有写过学习日记</div>
               ) : (
                 diaries.map((d) => (
-                  <div
-                    key={d.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 12,
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
+                  <div key={d.id} className="card-subtle">
                     <div className="between" style={{ marginBottom: 6 }}>
-                      <strong>{d.entry_date}</strong>
+                      <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 15 }}>{d.entry_date}</strong>
                       {d.mood && <span className="badge badge-gold">{d.mood}</span>}
                     </div>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{d.content}</div>
+                    <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)' }}>{d.content}</div>
                   </div>
                 ))
               )}
