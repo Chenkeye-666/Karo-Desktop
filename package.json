@@ -7,12 +7,16 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev:web": "vite",
+    "typecheck": "tsc --noEmit",
     "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
     "build:web": "tsc --noEmit && vite build",
     "build": "pnpm run build:electron && pnpm run build:web",
     "dev": "pnpm run build:electron && concurrently -k \"vite --port 5173 --strictPort\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "start": "pnpm run build && electron .",
-    "test:backend": "backend\\.venv\\Scripts\\python.exe -m pytest -q backend/tests"
+    "test:web": "vitest run",
+    "test:backend": "backend\\.venv\\Scripts\\python.exe -m pytest -q backend/tests",
+    "test": "pnpm run typecheck && pnpm run test:web && pnpm run test:backend",
+    "check": "pnpm run test && pnpm run build"
   },
   "dependencies": {
     "katex": "^0.16.21",
@@ -33,6 +37,7 @@
     "esbuild": "^0.25.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
+    "vitest": "3.2.4",
     "wait-on": "^8.0.2"
   }
 }

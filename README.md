@@ -126,8 +126,13 @@ pnpm run dev
 |---|---|
 | `pnpm run start` | 编译主进程与前端资源并启动桌面端 |
 | `pnpm run dev` | 启动 Vite 热更新开发服并拉起 Electron |
-| `pnpm run build` | 执行 `esbuild` + `tsc --noEmit` + `vite build` 全量校验 |
-| `pnpm run test:backend` | 运行内置后端全部 411 条 `pytest` 用例 |
+| `pnpm run typecheck` | 执行 TypeScript 静态类型检查 |
+| `pnpm run test:web` | 运行 Vitest 前端单元测试 |
+| `pnpm run test:backend` | 运行内置后端全部 `pytest` 用例 |
+| `pnpm run test` | 一键运行类型检查 + 前端单测 + 后端全量测试 |
+| `pnpm run check` | 完整 CI 校验（`test` + `build`） |
+
+> 每次推送到 `main` 分支都会自动触发 GitHub Actions CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)），并行校验前端类型、Vitest 单测、生产构建与后端 Pytest 全量用例。
 
 | 场景 | 快捷键 |
 |---|---|

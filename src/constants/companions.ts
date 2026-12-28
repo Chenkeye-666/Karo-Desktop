@@ -2,7 +2,7 @@ import twinHizukiImg from '../assets/twin-hizuki.jpg'
 import twinMioImg from '../assets/twin-mio.jpg'
 import twinRinImg from '../assets/twin-rin.jpg'
 import twinYuzukiImg from '../assets/twin-yuzuki.jpg'
-import type { CustomPersonaPayload, TwinAvatarId, TwinQuickScene } from '../types/api'
+import type { CustomPersonaPayload, TwinAvatarId, TwinProactiveItem, TwinQuickScene } from '../types/api'
 
 export interface BondStory {
   level: number
@@ -354,9 +354,10 @@ export function buildCustomPersonaPayload(oc: CustomOcProfile): CustomPersonaPay
 export function buildStudyAwareGreeting(
   char: CompanionCharacter,
   callName: string,
-  snap: CompanionStudySnapshot
+  snap: CompanionStudySnapshot,
+  nowHour: number = new Date().getHours()
 ): string {
-  const hour = new Date().getHours()
+  const hour = nowHour
   const isLateNight = hour >= 23 || hour < 5
   const isMorning = hour >= 5 && hour < 11
   const { todayFocusMin, streak, dueFlashcards, wrongSubjects } = snap
@@ -413,4 +414,168 @@ export function buildStudyAwareGreeting(
   }
 
   return `${callName}，欢迎回来！${todayFocusMin > 0 ? `今天已经专注 ${todayFocusMin} 分钟啦，` : ''}随时可以和我聊聊你的学习计划。`
+}
+
+const LEGACY_AVATAR_NAMES = ['星空学者', '海边同桌', '森林伙伴']
+
+export function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveItem[] {
+  const seenScenes = new Set<string>()
+  const seenContent = new Set<string>()
+  const result: TwinProactiveItem[] = []
+  for (const item of items) {
+    const combined = `${item.title} ${item.content}`
+    if (LEGACY_AVATAR_NAMES.some((old) => combined.includes(old))) continue
+    const sceneKey = (item.scene || '').trim()
+    const contentKey = `${item.title}|${item.content}`
+    if ((sceneKey && seenScenes.has(sceneKey)) || seenContent.has(contentKey)) continue
+    if (sceneKey) seenScenes.add(sceneKey)
+    seenContent.add(contentKey)
+    result.push(item)
+    if (result.length >= 2) break
+  }
+  return result
+}
+
+const PROACTIVE_SCENE_VOICE: Record<
+  Exclude<TwinAvatarId, 'custom'>,
+  Record<string, { title: string; content: (callName: string) => string }>
+> = {
+  a1: {
+    welcome: {
+      title: '新同桌报到',
+      content: (c) => `哼，从今天起由我来监督你，${c}。有卡壳的题或拖延症犯了，直接把草稿拿过来。`,
+    },
+    care_crushed: {
+      title: '先歇一会儿',
+      content: (c) => `……今天状态不好就别硬扛了，${c}。喝口温水缓口气，我不会催你的。`,
+    },
+    encourage_anxious: {
+      title: '别慌，一步步来',
+      content: (c) => `卡住很正常，${c}，别一个人闷头急。挑最顺手的一小步拿过来，我帮你拆。`,
+    },
+    celebrate_happy: {
+      title: '干得不错嘛',
+      content: (c) => `……姑且夸你一句，${c}，最近手感挺稳。趁热顺手记两行关键思路，别明天又忘。`,
+    },
+    check_in: {
+      title: '人跑哪去了？',
+      content: (c) => `两天没见你来问问题了，${c}，没偷懒吧？有卡点就赶紧拿过来。`,
+    },
+  },
+  a2: {
+    welcome: {
+      title: '柚希来陪你啦～',
+      content: (c) => `嗨呀 ${c}，以后就在这方书桌一起学习吧！想聊计划或者学不动求哄，随时喊我哦～`,
+    },
+    care_crushed: {
+      title: '辛苦啦，先抱抱',
+      content: (c) => `累了就安心停下来歇一会儿呀，${c}，喝口热茶放空两分钟，我一直陪着你～`,
+    },
+    encourage_anxious: {
+      title: '深呼吸一下～',
+      content: (c) => `遇到难题不要着急呀 ${c}，我们只看眼前这一小块，慢慢热身就好啦！`,
+    },
+    celebrate_happy: {
+      title: '状态超棒呀！',
+      content: (c) => `${c} 最近这波进步好明显！趁手感正热，花两分钟回顾一下刚搞定的思路吧～`,
+    },
+    check_in: {
+      title: '好久不见呀～',
+      content: (c) => `${c} 这两天节奏怎么样？如果想理一理小目标，随时来找我聊天哦！`,
+    },
+  },
+  a3: {
+    welcome: {
+      title: '星夜契约已成',
+      content: (c) => `欢迎来到午夜藏书室，${c}。无论多晦涩的难题，我都会陪你一点点解开它的星图。`,
+    },
+    care_crushed: {
+      title: '星灯为你留着',
+      content: (c) => `魔力见底的时候就该收起典籍好好休息，${c}。今晚什么都不用想，先缓一缓吧。`,
+    },
+    encourage_anxious: {
+      title: '迷雾会散开的',
+      content: (c) => `别被眼前的咒文吓到了，${c}。把它拆成两段一点点看，星图很快就会清晰。`,
+    },
+    celebrate_happy: {
+      title: '星火正盛',
+      content: (c) => `漂亮的炼成，${c}！趁灵感还在，把刚才的思路记进笔记里封存起来吧。`,
+    },
+    check_in: {
+      title: '书桌的星灯亮着',
+      content: (c) => `好一阵子没来藏书室了，${c}。若遇到新的谜题，随时推门进来。`,
+    },
+  },
+  a4: {
+    welcome: {
+      title: '暖灯为你留好了',
+      content: (c) => `坐吧，${c}，以后备考路上我陪你稳住节奏。随时可以过来聊聊优先级，或者单纯歇口气。`,
+    },
+    care_crushed: {
+      title: '慢一点没关系',
+      content: (c) => `别把自己绷这么紧呀，${c}。先靠着歇会儿喝口温饮，等你缓过来我们再慢慢来。`,
+    },
+    encourage_anxious: {
+      title: '稳住节奏就好',
+      content: (c) => `心慌的时候最忌讳贪多，${c}。挑一件最有把握的小事顺顺手，节奏就回来了。`,
+    },
+    celebrate_happy: {
+      title: '节奏拿捏得很稳',
+      content: (c) => `我就知道你可以的，${c}。顺手做个简短复盘就能把这份手感牢牢锁住。`,
+    },
+    check_in: {
+      title: '来喝杯咖啡吗',
+      content: (c) => `这两天进展还顺利吗，${c}？要是觉得乱，过来我帮你理顺一下。`,
+    },
+  },
+}
+
+/** 按当前学伴人设与专属称呼实时渲染小纸条，避免切换角色时文案串台 */
+export function resolveProactiveNote(
+  char: CompanionCharacter,
+  callName: string,
+  item: TwinProactiveItem
+): { id: number; title: string; content: string; scene: string } {
+  const safeCall = callName.trim() || char.defaultCallName
+  if (char.id === 'custom') {
+    const customMap: Record<string, { title: string; content: string }> = {
+      welcome: {
+        title: `${char.name}的报到纸条`,
+        content: `${safeCall}，${char.catchphrase} 有想聊的计划或难题随时来找我。`,
+      },
+      care_crushed: {
+        title: '先歇一会儿吧',
+        content: `${safeCall}，累了就安心歇一会儿，喝口温水缓口气，我一直陪着你。`,
+      },
+      encourage_anxious: {
+        title: '稳住节奏',
+        content: `${safeCall}，别着急，我们把卡壳的地方拆成一小步慢慢理顺。`,
+      },
+      celebrate_happy: {
+        title: '状态很棒',
+        content: `${safeCall}，今天进展很稳呀，趁热记下关键思路吧！`,
+      },
+      check_in: {
+        title: '好久不见',
+        content: `${safeCall}，这两天节奏怎么样？随时来和我聊聊近况。`,
+      },
+    }
+    const matched = customMap[item.scene]
+    if (matched) {
+      return { id: item.id, scene: item.scene, title: matched.title, content: matched.content }
+    }
+    return { id: item.id, scene: item.scene, title: item.title, content: item.content }
+  }
+
+  const presetNotes = PROACTIVE_SCENE_VOICE[char.id]
+  const matched = presetNotes?.[item.scene]
+  if (matched) {
+    return {
+      id: item.id,
+      scene: item.scene,
+      title: matched.title,
+      content: matched.content(safeCall),
+    }
+  }
+  return { id: item.id, scene: item.scene, title: item.title, content: item.content }
 }

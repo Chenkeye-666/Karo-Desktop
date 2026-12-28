@@ -27,9 +27,11 @@ import {
   buildStudyAwareGreeting,
   type CompanionStudySnapshot,
   type CustomOcProfile,
+  filterCleanProactive,
   loadCallNames,
   loadCustomOc,
   resolveCompanion,
+  resolveProactiveNote,
   saveCallName,
   saveCustomOc,
 } from '../constants/companions'
@@ -58,23 +60,6 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
 const VIEW_MODE_KEY = 'karo_twin_view_mode_v1'
-
-const LEGACY_AVATAR_NAMES = ['星空学者', '海边同桌', '森林伙伴']
-
-function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveItem[] {
-  const seen = new Set<string>()
-  const result: TwinProactiveItem[] = []
-  for (const item of items) {
-    const combined = `${item.title} ${item.content}`
-    if (LEGACY_AVATAR_NAMES.some((old) => combined.includes(old))) continue
-    const key = `${item.title}|${item.content}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(item)
-    if (result.length >= 2) break
-  }
-  return result
-}
 
 export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
@@ -133,6 +118,11 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   const dynamicGreeting = useMemo(
     () => buildStudyAwareGreeting(activeChar, activeCallName, studySnap),
     [activeChar, activeCallName, studySnap]
+  )
+
+  const displayProactive = useMemo(
+    () => proactive.map((item) => resolveProactiveNote(activeChar, activeCallName, item)),
+    [activeCallName, activeChar, proactive]
   )
 
   const loadStudySnapshot = useCallback(async () => {
@@ -761,13 +751,13 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
           </div>
 
           {/* 主动关怀 */}
-          {proactive.length > 0 && (
+          {displayProactive.length > 0 && (
             <div className="card" style={{ padding: 12, flexShrink: 0, background: 'var(--gold-soft)', borderColor: 'var(--border-strong)' }}>
               <div className="row" style={{ marginBottom: 4, color: 'var(--accent)', fontWeight: 600, fontSize: 12.5 }}>
                 <Bell size={13} /> {activeChar.name} 的小纸条
               </div>
               <div className="col" style={{ gap: 5, maxHeight: 84, overflowY: 'auto' }}>
-                {proactive.map((p) => (
+                {displayProactive.map((p) => (
                   <div key={p.id} style={{ fontSize: 12 }}>
                     <strong>{p.title}：</strong>
                     <span style={{ color: 'var(--text-secondary)' }}>{p.content}</span>
