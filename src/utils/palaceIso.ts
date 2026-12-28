@@ -1,5 +1,11 @@
+import floorCupheadTex from '../assets/palace/floor-cuphead.webp'
 import floorLibraryTex from '../assets/palace/floor-library.webp'
+import floorSnowCabinTex from '../assets/palace/floor-snow-cabin.webp'
+import floorWarmStudyTex from '../assets/palace/floor-warm-study.webp'
+import wallCupheadTex from '../assets/palace/wall-cuphead.webp'
 import wallLibraryTex from '../assets/palace/wall-library.webp'
+import wallSnowCabinTex from '../assets/palace/wall-snow-cabin.webp'
+import wallWarmStudyTex from '../assets/palace/wall-warm-study.webp'
 import type { PalaceItem, PalaceRoomTheme } from '../types/api'
 
 export const ISO_VIEW_W = 820
@@ -238,6 +244,9 @@ export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
     windowEffect: 'sunbeams',
     moteColor: '#fff2c2',
     ambientTint: 'rgba(255, 224, 160, 0.15)',
+    wallHeight: 272,
+    wallTextureUrl: wallWarmStudyTex,
+    floorTextureUrl: floorWarmStudyTex,
   },
   snow_cabin: {
     id: 'snow_cabin',
@@ -273,6 +282,9 @@ export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
     windowEffect: 'snow',
     moteColor: '#ffd494',
     ambientTint: 'rgba(255, 184, 108, 0.14)',
+    wallHeight: 290,
+    wallTextureUrl: wallSnowCabinTex,
+    floorTextureUrl: floorSnowCabinTex,
   },
   cuphead_parlor: {
     id: 'cuphead_parlor',
@@ -308,6 +320,9 @@ export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
     windowEffect: 'cuphead',
     moteColor: '#fff2b2',
     ambientTint: 'rgba(244, 198, 106, 0.14)',
+    wallHeight: 282,
+    wallTextureUrl: wallCupheadTex,
+    floorTextureUrl: floorCupheadTex,
   },
 }
 

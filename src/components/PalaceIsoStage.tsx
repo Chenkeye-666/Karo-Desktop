@@ -851,7 +851,7 @@ export function PalaceIsoStage({
               {/* 右墙叠加微弱立体背光阴影，拉开左右两面正交墙的明暗空间感 */}
               <polygon
                 points={polyStr([wallTopCorner, wallRightTop, rightCorner, topCorner])}
-                fill="rgba(6, 10, 22, 0.13)"
+                fill={palette.isLightBackdrop ? 'rgba(72, 48, 24, 0.08)' : 'rgba(6, 10, 22, 0.13)'}
               />
             </g>
             {/* 贴图房间的细精致外檐收边 */}
