@@ -1,24 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Film, Heart, Image as ImageIcon, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
-import type { CompanionMediaSlots, CompanionSlot, CustomWallpaper } from '../../electron/media'
+import { Film, Heart, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
+import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
-import { BUILTIN_SCENES } from '../constants/focusScenes'
 import {
   COMPANION_SLOT_META,
-  type CompanionBackdropConfig,
   type CompanionMotionState,
-  MAX_PLAYBACK_RATE,
-  MIN_PLAYBACK_RATE,
-  QUICK_PLAYBACK_RATES,
 } from '../utils/companionMotion'
-
-function SpeedPreviewVideo({ src, rate }: { src: string; rate: number }) {
-  const ref = useRef<HTMLVideoElement | null>(null)
-  useEffect(() => {
-    if (ref.current) ref.current.playbackRate = rate
-  }, [rate, src])
-  return <video ref={ref} src={src} muted loop autoPlay playsInline />
-}
 
 interface CompanionStudioModalProps {
   open: boolean
@@ -27,11 +14,6 @@ interface CompanionStudioModalProps {
   character: CompanionCharacter
   posterUrl: string
   mediaSlots?: CompanionMediaSlots
-  motionRates?: Partial<Record<CompanionMotionState, number>>
-  backdropConfig: CompanionBackdropConfig
-  customWallpapers: CustomWallpaper[]
-  onChangeBackdrop: (partial: Partial<CompanionBackdropConfig>) => void
-  onChangeMotionRate: (slot: CompanionMotionState, rate: number) => void
   onImportSlotMedia: (slot: CompanionSlot) => Promise<void>
   onRemoveSlotMedia: (slot: CompanionSlot) => Promise<void>
   onPreviewMotionState: (state: CompanionMotionState) => void
@@ -54,11 +36,6 @@ export function CompanionStudioModal({
   character,
   posterUrl,
   mediaSlots,
-  motionRates,
-  backdropConfig,
-  customWallpapers,
-  onChangeBackdrop,
-  onChangeMotionRate,
   onImportSlotMedia,
   onRemoveSlotMedia,
   onPreviewMotionState,
@@ -257,82 +234,7 @@ export function CompanionStudioModal({
 
           {tab === 'motion' && (
             <>
-              <div className="card-subtle col" style={{ gap: 10 }}>
-                <div className="between">
-                  <strong className="row" style={{ fontSize: 14 }}>
-                    <ImageIcon size={15} color="var(--teal)" /> 白底智能抠图 & 自由换背景
-                  </strong>
-                  <label className="row" style={{ gap: 6, cursor: 'pointer', fontSize: 12.5 }}>
-                    <input
-                      type="checkbox"
-                      checked={backdropConfig.whiteBgKeying}
-                      onChange={(e) => onChangeBackdrop({ whiteBgKeying: e.target.checked })}
-                    />
-                    <strong>{backdropConfig.whiteBgKeying ? '已开启' : '未开启'}</strong>
-                  </label>
-                </div>
-                <div className="muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
-                  专为 Muse 纯白底立绘/视频打造：自动抠除纯白外背景并保护白色衣物与高光，实时叠加任意书房场景（剧场模式自动全屏铺景）。
-                </div>
-
-                {backdropConfig.whiteBgKeying && (
-                  <div className="col" style={{ gap: 10, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
-                    <div className="chips">
-                      <button
-                        className={`chip ${backdropConfig.sceneId === 'follow-focus' ? 'selected' : ''}`}
-                        onClick={() => onChangeBackdrop({ sceneId: 'follow-focus' })}
-                      >
-                        {backdropConfig.sceneId === 'follow-focus' && <Check size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
-                        跟随专注圣殿场景
-                      </button>
-                      {BUILTIN_SCENES.map((sc) => (
-                        <button
-                          key={sc.id}
-                          className={`chip ${backdropConfig.sceneId === sc.id ? 'selected' : ''}`}
-                          onClick={() => onChangeBackdrop({ sceneId: sc.id })}
-                        >
-                          {sc.name}
-                        </button>
-                      ))}
-                      {customWallpapers.map((wp) => (
-                        <button
-                          key={wp.id}
-                          className={`chip ${backdropConfig.sceneId === wp.id ? 'selected' : ''}`}
-                          onClick={() => onChangeBackdrop({ sceneId: wp.id })}
-                        >
-                          {wp.name}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="between" style={{ gap: 12, fontSize: 12 }}>
-                      <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={backdropConfig.particles}
-                          onChange={(e) => onChangeBackdrop({ particles: e.target.checked })}
-                        />
-                        叠加落雪 / 樱瓣 / 星尘氛围
-                      </label>
-                      <div className="row" style={{ gap: 6, width: 170 }}>
-                        <span className="muted">虚化</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={10}
-                          step={1}
-                          value={backdropConfig.bgBlur}
-                          onChange={(e) => onChangeBackdrop({ bgBlur: Number(e.target.value) })}
-                          style={{ flex: 1 }}
-                        />
-                        <span className="muted" style={{ width: 28, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-                          {backdropConfig.bgBlur}px
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* 暂缓启用：白底智能抠图 & 自由换背景（保留在 utils/whiteBgMatte.ts 与 CompanionMediaStage.tsx 注释中，后续按需开启） */}
 
               <div className="card-subtle col" style={{ gap: 6 }}>
                 <div className="between">
@@ -349,137 +251,80 @@ export function CompanionStudioModal({
                   const item = mediaSlots?.[meta.slot]
                   const isBusy = busySlot === meta.slot
                   const canPreview = meta.slot !== 'poster' && Boolean(item)
-                  const isVideoSlot = meta.slot !== 'poster' && item?.kind === 'video'
-                  const slotRate =
-                    meta.slot !== 'poster' ? (motionRates?.[meta.slot as CompanionMotionState] ?? 1) : 1
                   return (
-                    <div key={meta.slot} className="card-subtle col" style={{ gap: 8 }}>
-                      <div className="row" style={{ gap: 12, alignItems: 'center' }}>
-                        <div className="motion-slot-thumb">
-                          {item ? (
-                            item.kind === 'video' ? (
-                              <SpeedPreviewVideo src={item.url} rate={slotRate} />
-                            ) : (
-                              <img src={item.url} alt={meta.label} />
-                            )
-                          ) : meta.slot === 'poster' ? (
-                            <img src={posterUrl} alt={meta.label} />
+                    <div key={meta.slot} className="card-subtle row" style={{ gap: 12, alignItems: 'center' }}>
+                      <div className="motion-slot-thumb">
+                        {item ? (
+                          item.kind === 'video' ? (
+                            <video src={item.url} muted loop autoPlay playsInline />
                           ) : (
-                            <Film size={18} color="var(--text-muted)" />
+                            <img src={item.url} alt={meta.label} />
+                          )
+                        ) : meta.slot === 'poster' ? (
+                          <img src={posterUrl} alt={meta.label} />
+                        ) : (
+                          <Film size={18} color="var(--text-muted)" />
+                        )}
+                      </div>
+
+                      <div className="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: 13 }}>{meta.label}</strong>
+                          {item ? (
+                            <span className="badge badge-success" style={{ fontSize: 10.5 }}>
+                              {item.source === 'custom' ? '已自定义' : '内置动态'}
+                            </span>
+                          ) : (
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              {meta.slot === 'poster' ? '默认立绘' : '未配置'}
+                            </span>
                           )}
                         </div>
-
-                        <div className="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 13 }}>{meta.label}</strong>
-                            {item ? (
-                              <span className="badge badge-success" style={{ fontSize: 10.5 }}>
-                                {item.source === 'custom' ? '已自定义' : '内置动态'}
-                              </span>
-                            ) : (
-                              <span className="muted" style={{ fontSize: 11 }}>
-                                {meta.slot === 'poster' ? '默认立绘' : '未配置'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</div>
-                          <div className="row" style={{ gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                        <div className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</div>
+                        <div className="row" style={{ gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                          <button
+                            className="btn btn-sm btn-primary"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusySlot(meta.slot)
+                              try {
+                                await onImportSlotMedia(meta.slot)
+                              } finally {
+                                setBusySlot(null)
+                              }
+                            }}
+                          >
+                            <Upload size={12} /> {item ? '替换素材' : '导入素材'}
+                          </button>
+                          {canPreview && (
                             <button
-                              className="btn btn-sm btn-primary"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                onPreviewMotionState(meta.slot as CompanionMotionState)
+                                onClose()
+                              }}
+                            >
+                              <Play size={12} /> 试播
+                            </button>
+                          )}
+                          {item?.source === 'custom' && (
+                            <button
+                              className="btn btn-sm btn-ghost"
                               disabled={isBusy}
                               onClick={async () => {
                                 setBusySlot(meta.slot)
                                 try {
-                                  await onImportSlotMedia(meta.slot)
+                                  await onRemoveSlotMedia(meta.slot)
                                 } finally {
                                   setBusySlot(null)
                                 }
                               }}
                             >
-                              <Upload size={12} /> {item ? '替换素材' : '导入素材'}
+                              <RotateCcw size={12} /> 恢复默认
                             </button>
-                            {canPreview && (
-                              <button
-                                className="btn btn-sm"
-                                onClick={() => {
-                                  onPreviewMotionState(meta.slot as CompanionMotionState)
-                                  onClose()
-                                }}
-                              >
-                                <Play size={12} /> 试播
-                              </button>
-                            )}
-                            {item?.source === 'custom' && (
-                              <button
-                                className="btn btn-sm btn-ghost"
-                                disabled={isBusy}
-                                onClick={async () => {
-                                  setBusySlot(meta.slot)
-                                  try {
-                                    await onRemoveSlotMedia(meta.slot)
-                                  } finally {
-                                    setBusySlot(null)
-                                  }
-                                }}
-                              >
-                                <RotateCcw size={12} /> 恢复默认
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
                       </div>
-
-                      {isVideoSlot && (
-                        <div
-                          className="col"
-                          style={{
-                            gap: 6,
-                            paddingTop: 8,
-                            borderTop: '1px solid var(--border-subtle)',
-                          }}
-                        >
-                          <div className="between" style={{ fontSize: 12 }}>
-                            <span className="muted">播放倍速</span>
-                            <div className="row" style={{ gap: 5 }}>
-                              {QUICK_PLAYBACK_RATES.map((r) => (
-                                <button
-                                  key={r}
-                                  className={`chip ${Math.abs(slotRate - r) < 0.01 ? 'selected' : ''}`}
-                                  style={{ padding: '2px 8px', fontSize: 11 }}
-                                  onClick={() => onChangeMotionRate(meta.slot as CompanionMotionState, r)}
-                                >
-                                  {r}×
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="row" style={{ gap: 8 }}>
-                            <input
-                              type="range"
-                              min={MIN_PLAYBACK_RATE}
-                              max={MAX_PLAYBACK_RATE}
-                              step={0.05}
-                              value={slotRate}
-                              onChange={(e) =>
-                                onChangeMotionRate(meta.slot as CompanionMotionState, Number(e.target.value))
-                              }
-                              style={{ flex: 1 }}
-                            />
-                            <span
-                              style={{
-                                width: 42,
-                                textAlign: 'right',
-                                fontFamily: 'var(--font-mono)',
-                                fontSize: 12,
-                                fontWeight: 700,
-                                color: 'var(--accent)',
-                              }}
-                            >
-                              {slotRate.toFixed(2)}×
-                            </span>
-                          </div>
-                        </div>
-                      )}
                     </div>
                   )
                 })}
