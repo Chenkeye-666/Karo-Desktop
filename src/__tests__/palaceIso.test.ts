@@ -4,6 +4,7 @@ import {
   detectWallPlacement,
   isoSurfaceTextureMatrices,
   isoToScreen,
+  resolveDragTile,
   resolvePalaceTheme,
   screenToIso,
   screenToIsoClamped,
@@ -56,9 +57,17 @@ describe('palaceIso 2.5D projection, depth sorting, and wall detection', () => {
     expect(mats.rightWallMatrix).toContain('matrix(1 0.5 0 1')
     expect(mats.floorMatrix).toContain('matrix(1 0.5 -1 0.5')
 
-    // 拖拽贴墙边界吸附：略微拖出后墙外（<= 1.6格）仍平滑吸附到贴墙格 (gx=0 / gy=0)
+    // 拖拽贴墙边界吸附：无论拖到地板任意格还是拖上左右高墙，都准确落到目标格
     const wallEdgePt = isoToScreen(3, 0)
     expect(screenToIsoClamped(wallEdgePt.x, wallEdgePt.y - 18, 10, 10)).toEqual({ gx: 2, gy: 0 })
     expect(screenToIsoClamped(0, 0, 10, 10)).toBeNull()
+
+    // resolveDragTile：拖到前排 (9,9)、拖上左墙高处、拖上右墙高处均精确命中
+    const frontPt = isoToScreen(9, 9)
+    expect(resolveDragTile(frontPt.x, frontPt.y, 10, 10, 290)).toEqual({ gx: 9, gy: 9 })
+    const rightWallHighPt = isoToScreen(4, 0)
+    expect(resolveDragTile(rightWallHighPt.x, rightWallHighPt.y - 120, 10, 10, 290)).toEqual({ gx: 4, gy: 0 })
+    const leftWallHighPt = isoToScreen(0, 5)
+    expect(resolveDragTile(leftWallHighPt.x, leftWallHighPt.y - 120, 10, 10, 290)).toEqual({ gx: 0, gy: 5 })
   })
 })

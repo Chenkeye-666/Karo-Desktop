@@ -505,6 +505,11 @@ export function PalacePage({ onToast }: PalacePageProps) {
             }}
             onPlaceAtTile={(gx, gy) => void handlePlaceAtTile(gx, gy)}
             onMoveItem={(item, gx, gy) => void handleMoveItem(item, gx, gy)}
+            onDragBlocked={(occupant, gx, gy) => {
+              const label = occupant.name || ITEM_META[occupant.item_type]?.label || '家具'
+              const extra = occupant.item_type === 'frame' ? '（墙上挂画占用了这个墙脚格）' : ''
+              onToast(`(${gx}, ${gy}) 已被「${label}」占用${extra}`, 'info')
+            }}
             onDoubleClickItem={handleDoubleClickItem}
           />
         </div>

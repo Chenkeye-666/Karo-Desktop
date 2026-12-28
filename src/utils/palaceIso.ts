@@ -61,10 +61,62 @@ export function screenToIso(
 }
 
 /**
- * 拖拽家具专用的带边界吸附反算：
- * 当家具被贴着墙面或边缘拖动、光标略微超出地板边界（<= margin 格）时自动吸附到贴墙/边缘格，
- * 避免“明明是空位却因为光标偏高/靠墙而被判定越界拖不过去”。
+ * 拖拽家具专用的全房间（地板 + 左右墙面）落点反算：
+ * 1. 光标在 10×10 地板菱形内 → 精确落到光标正下方的格子（所见即所得，彻底消除抓高家具顶部导致前排拖不过去的偏移 Bug）；
+ * 2. 光标在左墙面上方 → 垂直向下投影吸附到贴左墙格 (gx = 0, gy)；
+ * 3. 光标在右墙面上方 → 垂直向下投影吸附到贴右墙格 (gx, gy = 0)；
+ * 4. 光标略微超出前侧边缘（<= 1.5 格）→ 平滑吸附到边缘格；拖出过远返回 null 取消。
  */
+export function resolveDragTile(
+  sx: number,
+  sy: number,
+  gridW = 10,
+  gridH = 10,
+  wallHeight = ISO_WALL_H
+): { gx: number; gy: number } | null {
+  const exact = screenToIso(sx, sy, gridW, gridH)
+  if (exact) return exact
+
+  const halfW = ISO_TILE_W / 2
+  const halfH = ISO_TILE_H / 2
+  const leftEdgeX = ISO_ORIGIN_X - gridH * halfW
+  const rightEdgeX = ISO_ORIGIN_X + gridW * halfW
+
+  // 检查光标是否落在左后墙区域（x ∈ [leftEdgeX - 24, ISO_ORIGIN_X] 且在左墙地板线之上）
+  if (sx >= leftEdgeX - 24 && sx <= ISO_ORIGIN_X) {
+    const t = Math.max(0, Math.min(gridH - 0.001, (ISO_ORIGIN_X - sx) / halfW))
+    const floorLineY = ISO_ORIGIN_Y + t * halfH
+    const topLineY = floorLineY - wallHeight - 28
+    if (sy >= topLineY && sy <= floorLineY + 12) {
+      return { gx: 0, gy: Math.max(0, Math.min(gridH - 1, Math.floor(t))) }
+    }
+  }
+
+  // 检查光标是否落在右后墙区域（x ∈ [ISO_ORIGIN_X, rightEdgeX + 24] 且在右墙地板线之上）
+  if (sx >= ISO_ORIGIN_X && sx <= rightEdgeX + 24) {
+    const t = Math.max(0, Math.min(gridW - 0.001, (sx - ISO_ORIGIN_X) / halfW))
+    const floorLineY = ISO_ORIGIN_Y + t * halfH
+    const topLineY = floorLineY - wallHeight - 28
+    if (sy >= topLineY && sy <= floorLineY + 12) {
+      return { gx: Math.max(0, Math.min(gridW - 1, Math.floor(t))), gy: 0 }
+    }
+  }
+
+  // 前侧边缘柔和吸附
+  const dx = (sx - ISO_ORIGIN_X) / halfW
+  const dy = (sy - ISO_ORIGIN_Y) / halfH
+  const rawGx = (dx + dy) / 2
+  const rawGy = (dy - dx) / 2
+  const margin = 1.6
+  if (rawGx < -margin || rawGy < -margin || rawGx > gridW + margin || rawGy > gridH + margin) {
+    return null
+  }
+  return {
+    gx: Math.max(0, Math.min(gridW - 1, Math.floor(rawGx))),
+    gy: Math.max(0, Math.min(gridH - 1, Math.floor(rawGy))),
+  }
+}
+
 export function screenToIsoClamped(
   sx: number,
   sy: number,
@@ -76,7 +128,7 @@ export function screenToIsoClamped(
   const dy = (sy - ISO_ORIGIN_Y) / (ISO_TILE_H / 2)
   const rawGx = (dx + dy) / 2
   const rawGy = (dy - dx) / 2
-  if (rawGx < -margin || rawGy < -margin || rawGx > gridW - 1 + margin || rawGy > gridH - 1 + margin) {
+  if (rawGx < -margin || rawGy < -margin || rawGx > gridW + margin || rawGy > gridH + margin) {
     return null
   }
   const gx = Math.max(0, Math.min(gridW - 1, Math.floor(rawGx)))

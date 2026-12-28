@@ -9,12 +9,13 @@ import {
   ISO_VIEW_H,
   ISO_VIEW_W,
   ISO_WALL_H,
+  detectWallPlacement,
   isoSurfaceTextureMatrices,
   isoTileDiamondPoints,
   isoToScreen,
+  resolveDragTile,
   resolvePalaceTheme,
   screenToIso,
-  screenToIsoClamped,
   sortPalaceItemsByDepth,
 } from '../utils/palaceIso'
 import { PalaceFurnitureSprite } from './PalaceFurnitureSprite'
@@ -39,6 +40,7 @@ interface PalaceIsoStageProps {
   onSelectItem: (item: PalaceItem | null) => void
   onPlaceAtTile: (gx: number, gy: number) => void
   onMoveItem: (item: PalaceItem, gx: number, gy: number) => void
+  onDragBlocked?: (occupant: PalaceItem, gx: number, gy: number) => void
   onDoubleClickItem: (item: PalaceItem) => void
 }
 
@@ -47,8 +49,6 @@ interface DragState {
   pointerId: number
   startClientX: number
   startClientY: number
-  grabOffsetX: number
-  grabOffsetY: number
   moved: boolean
   targetTile: { gx: number; gy: number } | null
 }
@@ -86,10 +86,12 @@ export function PalaceIsoStage({
   onSelectItem,
   onPlaceAtTile,
   onMoveItem,
+  onDragBlocked,
   onDoubleClickItem,
 }: PalaceIsoStageProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   const justDraggedRef = useRef(false)
+  const dragRef = useRef<DragState | null>(null)
   const [hoverTile, setHoverTile] = useState<{ gx: number; gy: number } | null>(null)
   const [dragState, setDragState] = useState<DragState | null>(null)
 
@@ -146,15 +148,16 @@ export function PalaceIsoStage({
       const pt = clientToSvgPoint(e.clientX, e.clientY)
       if (!pt) return
 
-      if (dragState) {
-        const dist = Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY)
-        if (dist > 5 || dragState.moved) {
-          // 补偿抓取偏移（点击书架顶部或挂画时，依然以家具底座中心作为真实落点！）
-          const baseSvgX = pt.x + dragState.grabOffsetX
-          const baseSvgY = pt.y + dragState.grabOffsetY
-          const clampedTile = screenToIsoClamped(baseSvgX, baseSvgY, gridW, gridH)
-          setHoverTile(clampedTile)
-          setDragState((prev) => (prev ? { ...prev, moved: true, targetTile: clampedTile } : null))
+      const currentDrag = dragRef.current
+      if (currentDrag) {
+        const dist = Math.hypot(e.clientX - currentDrag.startClientX, e.clientY - currentDrag.startClientY)
+        if (dist > 5 || currentDrag.moved) {
+          // 直接以光标所指位置映射地板格或墙面投影格：100% 所见即所得，前排后排全部可拖达
+          const nextTile = resolveDragTile(pt.x, pt.y, gridW, gridH, wallH)
+          const updated: DragState = { ...currentDrag, moved: true, targetTile: nextTile }
+          dragRef.current = updated
+          setHoverTile(nextTile)
+          setDragState(updated)
         }
         return
       }
@@ -162,13 +165,15 @@ export function PalaceIsoStage({
       const tile = screenToIso(pt.x, pt.y, gridW, gridH)
       setHoverTile(tile)
     },
-    [clientToSvgPoint, dragState, gridW, gridH]
+    [clientToSvgPoint, gridW, gridH, wallH]
   )
 
   const handleSvgPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      if (!dragState) return
-      const { item, moved, targetTile, pointerId } = dragState
+      const currentDrag = dragRef.current
+      if (!currentDrag) return
+      dragRef.current = null
+      const { item, moved, pointerId } = currentDrag
       try {
         svgRef.current?.releasePointerCapture?.(pointerId)
       } catch {
@@ -187,28 +192,28 @@ export function PalaceIsoStage({
         justDraggedRef.current = false
       }, 60)
 
-      if (!targetTile) return
-      if (targetTile.gx === item.grid_x && targetTile.gy === item.grid_y) {
+      // 松手瞬间重新用当前指针坐标计算落点，杜绝快速甩拖时的状态滞后
+      const pt = clientToSvgPoint(e.clientX, e.clientY)
+      const finalTile = pt ? resolveDragTile(pt.x, pt.y, gridW, gridH, wallH) : currentDrag.targetTile
+      if (!finalTile) return
+      if (finalTile.gx === item.grid_x && finalTile.gy === item.grid_y) {
         onSelectItem(item)
         return
       }
-      const occupied = slotMap.get(`${targetTile.gx},${targetTile.gy}`)
-      if (!occupied) {
-        onMoveItem(item, targetTile.gx, targetTile.gy)
+      const occupied = slotMap.get(`${finalTile.gx},${finalTile.gy}`)
+      if (occupied && occupied.id !== item.id) {
+        onDragBlocked?.(occupied, finalTile.gx, finalTile.gy)
+        return
       }
-      void e
+      onMoveItem(item, finalTile.gx, finalTile.gy)
     },
-    [dragState, onMoveItem, onSelectItem, slotMap]
+    [clientToSvgPoint, gridW, gridH, onDragBlocked, onMoveItem, onSelectItem, slotMap, wallH]
   )
 
   const handleFurniturePointerDown = useCallback(
     (e: React.PointerEvent, item: PalaceItem) => {
-      if (e.button !== 0) return
+      if (e.button !== 0 || movingMode) return
       e.stopPropagation()
-      const pt = clientToSvgPoint(e.clientX, e.clientY)
-      const anchor = isoToScreen(item.grid_x, item.grid_y)
-      const grabOffsetX = pt ? anchor.x - pt.x : 0
-      const grabOffsetY = pt ? anchor.y - pt.y : 0
 
       // 统一由 <svg> 捕获指针：拖拽跨越任何家具、墙壁或画布边缘都不会丢失或被 onPointerLeave 误打断
       try {
@@ -216,31 +221,35 @@ export function PalaceIsoStage({
       } catch {
         // ignore synthetic capture failures
       }
-      setDragState({
+      const nextDrag: DragState = {
         item,
         pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        grabOffsetX,
-        grabOffsetY,
         moved: false,
         targetTile: { gx: item.grid_x, gy: item.grid_y },
-      })
+      }
+      dragRef.current = nextDrag
+      setDragState(nextDrag)
     },
-    [clientToSvgPoint]
+    [movingMode]
   )
 
   const handleTileClick = useCallback(
     (gx: number, gy: number) => {
-      if (dragState?.moved || justDraggedRef.current) return
+      if (dragRef.current?.moved || justDraggedRef.current) return
       const existing = slotMap.get(`${gx},${gy}`)
       if (existing) {
+        if (movingMode) {
+          onDragBlocked?.(existing, gx, gy)
+          return
+        }
         onSelectItem(existing)
         return
       }
       onPlaceAtTile(gx, gy)
     },
-    [dragState?.moved, onPlaceAtTile, onSelectItem, slotMap]
+    [movingMode, onDragBlocked, onPlaceAtTile, onSelectItem, slotMap]
   )
 
   // 房间几何基准顶点（10×10 网格外缘）
@@ -320,13 +329,15 @@ export function PalaceIsoStage({
     ? sortedItems.filter((it) => it.grid_x + it.grid_y > standeeDepth)
     : []
 
-  const dragConflict =
-    dragState?.moved &&
-    dragState.targetTile &&
-    (() => {
-      const occ = slotMap.get(`${dragState.targetTile.gx},${dragState.targetTile.gy}`)
-      return Boolean(occ && occ.id !== dragState.item.id)
-    })()
+  const dragConflictItem =
+    dragState?.moved && dragState.targetTile
+      ? (() => {
+          const occ = slotMap.get(`${dragState.targetTile.gx},${dragState.targetTile.gy}`)
+          return occ && occ.id !== dragState.item.id ? occ : null
+        })()
+      : null
+  const dragConflict = Boolean(dragConflictItem)
+  const showPlacementGrid = Boolean(movingMode || dragState?.moved)
 
   const isCuphead = palette.id === 'cuphead_parlor'
 
@@ -695,9 +706,12 @@ export function PalaceIsoStage({
         className="palace-iso-svg"
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
-        onPointerCancel={() => setDragState(null)}
+        onPointerCancel={() => {
+          dragRef.current = null
+          setDragState(null)
+        }}
         onPointerLeave={() => {
-          if (!dragState) setHoverTile(null)
+          if (!dragRef.current) setHoverTile(null)
         }}
         onClick={(e) => {
           if (justDraggedRef.current) return
@@ -1224,6 +1238,17 @@ export function PalaceIsoStage({
                 fill = movingMode ? 'rgba(94, 194, 183, 0.4)' : 'rgba(230, 184, 115, 0.36)'
                 stroke = movingMode ? '#5ec2b7' : '#e6b873'
                 strokeW = 1.5
+              } else if (showPlacementGrid) {
+                const occItem = slotMap.get(`${gx},${gy}`)
+                const isSelf = dragState?.item.id === occItem?.id
+                if (occItem && !isSelf) {
+                  fill = 'rgba(239, 68, 68, 0.2)'
+                  stroke = 'rgba(248, 113, 113, 0.65)'
+                  strokeW = 1.1
+                } else {
+                  stroke = 'rgba(255, 255, 255, 0.22)'
+                  strokeW = 0.8
+                }
               }
 
               return (
@@ -1335,18 +1360,48 @@ export function PalaceIsoStage({
           />
         )}
 
-        {/* 画家算法排序渲染：后排家具 */}
-        {itemsBehindStandee.map((item) => (
-          <PalaceFurnitureSprite
-            key={item.id}
-            item={item}
-            selected={item.id === selectedId}
-            isTourFocus={item.id === tourFocusId}
-            isDragging={Boolean(dragState?.moved && dragState.item.id === item.id)}
-            onPointerDown={handleFurniturePointerDown}
-            onDoubleClick={onDoubleClickItem}
-          />
-        ))}
+        {/* 拖拽或挪位模式下：给贴墙挂画画出“墙画→地板占位格”的垂直虚线，一眼看清哪些墙脚格已被挂画占用 */}
+        {showPlacementGrid && (
+          <g pointerEvents="none">
+            {items
+              .filter((it) => it.item_type === 'frame' && detectWallPlacement(it.grid_x, it.grid_y) !== 'floor')
+              .map((fr) => {
+                const pt = isoToScreen(fr.grid_x, fr.grid_y)
+                const wallSide = detectWallPlacement(fr.grid_x, fr.grid_y)
+                const dx = wallSide === 'right-wall' ? 8 : -8
+                return (
+                  <g key={`plumb-${fr.id}`}>
+                    <line
+                      x1={pt.x + dx}
+                      y1={pt.y - 52}
+                      x2={pt.x}
+                      y2={pt.y}
+                      stroke="#f87171"
+                      strokeWidth="1.4"
+                      strokeDasharray="3 3"
+                      opacity="0.82"
+                    />
+                    <circle cx={pt.x} cy={pt.y} r="3.2" fill="#f87171" />
+                  </g>
+                )
+              })}
+          </g>
+        )}
+
+        {/* 画家算法排序渲染：后排家具（拖拽或挪位模式下穿透点击，避免高大书架挡住后排空位！） */}
+        <g style={{ pointerEvents: showPlacementGrid ? 'none' : 'auto' }}>
+          {itemsBehindStandee.map((item) => (
+            <PalaceFurnitureSprite
+              key={item.id}
+              item={item}
+              selected={item.id === selectedId}
+              isTourFocus={item.id === tourFocusId}
+              isDragging={Boolean(dragState?.moved && dragState.item.id === item.id)}
+              onPointerDown={handleFurniturePointerDown}
+              onDoubleClick={onDoubleClickItem}
+            />
+          ))}
+        </g>
 
         {/* 入驻书房的学伴迷你立牌 */}
         {standeeTile && companion && (() => {
@@ -1394,17 +1449,19 @@ export function PalaceIsoStage({
         })()}
 
         {/* 画家算法排序渲染：前排家具 */}
-        {itemsInFrontOfStandee.map((item) => (
-          <PalaceFurnitureSprite
-            key={item.id}
-            item={item}
-            selected={item.id === selectedId}
-            isTourFocus={item.id === tourFocusId}
-            isDragging={Boolean(dragState?.moved && dragState.item.id === item.id)}
-            onPointerDown={handleFurniturePointerDown}
-            onDoubleClick={onDoubleClickItem}
-          />
-        ))}
+        <g style={{ pointerEvents: showPlacementGrid ? 'none' : 'auto' }}>
+          {itemsInFrontOfStandee.map((item) => (
+            <PalaceFurnitureSprite
+              key={item.id}
+              item={item}
+              selected={item.id === selectedId}
+              isTourFocus={item.id === tourFocusId}
+              isDragging={Boolean(dragState?.moved && dragState.item.id === item.id)}
+              onPointerDown={handleFurniturePointerDown}
+              onDoubleClick={onDoubleClickItem}
+            />
+          ))}
+        </g>
 
         {/* 实时拖拽半透明预览精灵 + 落点引导虚线（贴墙会自动实时旋转朝向！） */}
         {dragState?.moved && dragState.targetTile && !dragConflict && (() => {
@@ -1462,8 +1519,8 @@ export function PalaceIsoStage({
         <span>点击空地放家具 · 按住家具直接拖拽挪位 · 双击书架开柜翻书 · 双击台灯开关灯</span>
         {dragState?.moved && dragState.targetTile && (
           <span className={`palace-iso-drag-badge ${dragConflict ? 'conflict' : ''}`}>
-            {dragConflict
-              ? '该格已有其他家具，请换个空位'
+            {dragConflictItem
+              ? `(${dragState.targetTile.gx}, ${dragState.targetTile.gy}) 已被「${dragConflictItem.name || (dragConflictItem.item_type === 'frame' ? '墙上挂画' : dragConflictItem.item_type === 'bookshelf' ? '书架' : dragConflictItem.item_type === 'lamp' ? '落地灯' : '家具')}」占用`
               : `松手放到 (${dragState.targetTile.gx}, ${dragState.targetTile.gy})`}
           </span>
         )}
