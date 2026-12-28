@@ -348,20 +348,6 @@ function createTray(): void {
   refreshTrayMenu()
 }
 
-function applyTitleBarOverlay(isDarkSurface: boolean): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return
-  if (process.platform !== 'win32' && process.platform !== 'linux') return
-  try {
-    mainWindow.setTitleBarOverlay({
-      color: '#00000000',
-      symbolColor: isDarkSurface ? '#f3ede2' : '#4a3d2f',
-      height: 34,
-    })
-  } catch {
-    // ignore on platforms without titleBarOverlay support
-  }
-}
-
 async function createWindow() {
   const settings = loadSettings()
   const isDarkInit = settings.theme !== 'light'
@@ -374,18 +360,20 @@ async function createWindow() {
     icon: getAppIconPath(),
     backgroundColor: isDarkInit ? '#0d1017' : '#f5f1e8',
     autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#00000000',
-      symbolColor: '#f3ede2',
-      height: 34,
-    },
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
+  })
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('karo:window-maximized-changed', true)
+  })
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('karo:window-maximized-changed', false)
   })
 
   const devUrl = process.env.VITE_DEV_SERVER_URL
@@ -454,9 +442,26 @@ function registerIpc() {
     return { settings: next, status }
   })
 
-  ipcMain.on('karo:titlebar-surface', (_e, isDarkSurface: boolean) => {
-    applyTitleBarOverlay(Boolean(isDarkSurface))
-  })
+  ipcMain.handle(
+    'karo:window-control',
+    (_e, action: 'minimize' | 'toggleMaximize' | 'close' | 'isMaximized') => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false
+      if (action === 'minimize') {
+        mainWindow.minimize()
+        return true
+      }
+      if (action === 'toggleMaximize') {
+        if (mainWindow.isMaximized()) mainWindow.unmaximize()
+        else mainWindow.maximize()
+        return mainWindow.isMaximized()
+      }
+      if (action === 'close') {
+        mainWindow.close()
+        return true
+      }
+      return mainWindow.isMaximized()
+    }
+  )
 
   ipcMain.handle('karo:restart-backend', async () => {
     if (!sidecar) return null

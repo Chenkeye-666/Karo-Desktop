@@ -5,6 +5,7 @@ import { XingyeAppIcon } from './components/BrandLogo'
 import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/OnboardingGuide'
 import { NavKey, Sidebar } from './components/Sidebar'
 import { ToastMessage, ToastStack } from './components/Toast'
+import { WindowControls } from './components/WindowControls'
 import { BrainPage } from './pages/BrainPage'
 import { PalacePage } from './pages/PalacePage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -47,10 +48,8 @@ export function App() {
   const [guideOpen, setGuideOpen] = useState(false)
   const [twinTheater, setTwinTheater] = useState(false)
 
-  useEffect(() => {
-    const isDarkSurface = settings.theme === 'dark' || nav === 'timer' || (nav === 'twin' && twinTheater)
-    window.karoDesktop?.setTitleBarSurface(isDarkSurface)
-  }, [settings.theme, nav, twinTheater])
+  const isWallpaperSurface = nav === 'timer' || (nav === 'twin' && twinTheater)
+  const isDarkSurface = settings.theme === 'dark' || isWallpaperSurface
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -188,6 +187,8 @@ export function App() {
         className="app-shell"
         style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}
       >
+        <div className="window-drag-strip" aria-hidden="true" />
+        <WindowControls isDarkSurface={settings.theme === 'dark'} />
         <XingyeAppIcon size={72} glow />
         <h2 style={{ margin: '4px 0 0', fontFamily: 'var(--font-serif)', fontSize: 24, letterSpacing: 1.5 }}>
           星页
@@ -207,6 +208,9 @@ export function App() {
   return (
     <div className="app-shell">
       {!immersive && <div className="window-drag-strip" aria-hidden="true" />}
+      {!immersive && (
+        <WindowControls isDarkSurface={isDarkSurface} isWallpaperSurface={isWallpaperSurface} />
+      )}
       {!immersive && (
         <Sidebar
           active={nav}
