@@ -383,24 +383,33 @@ export function PalacePage({ onToast }: PalacePageProps) {
         </div>
       </div>
 
-      {/* 场景主题切换条 */}
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <span className="muted row" style={{ fontSize: 12, gap: 4 }}>
-          <Palette size={13} /> 书房主题：
+      {/* 场景主题切换条（带专属配色缩略色卡） */}
+      <div className="palace-theme-bar">
+        <span className="muted row" style={{ fontSize: 12, gap: 5, flexShrink: 0 }}>
+          <Palette size={13} /> 书房主题
         </span>
-        {THEME_LIST.map((t) => {
-          const meta = PALACE_THEMES[t]
-          const active = activeTheme.id === t
-          return (
-            <button
-              key={t}
-              className={`chip ${active ? 'selected' : ''}`}
-              onClick={() => void handleSwitchTheme(t)}
-            >
-              {meta.label}
-            </button>
-          )
-        })}
+        <div className="palace-theme-pills">
+          {THEME_LIST.map((t) => {
+            const meta = PALACE_THEMES[t]
+            const active = activeTheme.id === t
+            return (
+              <button
+                key={t}
+                className={`palace-theme-pill ${active ? 'active' : ''}`}
+                title={meta.desc}
+                onClick={() => void handleSwitchTheme(t)}
+              >
+                <span
+                  className="palace-theme-swatch"
+                  style={{
+                    background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
+                  }}
+                />
+                <span className="palace-theme-pill-label">{meta.label}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       <div
