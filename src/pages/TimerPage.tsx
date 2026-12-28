@@ -738,7 +738,7 @@ export function TimerPage({
               className={`glass-btn ${dndStatus.enabled ? 'active' : ''}`}
               disabled={dndBusy}
               onClick={() => void handleToggleDnd()}
-              title={dndStatus.mutedApps.length ? `已静音：${dndStatus.mutedApps.join('、')}` : '静音微信/QQ/浏览器等外部应用，不静音 Karo 音乐'}
+              title={dndStatus.mutedApps.length ? `已静音：${dndStatus.mutedApps.join('、')}` : '静音微信 / QQ / 浏览器等外部应用，保留星栖内的白噪音与音乐'}
             >
               {dndStatus.enabled ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
               {dndStatus.enabled ? `勿扰已开 (${dndStatus.mutedApps.length})` : '专注勿扰'}

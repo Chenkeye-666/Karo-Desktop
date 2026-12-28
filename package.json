@@ -1,8 +1,9 @@
 {
   "name": "karo-desktop",
-  "version": "0.1.0",
+  "productName": "星栖 Noctil",
+  "version": "0.3.0",
   "private": true,
-  "description": "Karo 个人备考 AI 学习 OS 桌面客户端（Electron + React + 内置 Flask Sidecar）",
+  "description": "星栖 · Noctil — 私人沉浸式星夜书斋与二次元 AI 伴学桌面端",
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev:web": "vite",

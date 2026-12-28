@@ -171,13 +171,23 @@ function getAppUrl(hash = ''): string {
   return hash ? `${fileUrl}#${hash}` : fileUrl
 }
 
+function getAppIconPath(): string {
+  const icoPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.ico')
+  const pngPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.png')
+  if (process.platform === 'win32' && fs.existsSync(icoPath)) return icoPath
+  return pngPath
+}
+
 function buildTrayIcon(): Electron.NativeImage {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect x="2" y="2" width="28" height="28" rx="8" fill="#151A24" stroke="#E6B873" stroke-width="2.2"/>
-    <text x="16" y="22" text-anchor="middle" font-family="Georgia,serif" font-weight="700" font-size="18" fill="#E6B873">K</text>
-  </svg>`
-  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
-  return nativeImage.createFromDataURL(dataUrl).resize({ width: 16, height: 16 })
+  const trayPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-tray.png')
+  if (fs.existsSync(trayPng)) {
+    return nativeImage.createFromPath(trayPng).resize({ width: 16, height: 16, quality: 'best' })
+  }
+  const fallbackPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.png')
+  if (fs.existsSync(fallbackPng)) {
+    return nativeImage.createFromPath(fallbackPng).resize({ width: 16, height: 16, quality: 'best' })
+  }
+  return nativeImage.createEmpty()
 }
 
 function focusMainWindow(): void {
@@ -241,7 +251,8 @@ function createFloatingWindow(): BrowserWindow {
     fullscreenable: false,
     transparent: false,
     backgroundColor: '#131722',
-    title: 'Karo 专注悬浮窗',
+    title: '星栖 · 专注悬浮窗',
+    icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -284,17 +295,17 @@ function refreshTrayMenu(): void {
   if (!tray) return
   const tip =
     lastTimerState.status === 'ongoing'
-      ? `Karo 书斋 · ${lastTimerState.subject} ${lastTimerState.displayTime}`
+      ? `星栖 Noctil · ${lastTimerState.subject} ${lastTimerState.displayTime}`
       : lastTimerState.status === 'paused'
-        ? `Karo 书斋 · 已暂停 ${lastTimerState.displayTime}`
-        : 'Karo 书斋'
+        ? `星栖 Noctil · 已暂停 ${lastTimerState.displayTime}`
+        : '星栖 · Noctil'
   tray.setToolTip(tip)
 
   const floatOpen = Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
   const dndOn = Boolean(dndManager?.getStatus().enabled)
 
   const menu = Menu.buildFromTemplate([
-    { label: '打开 Karo 书斋', click: () => focusMainWindow() },
+    { label: '打开 星栖 · Noctil', click: () => focusMainWindow() },
     { type: 'separator' },
     {
       label: lastTimerState.status === 'ongoing' ? `暂停专注 (${lastTimerState.displayTime})` : '开始 / 继续专注',
@@ -319,7 +330,7 @@ function refreshTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '完全退出 Karo',
+      label: '完全退出星栖',
       click: () => {
         isQuitting = true
         app.quit()
@@ -344,7 +355,8 @@ async function createWindow() {
     height: 880,
     minWidth: 1080,
     minHeight: 700,
-    title: 'Karo 书斋',
+    title: '星栖 · Noctil',
+    icon: getAppIconPath(),
     backgroundColor: settings.theme === 'light' ? '#f5f1e8' : '#0d1017',
     autoHideMenuBar: true,
     webPreferences: {
@@ -496,6 +508,9 @@ if (!gotLock) {
   })
 
   app.whenReady().then(async () => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('com.noctil.study')
+    }
     const userDataDir = app.getPath('userData')
     registerMediaProtocol(PROJECT_ROOT, userDataDir)
     registerIpc()

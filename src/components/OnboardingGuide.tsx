@@ -11,6 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { NoctilAppIcon } from './BrandLogo'
 import type { NavKey } from './Sidebar'
 
 export const ONBOARDING_STORAGE_KEY = 'karo_onboarding_completed_v1'
@@ -30,8 +31,8 @@ const TOUR_STEPS: TourStep[] = [
   {
     id: 'welcome',
     placement: 'center',
-    title: '欢迎来到 Karo 书斋',
-    description: '为你打造的一方安静、趁手的私人学习空间。花一分钟，带你快速熟悉这里最常用的功能。',
+    title: '欢迎来到 星栖 · Noctil',
+    description: '为你打造的一方安静、趁手的私人星夜书斋。花一分钟，带你快速熟悉这里最常用的功能。',
     icon: Sparkles,
   },
   {
@@ -307,9 +308,7 @@ export function OnboardingGuide({ open, immersive, onNavigate, onFinish }: Onboa
             <X size={16} />
           </button>
 
-          <div className="brand-mark" style={{ width: 54, height: 54, fontSize: 26, borderRadius: 15 }}>
-            K
-          </div>
+          <NoctilAppIcon size={66} glow />
 
           <h2 className="tour-welcome-title">{step.title}</h2>
           <p className="tour-welcome-desc">{step.description}</p>

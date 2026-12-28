@@ -9,6 +9,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react'
+import { NoctilAppIcon } from './BrandLogo'
 
 export type NavKey = 'timer' | 'twin' | 'brain' | 'solve' | 'palace' | 'settings'
 
@@ -44,10 +45,13 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="brand-mark">K</div>
+        <NoctilAppIcon size={40} />
         <div style={{ minWidth: 0 }}>
-          <div className="brand-title">Karo 书斋</div>
-          <div className="brand-sub">{userNickname || '我的私人书斋'}</div>
+          <div className="row" style={{ gap: 6, alignItems: 'baseline' }}>
+            <div className="brand-title">星栖</div>
+            <span className="brand-en">NOCTIL</span>
+          </div>
+          <div className="brand-sub">{userNickname || '静谧星夜书斋'}</div>
         </div>
       </div>
 

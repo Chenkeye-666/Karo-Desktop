@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
 import { api } from './api/client'
+import { NoctilAppIcon } from './components/BrandLogo'
 import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/OnboardingGuide'
 import { NavKey, Sidebar } from './components/Sidebar'
 import { ToastMessage, ToastStack } from './components/Toast'
@@ -181,12 +182,12 @@ export function App() {
         className="app-shell"
         style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}
       >
-        <div className="brand-mark" style={{ width: 58, height: 58, fontSize: 28, borderRadius: 16 }}>
-          K
-        </div>
-        <h2 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: 22 }}>正在打开 Karo 书斋…</h2>
+        <NoctilAppIcon size={68} glow />
+        <h2 style={{ margin: '4px 0 0', fontFamily: 'var(--font-serif)', fontSize: 24, letterSpacing: 1 }}>
+          星栖 · Noctil
+        </h2>
         <div className="muted">
-          {bootError ? `启动遇到问题：${bootError}` : '正在准备你的私人学习空间…'}
+          {bootError ? `启动遇到问题：${bootError}` : '正在点亮你的星夜书桌…'}
         </div>
         {bootError && (
           <button className="btn btn-primary" onClick={() => void bootstrap()}>
