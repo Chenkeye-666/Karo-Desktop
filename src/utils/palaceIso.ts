@@ -53,6 +53,30 @@ export function screenToIso(
 }
 
 /**
+ * 拖拽家具专用的带边界吸附反算：
+ * 当家具被贴着墙面或边缘拖动、光标略微超出地板边界（<= margin 格）时自动吸附到贴墙/边缘格，
+ * 避免“明明是空位却因为光标偏高/靠墙而被判定越界拖不过去”。
+ */
+export function screenToIsoClamped(
+  sx: number,
+  sy: number,
+  gridW = 10,
+  gridH = 10,
+  margin = 1.6
+): { gx: number; gy: number } | null {
+  const dx = (sx - ISO_ORIGIN_X) / (ISO_TILE_W / 2)
+  const dy = (sy - ISO_ORIGIN_Y) / (ISO_TILE_H / 2)
+  const rawGx = (dx + dy) / 2
+  const rawGy = (dy - dx) / 2
+  if (rawGx < -margin || rawGy < -margin || rawGx > gridW - 1 + margin || rawGy > gridH - 1 + margin) {
+    return null
+  }
+  const gx = Math.max(0, Math.min(gridW - 1, Math.floor(rawGx)))
+  const gy = Math.max(0, Math.min(gridH - 1, Math.floor(rawGy)))
+  return { gx, gy }
+}
+
+/**
  * 计算将平面 2:1 全景墙面贴图（宽 2*span，高 ISO_WALL_H）与 1:1 俯视地板贴图（span×span）
  * 精确折叠到 2.5D 正交等距左墙、右墙与地板菱形上的 SVG affine matrix 字符串。
  */

@@ -6,6 +6,7 @@ import {
   isoToScreen,
   resolvePalaceTheme,
   screenToIso,
+  screenToIsoClamped,
   sortPalaceItemsByDepth,
 } from '../utils/palaceIso'
 
@@ -54,5 +55,10 @@ describe('palaceIso 2.5D projection, depth sorting, and wall detection', () => {
     expect(mats.leftWallMatrix).toContain('matrix(1 -0.5 0 1')
     expect(mats.rightWallMatrix).toContain('matrix(1 0.5 0 1')
     expect(mats.floorMatrix).toContain('matrix(1 0.5 -1 0.5')
+
+    // 拖拽贴墙边界吸附：略微拖出后墙外（<= 1.6格）仍平滑吸附到贴墙格 (gx=0 / gy=0)
+    const wallEdgePt = isoToScreen(3, 0)
+    expect(screenToIsoClamped(wallEdgePt.x, wallEdgePt.y - 18, 10, 10)).toEqual({ gx: 2, gy: 0 })
+    expect(screenToIsoClamped(0, 0, 10, 10)).toBeNull()
   })
 })

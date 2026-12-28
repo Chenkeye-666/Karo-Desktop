@@ -14,6 +14,7 @@ import {
   isoToScreen,
   resolvePalaceTheme,
   screenToIso,
+  screenToIsoClamped,
   sortPalaceItemsByDepth,
 } from '../utils/palaceIso'
 import { PalaceFurnitureSprite } from './PalaceFurnitureSprite'
@@ -43,8 +44,11 @@ interface PalaceIsoStageProps {
 
 interface DragState {
   item: PalaceItem
+  pointerId: number
   startClientX: number
   startClientY: number
+  grabOffsetX: number
+  grabOffsetY: number
   moved: boolean
   targetTile: { gx: number; gy: number } | null
 }
@@ -85,6 +89,7 @@ export function PalaceIsoStage({
   onDoubleClickItem,
 }: PalaceIsoStageProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
+  const justDraggedRef = useRef(false)
   const [hoverTile, setHoverTile] = useState<{ gx: number; gy: number } | null>(null)
   const [dragState, setDragState] = useState<DragState | null>(null)
 
@@ -139,59 +144,94 @@ export function PalaceIsoStage({
     (e: React.PointerEvent<SVGSVGElement>) => {
       const pt = clientToSvgPoint(e.clientX, e.clientY)
       if (!pt) return
-      const tile = screenToIso(pt.x, pt.y, gridW, gridH)
-      setHoverTile(tile)
 
       if (dragState) {
         const dist = Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY)
-        if (dist > 6 || dragState.moved) {
-          setDragState((prev) => (prev ? { ...prev, moved: true, targetTile: tile } : null))
+        if (dist > 5 || dragState.moved) {
+          // 补偿抓取偏移（点击书架顶部或挂画时，依然以家具底座中心作为真实落点！）
+          const baseSvgX = pt.x + dragState.grabOffsetX
+          const baseSvgY = pt.y + dragState.grabOffsetY
+          const clampedTile = screenToIsoClamped(baseSvgX, baseSvgY, gridW, gridH)
+          setHoverTile(clampedTile)
+          setDragState((prev) => (prev ? { ...prev, moved: true, targetTile: clampedTile } : null))
         }
+        return
       }
+
+      const tile = screenToIso(pt.x, pt.y, gridW, gridH)
+      setHoverTile(tile)
     },
     [clientToSvgPoint, dragState, gridW, gridH]
   )
 
-  const handleSvgPointerUp = useCallback(() => {
-    if (!dragState) return
-    const { item, moved, targetTile } = dragState
-    setDragState(null)
+  const handleSvgPointerUp = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      if (!dragState) return
+      const { item, moved, targetTile, pointerId } = dragState
+      try {
+        svgRef.current?.releasePointerCapture?.(pointerId)
+      } catch {
+        // ignore if already released
+      }
+      setDragState(null)
 
-    if (!moved) {
-      onSelectItem(item)
-      return
-    }
-    if (!targetTile) return
-    if (targetTile.gx === item.grid_x && targetTile.gy === item.grid_y) {
-      onSelectItem(item)
-      return
-    }
-    const occupied = slotMap.get(`${targetTile.gx},${targetTile.gy}`)
-    if (!occupied) {
-      onMoveItem(item, targetTile.gx, targetTile.gy)
-    }
-  }, [dragState, onMoveItem, onSelectItem, slotMap])
+      if (!moved) {
+        onSelectItem(item)
+        return
+      }
 
-  const handleFurniturePointerDown = useCallback((e: React.PointerEvent, item: PalaceItem) => {
-    if (e.button !== 0) return
-    e.stopPropagation()
-    try {
-      ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
-    } catch {
-      // ignore synthetic capture failures
-    }
-    setDragState({
-      item,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      moved: false,
-      targetTile: { gx: item.grid_x, gy: item.grid_y },
-    })
-  }, [])
+      // 防止 pointerUp 紧接着触发下方地板 tile 的合成 click 误摆新家具
+      justDraggedRef.current = true
+      window.setTimeout(() => {
+        justDraggedRef.current = false
+      }, 60)
+
+      if (!targetTile) return
+      if (targetTile.gx === item.grid_x && targetTile.gy === item.grid_y) {
+        onSelectItem(item)
+        return
+      }
+      const occupied = slotMap.get(`${targetTile.gx},${targetTile.gy}`)
+      if (!occupied) {
+        onMoveItem(item, targetTile.gx, targetTile.gy)
+      }
+      void e
+    },
+    [dragState, onMoveItem, onSelectItem, slotMap]
+  )
+
+  const handleFurniturePointerDown = useCallback(
+    (e: React.PointerEvent, item: PalaceItem) => {
+      if (e.button !== 0) return
+      e.stopPropagation()
+      const pt = clientToSvgPoint(e.clientX, e.clientY)
+      const anchor = isoToScreen(item.grid_x, item.grid_y)
+      const grabOffsetX = pt ? anchor.x - pt.x : 0
+      const grabOffsetY = pt ? anchor.y - pt.y : 0
+
+      // 统一由 <svg> 捕获指针：拖拽跨越任何家具、墙壁或画布边缘都不会丢失或被 onPointerLeave 误打断
+      try {
+        svgRef.current?.setPointerCapture?.(e.pointerId)
+      } catch {
+        // ignore synthetic capture failures
+      }
+      setDragState({
+        item,
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        grabOffsetX,
+        grabOffsetY,
+        moved: false,
+        targetTile: { gx: item.grid_x, gy: item.grid_y },
+      })
+    },
+    [clientToSvgPoint]
+  )
 
   const handleTileClick = useCallback(
     (gx: number, gy: number) => {
-      if (dragState?.moved) return
+      if (dragState?.moved || justDraggedRef.current) return
       const existing = slotMap.get(`${gx},${gy}`)
       if (existing) {
         onSelectItem(existing)
@@ -649,11 +689,12 @@ export function PalaceIsoStage({
         className="palace-iso-svg"
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
+        onPointerCancel={() => setDragState(null)}
         onPointerLeave={() => {
-          setHoverTile(null)
-          if (dragState) setDragState(null)
+          if (!dragState) setHoverTile(null)
         }}
         onClick={(e) => {
+          if (justDraggedRef.current) return
           if (e.target === e.currentTarget) {
             onSelectItem(null)
           }
@@ -1336,6 +1377,38 @@ export function PalaceIsoStage({
             onDoubleClick={onDoubleClickItem}
           />
         ))}
+
+        {/* 实时拖拽半透明预览精灵 + 落点引导虚线（贴墙会自动实时旋转朝向！） */}
+        {dragState?.moved && dragState.targetTile && !dragConflict && (() => {
+          const fromPt = isoToScreen(dragState.item.grid_x, dragState.item.grid_y)
+          const toPt = isoToScreen(dragState.targetTile.gx, dragState.targetTile.gy)
+          const ghostItem: PalaceItem = {
+            ...dragState.item,
+            grid_x: dragState.targetTile.gx,
+            grid_y: dragState.targetTile.gy,
+          }
+          return (
+            <g pointerEvents="none">
+              <line
+                x1={fromPt.x}
+                y1={fromPt.y}
+                x2={toPt.x}
+                y2={toPt.y}
+                stroke="#5ec2b7"
+                strokeWidth="2"
+                strokeDasharray="5 4"
+                opacity="0.78"
+              />
+              <g opacity="0.74">
+                <PalaceFurnitureSprite
+                  item={ghostItem}
+                  selected={false}
+                  onPointerDown={() => {}}
+                />
+              </g>
+            </g>
+          )
+        })()}
 
         {/* 漂浮光尘微粒 */}
         <g pointerEvents="none">
