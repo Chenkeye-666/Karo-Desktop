@@ -20,6 +20,36 @@ export interface CustomAudioTrack {
   sizeBytes: number
 }
 
+export type CompanionSlot = 'poster' | 'idle' | 'thinking' | 'poke' | 'happy'
+
+export interface CompanionMediaSlotItem {
+  url: string
+  kind: 'video' | 'image'
+  source: 'builtin' | 'custom'
+  filename: string
+}
+
+export type CompanionMediaSlots = Partial<Record<CompanionSlot, CompanionMediaSlotItem>>
+export type CompanionMediaMap = Record<string, CompanionMediaSlots>
+
+const COMPANION_AVATAR_ALIASES: Record<string, string> = {
+  a1: 'a1',
+  rin: 'a1',
+  a2: 'a2',
+  yuzuki: 'a2',
+  a3: 'a3',
+  mio: 'a3',
+  a4: 'a4',
+  hizuki: 'a4',
+  custom: 'custom',
+  oc: 'custom',
+}
+
+const VALID_COMPANION_IDS = new Set(['a1', 'a2', 'a3', 'a4', 'custom'])
+const VALID_COMPANION_SLOTS = new Set<CompanionSlot>(['poster', 'idle', 'thinking', 'poke', 'happy'])
+const COMPANION_FILE_RE =
+  /^(a1|a2|a3|a4|rin|yuzuki|mio|hizuki|custom|oc)[-_](poster|idle|thinking|poke|happy)(?:[-_][a-z0-9]+)?\.(mp4|webm|gif|png|jpg|jpeg|webp)$/i
+
 const VIDEO_EXTS = new Set(['.mp4', '.webm'])
 const IMAGE_EXTS = new Set(['.gif', '.png', '.jpg', '.jpeg', '.webp'])
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.flac', '.m4a'])
@@ -54,6 +84,62 @@ function getAvatarsDir(userDataDir: string): string {
   const dir = path.join(userDataDir, 'avatars')
   fs.mkdirSync(dir, { recursive: true })
   return dir
+}
+
+function getCompanionsDir(userDataDir: string): string {
+  const dir = path.join(userDataDir, 'companions')
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function scanCompanionMediaDir(
+  dir: string,
+  source: 'builtin' | 'custom',
+  urlPrefix: string,
+  targetMap: CompanionMediaMap
+): void {
+  if (!fs.existsSync(dir)) return
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.startsWith('.')) continue
+    const match = COMPANION_FILE_RE.exec(entry.name)
+    if (!match) continue
+    const avatarId = COMPANION_AVATAR_ALIASES[match[1].toLowerCase()]
+    const slot = match[2].toLowerCase() as CompanionSlot
+    const ext = `.${match[3].toLowerCase()}`
+    const isVideo = VIDEO_EXTS.has(ext)
+    if (slot === 'poster' && isVideo) continue
+    if (!targetMap[avatarId]) targetMap[avatarId] = {}
+    targetMap[avatarId][slot] = {
+      url: `${urlPrefix}${encodeURIComponent(entry.name)}`,
+      kind: isVideo ? 'video' : 'image',
+      source,
+      filename: entry.name,
+    }
+  }
+}
+
+function buildCompanionMediaMap(projectRoot: string, userDataDir: string): CompanionMediaMap {
+  const map: CompanionMediaMap = { a1: {}, a2: {}, a3: {}, a4: {}, custom: {} }
+  const builtinDir = path.join(projectRoot, 'resources', 'media', 'companions')
+  const customDir = getCompanionsDir(userDataDir)
+  scanCompanionMediaDir(builtinDir, 'builtin', 'karo-media://builtin/companions/', map)
+  scanCompanionMediaDir(customDir, 'custom', 'karo-media://companions/', map)
+  return map
+}
+
+function clearCustomCompanionSlot(userDataDir: string, avatarId: string, slot: CompanionSlot): void {
+  const dir = getCompanionsDir(userDataDir)
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const match = COMPANION_FILE_RE.exec(entry.name)
+    if (!match) continue
+    const mappedId = COMPANION_AVATAR_ALIASES[match[1].toLowerCase()]
+    const mappedSlot = match[2].toLowerCase() as CompanionSlot
+    if (mappedId === avatarId && mappedSlot === slot) {
+      const target = safeResolve(dir, entry.name)
+      if (fs.existsSync(target)) fs.unlinkSync(target)
+    }
+  }
 }
 
 function buildWallpaper(dir: string, filename: string): CustomWallpaper | null {
@@ -131,17 +217,19 @@ export function registerMediaProtocol(projectRoot: string, userDataDir: string):
       let fullPath: string
       if (bucket === 'builtin') {
         const parts = rawPath.split('/').filter(Boolean)
-        if (parts.length !== 2 || !['wallpapers', 'sounds', 'music'].includes(parts[0])) {
+        if (parts.length !== 2 || !['wallpapers', 'sounds', 'music', 'companions'].includes(parts[0])) {
           return new Response('Forbidden', { status: 403 })
         }
         fullPath = safeResolve(path.join(builtinRoot, parts[0]), parts[1])
-      } else if (bucket === 'wallpapers' || bucket === 'sounds' || bucket === 'avatars') {
+      } else if (bucket === 'wallpapers' || bucket === 'sounds' || bucket === 'avatars' || bucket === 'companions') {
         const baseDir =
           bucket === 'wallpapers'
             ? getWallpapersDir(userDataDir)
             : bucket === 'sounds'
               ? getSoundsDir(userDataDir)
-              : getAvatarsDir(userDataDir)
+              : bucket === 'avatars'
+                ? getAvatarsDir(userDataDir)
+                : getCompanionsDir(userDataDir)
         fullPath = safeResolve(baseDir, rawPath)
       } else {
         return new Response('Forbidden', { status: 403 })
@@ -158,7 +246,7 @@ export function registerMediaProtocol(projectRoot: string, userDataDir: string):
   })
 }
 
-export function registerMediaIpc(userDataDir: string): void {
+export function registerMediaIpc(projectRoot: string, userDataDir: string): void {
   ipcMain.handle('karo:media-list-wallpapers', () => {
     const dir = getWallpapersDir(userDataDir)
     const items: CustomWallpaper[] = []
@@ -267,5 +355,48 @@ export function registerMediaIpc(userDataDir: string): void {
         url: `karo-media://avatars/${encodeURIComponent(targetName)}`,
       },
     }
+  })
+
+  // L2 Multi-State Companion Video & Poster Media
+  ipcMain.handle('karo:media-list-companions', () => buildCompanionMediaMap(projectRoot, userDataDir))
+
+  ipcMain.handle(
+    'karo:media-import-companion-slot',
+    async (_e, avatarId: string, slot: CompanionSlot) => {
+      if (!VALID_COMPANION_IDS.has(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
+        return { error: '无效的角色或状态槽位' }
+      }
+      const isPoster = slot === 'poster'
+      const res = await dialog.showOpenDialog({
+        title: isPoster ? '选择静态立绘 / 封面图片' : '选择循环动态立绘视频（推荐 3:4 MP4 / WebM）',
+        properties: ['openFile'],
+        filters: isPoster
+          ? [{ name: '立绘图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+          : [{ name: '动态视频 / 动图', extensions: ['mp4', 'webm', 'gif'] }],
+      })
+      if (res.canceled || !res.filePaths.length) return { canceled: true }
+
+      const srcPath = res.filePaths[0]
+      const ext = path.extname(srcPath).toLowerCase()
+      const allowed = isPoster ? IMAGE_EXTS : new Set(['.mp4', '.webm', '.gif'])
+      if (!allowed.has(ext)) {
+        return { error: isPoster ? '仅支持 png / jpg / webp 图片' : '仅支持 mp4 / webm / gif 动态素材' }
+      }
+
+      const dir = getCompanionsDir(userDataDir)
+      clearCustomCompanionSlot(userDataDir, avatarId, slot)
+      const targetName = `${avatarId}-${slot}-${Date.now().toString(36)}${ext}`
+      const dest = safeResolve(dir, targetName)
+      fs.copyFileSync(srcPath, dest)
+      return { media: buildCompanionMediaMap(projectRoot, userDataDir) }
+    }
+  )
+
+  ipcMain.handle('karo:media-remove-companion-slot', (_e, avatarId: string, slot: CompanionSlot) => {
+    if (!VALID_COMPANION_IDS.has(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
+      return buildCompanionMediaMap(projectRoot, userDataDir)
+    }
+    clearCustomCompanionSlot(userDataDir, avatarId, slot)
+    return buildCompanionMediaMap(projectRoot, userDataDir)
   })
 }

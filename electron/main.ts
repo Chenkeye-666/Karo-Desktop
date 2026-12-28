@@ -496,7 +496,7 @@ function registerIpc() {
     return status
   })
 
-  registerMediaIpc(app.getPath('userData'))
+  registerMediaIpc(PROJECT_ROOT, app.getPath('userData'))
 }
 
 const gotLock = app.requestSingleInstanceLock()

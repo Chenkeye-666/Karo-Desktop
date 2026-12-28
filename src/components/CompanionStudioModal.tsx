@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Heart, ImagePlus, Lock, Save, Sparkles, UserCheck, X } from 'lucide-react'
+import { Film, Heart, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
+import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
+import { COMPANION_SLOT_META, type CompanionMotionState } from '../utils/companionMotion'
 
 interface CompanionStudioModalProps {
   open: boolean
-  initialTab: 'bond' | 'oc'
+  initialTab: 'bond' | 'motion' | 'oc'
   onClose: () => void
   character: CompanionCharacter
+  posterUrl: string
+  mediaSlots?: CompanionMediaSlots
+  onImportSlotMedia: (slot: CompanionSlot) => Promise<void>
+  onRemoveSlotMedia: (slot: CompanionSlot) => Promise<void>
+  onPreviewMotionState: (state: CompanionMotionState) => void
   level: number
   levelTitle: string
   intimacy: number
@@ -24,6 +31,11 @@ export function CompanionStudioModal({
   initialTab,
   onClose,
   character,
+  posterUrl,
+  mediaSlots,
+  onImportSlotMedia,
+  onRemoveSlotMedia,
+  onPreviewMotionState,
   level,
   levelTitle,
   intimacy,
@@ -33,7 +45,8 @@ export function CompanionStudioModal({
   onSaveCustomOc,
   onToast,
 }: CompanionStudioModalProps) {
-  const [tab, setTab] = useState<'bond' | 'oc'>(initialTab)
+  const [tab, setTab] = useState<'bond' | 'motion' | 'oc'>(initialTab)
+  const [busySlot, setBusySlot] = useState<CompanionSlot | null>(null)
   const [callDraft, setCallDraft] = useState(callName)
   const [ocDraft, setOcDraft] = useState<CustomOcProfile>(customOc)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -90,8 +103,11 @@ export function CompanionStudioModal({
             <button className={`tab ${tab === 'bond' ? 'active' : ''}`} onClick={() => setTab('bond')}>
               <Heart size={13} /> 羁绊档案
             </button>
+            <button className={`tab ${tab === 'motion' ? 'active' : ''}`} onClick={() => setTab('motion')}>
+              <Film size={13} /> 动态立绘
+            </button>
             <button className={`tab ${tab === 'oc' ? 'active' : ''}`} onClick={() => setTab('oc')}>
-              <Sparkles size={13} /> 自定义角色工坊
+              <Sparkles size={13} /> 自定义角色
             </button>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>
@@ -104,7 +120,7 @@ export function CompanionStudioModal({
             <>
               <div className="card-subtle row" style={{ gap: 14, alignItems: 'stretch' }}>
                 <img
-                  src={character.img}
+                  src={posterUrl}
                   alt={character.name}
                   style={{
                     width: 92,
@@ -205,6 +221,104 @@ export function CompanionStudioModal({
                       </div>
                       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                         {unlocked ? story.content : '继续一起专注与对话，解锁这段专属回忆…'}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          {tab === 'motion' && (
+            <>
+              <div className="card-subtle col" style={{ gap: 6 }}>
+                <div className="between">
+                  <strong style={{ fontSize: 14 }}>「{character.name}」多状态循环立绘</strong>
+                  <span className="badge badge-gold">3:4 竖版推荐</span>
+                </div>
+                <div className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
+                  支持为当前角色分别配置「待机 / 思考 / 戳一戳 / 开心」循环视频（MP4 / WebM / GIF）。切镜自动 320ms 双缓冲淡入，切到其他页面自动暂停省电。
+                </div>
+              </div>
+
+              <div className="col" style={{ gap: 10 }}>
+                {COMPANION_SLOT_META.map((meta) => {
+                  const item = mediaSlots?.[meta.slot]
+                  const isBusy = busySlot === meta.slot
+                  const canPreview = meta.slot !== 'poster' && Boolean(item)
+                  return (
+                    <div key={meta.slot} className="card-subtle row" style={{ gap: 12, alignItems: 'center' }}>
+                      <div className="motion-slot-thumb">
+                        {item ? (
+                          item.kind === 'video' ? (
+                            <video src={item.url} muted loop autoPlay playsInline />
+                          ) : (
+                            <img src={item.url} alt={meta.label} />
+                          )
+                        ) : meta.slot === 'poster' ? (
+                          <img src={posterUrl} alt={meta.label} />
+                        ) : (
+                          <Film size={18} color="var(--text-muted)" />
+                        )}
+                      </div>
+
+                      <div className="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: 13 }}>{meta.label}</strong>
+                          {item ? (
+                            <span className="badge badge-success" style={{ fontSize: 10.5 }}>
+                              {item.source === 'custom' ? '已自定义' : '内置动态'}
+                            </span>
+                          ) : (
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              {meta.slot === 'poster' ? '默认立绘' : '未配置'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</div>
+                        <div className="row" style={{ gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                          <button
+                            className="btn btn-sm btn-primary"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusySlot(meta.slot)
+                              try {
+                                await onImportSlotMedia(meta.slot)
+                              } finally {
+                                setBusySlot(null)
+                              }
+                            }}
+                          >
+                            <Upload size={12} /> {item ? '替换素材' : '导入素材'}
+                          </button>
+                          {canPreview && (
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => {
+                                onPreviewMotionState(meta.slot as CompanionMotionState)
+                                onClose()
+                              }}
+                            >
+                              <Play size={12} /> 试播
+                            </button>
+                          )}
+                          {item?.source === 'custom' && (
+                            <button
+                              className="btn btn-sm btn-ghost"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusySlot(meta.slot)
+                                try {
+                                  await onRemoveSlotMedia(meta.slot)
+                                } finally {
+                                  setBusySlot(null)
+                                }
+                              }}
+                            >
+                              <RotateCcw size={12} /> 恢复默认
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )

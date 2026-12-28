@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DndStatus } from './dndManager'
-import type { CustomAudioTrack, CustomWallpaper } from './media'
+import type { CompanionMediaMap, CompanionSlot, CustomAudioTrack, CustomWallpaper } from './media'
 import type { DesktopSettings, SidecarStatus } from './sidecar'
 
 export interface SyncedTimerState {
@@ -60,6 +60,12 @@ export interface KaroDesktopBridge {
     error?: string
     avatar?: { filename: string; url: string }
   }>
+  listCompanionMedia: () => Promise<CompanionMediaMap>
+  importCompanionSlotMedia: (
+    avatarId: string,
+    slot: CompanionSlot
+  ) => Promise<{ canceled?: boolean; error?: string; media?: CompanionMediaMap }>
+  removeCompanionSlotMedia: (avatarId: string, slot: CompanionSlot) => Promise<CompanionMediaMap>
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -101,6 +107,11 @@ const bridge: KaroDesktopBridge = {
   importSounds: () => ipcRenderer.invoke('karo:media-import-sounds'),
   removeSound: (filename) => ipcRenderer.invoke('karo:media-remove-sound', filename),
   importCompanionAvatar: () => ipcRenderer.invoke('karo:media-import-avatar'),
+  listCompanionMedia: () => ipcRenderer.invoke('karo:media-list-companions'),
+  importCompanionSlotMedia: (avatarId, slot) =>
+    ipcRenderer.invoke('karo:media-import-companion-slot', avatarId, slot),
+  removeCompanionSlotMedia: (avatarId, slot) =>
+    ipcRenderer.invoke('karo:media-remove-companion-slot', avatarId, slot),
 }
 
 contextBridge.exposeInMainWorld('karoDesktop', bridge)

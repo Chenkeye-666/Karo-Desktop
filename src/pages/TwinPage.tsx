@@ -17,8 +17,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import type { CompanionMediaMap, CompanionSlot } from '../../electron/media'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
+import { CompanionMediaStage } from '../components/CompanionMediaStage'
 import { CompanionStudioModal } from '../components/CompanionStudioModal'
 import { MarkdownView } from '../components/MarkdownView'
 import {
@@ -44,6 +46,7 @@ import type {
   TwinProfile,
   TwinQuickScene,
 } from '../types/api'
+import { type CompanionMotionState, hasAnyMotionVideo } from '../utils/companionMotion'
 
 interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
@@ -87,8 +90,15 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   const [callNames, setCallNames] = useState<Partial<Record<TwinAvatarId, string>>>(() => loadCallNames())
 
   const [studioOpen, setStudioOpen] = useState(false)
-  const [studioTab, setStudioTab] = useState<'bond' | 'oc'>('bond')
+  const [studioTab, setStudioTab] = useState<'bond' | 'motion' | 'oc'>('bond')
   const [theaterDrawer, setTheaterDrawer] = useState<'none' | 'log' | 'memory'>('none')
+
+  // L2 Multi-State Video Media Map & Motion State
+  const [mediaMap, setMediaMap] = useState<CompanionMediaMap>({})
+  const [pokeMotionActive, setPokeMotionActive] = useState(false)
+  const [previewStateOverride, setPreviewStateOverride] = useState<CompanionMotionState | null>(null)
+  const [replayToken, setReplayToken] = useState(0)
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Poke interaction state
   const [pokeBubble, setPokeBubble] = useState<string | null>(null)
@@ -113,6 +123,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     () => resolveCompanion(currentAvatarId, customOc),
     [currentAvatarId, customOc]
   )
+  const activeMediaSlots = mediaMap[currentAvatarId]
+  const activePosterUrl = activeMediaSlots?.poster?.url || activeChar.img
+  const activeHasLiveVideo = hasAnyMotionVideo(activeMediaSlots)
   const activeCallName = callNames[currentAvatarId]?.trim() || activeChar.defaultCallName
 
   const dynamicGreeting = useMemo(
@@ -171,6 +184,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     void loadAll()
     void loadStudySnapshot()
     void api.reportIntimacy('daily_login').catch(() => undefined)
+    if (window.karoDesktop) {
+      void window.karoDesktop.listCompanionMedia().then(setMediaMap).catch(() => undefined)
+    }
   }, [loadAll, loadStudySnapshot])
 
   useEffect(() => {
@@ -186,6 +202,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   useEffect(() => {
     return () => {
       if (pokeTimerRef.current) clearTimeout(pokeTimerRef.current)
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
     }
   }, [])
 
@@ -204,6 +221,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
       const updated = await api.setTwinAvatar(id)
       setProfile(updated)
       setPokeBubble(null)
+      setPokeMotionActive(false)
+      setPreviewStateOverride(null)
       const nextChar = resolveCompanion(id, customOc)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
     } catch (err) {
@@ -218,11 +237,54 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     setPokeBubble(line)
     setPoking(false)
     requestAnimationFrame(() => setPoking(true))
+
+    if (activeMediaSlots?.poke) {
+      setPokeMotionActive(true)
+      setReplayToken((n) => n + 1)
+    }
+
     if (pokeTimerRef.current) clearTimeout(pokeTimerRef.current)
     pokeTimerRef.current = setTimeout(() => {
       setPokeBubble(null)
       setPoking(false)
     }, 4400)
+  }
+
+  async function handleImportSlotMedia(slot: CompanionSlot) {
+    if (!window.karoDesktop) {
+      onToast('动态立绘导入仅在桌面客户端可用', 'info')
+      return
+    }
+    const res = await window.karoDesktop.importCompanionSlotMedia(currentAvatarId, slot)
+    if (res.canceled) return
+    if (res.error) {
+      onToast(res.error, 'error')
+      return
+    }
+    if (res.media) {
+      setMediaMap(res.media)
+      onToast('素材已导入并立即生效', 'success')
+    }
+  }
+
+  async function handleRemoveSlotMedia(slot: CompanionSlot) {
+    if (!window.karoDesktop) return
+    const next = await window.karoDesktop.removeCompanionSlotMedia(currentAvatarId, slot)
+    setMediaMap(next)
+    onToast('已恢复默认立绘', 'info')
+  }
+
+  function handlePreviewMotionState(state: CompanionMotionState) {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
+    if (state === 'poke') {
+      setPokeMotionActive(true)
+      setReplayToken((n) => n + 1)
+      return
+    }
+    setPreviewStateOverride(state)
+    previewTimerRef.current = setTimeout(() => {
+      setPreviewStateOverride(null)
+    }, 5500)
   }
 
   function handleSaveCallName(nextName: string) {
@@ -349,6 +411,16 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     : 100
 
   const moodKey = mood?.emotion || 'calm'
+  const currentMotionState: CompanionMotionState = previewStateOverride
+    ? previewStateOverride
+    : streaming
+      ? 'thinking'
+      : pokeMotionActive
+        ? 'poke'
+        : moodKey === 'happy'
+          ? 'happy'
+          : 'idle'
+
   const latestAssistantMsg = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return messages[i]
@@ -358,19 +430,29 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
 
   const rosterItems = useMemo(
     () => [
-      ...ANIME_COMPANIONS.map((c) => ({ id: c.id, name: c.name, img: c.img, sub: c.roleTitle })),
+      ...ANIME_COMPANIONS.map((c) => ({
+        id: c.id,
+        name: c.name,
+        img: mediaMap[c.id]?.poster?.url || c.img,
+        sub: c.roleTitle,
+      })),
       {
         id: 'custom' as TwinAvatarId,
         name: customOc.name || '自定义',
-        img: customOc.portraitUrl || '',
+        img: mediaMap.custom?.poster?.url || customOc.portraitUrl || '',
         sub: '自定义 OC',
       },
     ],
-    [customOc.name, customOc.portraitUrl]
+    [customOc.name, customOc.portraitUrl, mediaMap]
   )
 
   const openBondModal = () => {
     setStudioTab('bond')
+    setStudioOpen(true)
+  }
+
+  const openMotionModal = () => {
+    setStudioTab('motion')
     setStudioOpen(true)
   }
 
@@ -388,7 +470,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     return (
       <div className="vn-stage" style={{ '--char-accent': activeChar.accent } as React.CSSProperties}>
         {/* 角色柔焦光影背景 + 星尘微粒 */}
-        <img className="vn-backdrop" src={activeChar.img} alt="" aria-hidden="true" />
+        <img className="vn-backdrop" src={activePosterUrl} alt="" aria-hidden="true" />
         <div className={`vn-atmosphere mood-${moodKey}`} />
         <AmbientParticles preset="stars" active={isActive} />
 
@@ -424,6 +506,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
             <button className="glass-btn" onClick={openBondModal}>
               <Heart size={13} color="#e6b873" fill="#e6b873" /> Lv.{level} {levelTitle}
             </button>
+            <button className="glass-btn" onClick={openMotionModal}>
+              <Film size={13} /> 动态立绘
+            </button>
             <button className="glass-btn" onClick={openOcModal}>
               <Sparkles size={13} /> OC 工坊
             </button>
@@ -452,7 +537,15 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
             onClick={handlePokePortrait}
             title={`戳一戳 ${activeChar.name}`}
           >
-            <img className="anime-breathe-img" src={activeChar.img} alt={activeChar.name} />
+            <CompanionMediaStage
+              posterUrl={activePosterUrl}
+              alt={activeChar.name}
+              slots={activeMediaSlots}
+              motionState={currentMotionState}
+              active={isActive && viewMode === 'theater'}
+              replayToken={replayToken}
+              onOneShotComplete={() => setPokeMotionActive(false)}
+            />
             <div className="vn-portrait-hint">戳一戳互动</div>
           </div>
 
@@ -608,6 +701,11 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
           initialTab={studioTab}
           onClose={() => setStudioOpen(false)}
           character={activeChar}
+          posterUrl={activePosterUrl}
+          mediaSlots={activeMediaSlots}
+          onImportSlotMedia={handleImportSlotMedia}
+          onRemoveSlotMedia={handleRemoveSlotMedia}
+          onPreviewMotionState={handlePreviewMotionState}
           level={level}
           levelTitle={levelTitle}
           intimacy={intimacy}
@@ -633,7 +731,15 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
               onClick={handlePokePortrait}
               title={`点击戳一戳 ${activeChar.name}`}
             >
-              <img className="anime-breathe-img" src={activeChar.img} alt={activeChar.name} />
+              <CompanionMediaStage
+                posterUrl={activePosterUrl}
+                alt={activeChar.name}
+                slots={activeMediaSlots}
+                motionState={currentMotionState}
+                active={isActive && viewMode === 'standard'}
+                replayToken={replayToken}
+                onOneShotComplete={() => setPokeMotionActive(false)}
+              />
 
               <div className="anime-stage-top">
                 <button
@@ -647,7 +753,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
                   <Heart size={11} color="#e6b873" fill="#e6b873" />
                   <span>Lv.{level} · {levelTitle}</span>
                 </button>
-                <span className="glass-pill" style={{ fontSize: 11, opacity: 0.85 }}>
+                <span className="glass-pill" style={{ fontSize: 11, opacity: 0.9 }}>
+                  {activeHasLiveVideo && <span className="floating-dot live" style={{ width: 6, height: 6 }} />}
                   戳一戳
                 </span>
               </div>
@@ -853,6 +960,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
             </div>
 
             <div className="row" style={{ gap: 8 }}>
+              <button className="btn btn-sm" onClick={openMotionModal}>
+                <Film size={13} color="var(--teal)" /> 动态立绘
+              </button>
               <button className="btn btn-sm" onClick={openBondModal}>
                 <Heart size={13} color="var(--accent)" /> 羁绊与称呼
               </button>
@@ -884,7 +994,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
                 }}
               >
                 <div className="chat-avatar" style={{ marginTop: 2 }}>
-                  <img src={activeChar.img} alt={activeChar.name} />
+                  <img src={activePosterUrl} alt={activeChar.name} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, marginBottom: 3 }}>
@@ -901,7 +1011,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
                 <div key={m.id} className={`bubble-row ${m.role}`}>
                   {m.role === 'assistant' && (
                     <div className="chat-avatar">
-                      <img src={activeChar.img} alt={activeChar.name} />
+                      <img src={activePosterUrl} alt={activeChar.name} />
                     </div>
                   )}
                   <div className="bubble">
@@ -923,7 +1033,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
               {streaming && (
                 <div className="bubble-row assistant">
                   <div className="chat-avatar">
-                    <img src={activeChar.img} alt={activeChar.name} />
+                    <img src={activePosterUrl} alt={activeChar.name} />
                   </div>
                   <div className="bubble">
                     <MarkdownView content={streamDraft || '正在想怎么回复你…'} />
@@ -985,6 +1095,11 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
         initialTab={studioTab}
         onClose={() => setStudioOpen(false)}
         character={activeChar}
+        posterUrl={activePosterUrl}
+        mediaSlots={activeMediaSlots}
+        onImportSlotMedia={handleImportSlotMedia}
+        onRemoveSlotMedia={handleRemoveSlotMedia}
+        onPreviewMotionState={handlePreviewMotionState}
         level={level}
         levelTitle={levelTitle}
         intimacy={intimacy}
