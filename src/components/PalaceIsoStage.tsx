@@ -94,8 +94,9 @@ export function PalaceIsoStage({
   const [dragState, setDragState] = useState<DragState | null>(null)
 
   const palette = useMemo(() => resolvePalaceTheme(theme), [theme])
+  const wallH = palette.wallHeight ?? ISO_WALL_H
   const sortedItems = useMemo(() => sortPalaceItemsByDepth(items), [items])
-  const textureMatrices = useMemo(() => isoSurfaceTextureMatrices(gridW, gridH), [gridW, gridH])
+  const textureMatrices = useMemo(() => isoSurfaceTextureMatrices(gridW, gridH, wallH), [gridW, gridH, wallH])
 
   const slotMap = useMemo(() => {
     const map = new Map<string, PalaceItem>()
@@ -248,9 +249,14 @@ export function PalaceIsoStage({
   const bottomCorner = floorPt(gridW, gridH)
   const leftCorner = floorPt(0, gridH)
 
-  const wallTopCorner: [number, number] = [topCorner[0], topCorner[1] - ISO_WALL_H]
-  const wallLeftTop: [number, number] = [leftCorner[0], leftCorner[1] - ISO_WALL_H]
-  const wallRightTop: [number, number] = [rightCorner[0], rightCorner[1] - ISO_WALL_H]
+  const wallTopCorner: [number, number] = [topCorner[0], topCorner[1] - wallH]
+  const wallLeftTop: [number, number] = [leftCorner[0], leftCorner[1] - wallH]
+  const wallRightTop: [number, number] = [rightCorner[0], rightCorner[1] - wallH]
+
+  // 动态适配挑高贴图墙面的 viewBox，确保 21:9 高画质墙面 0 拉伸变形，同时完全保持地板坐标不变
+  const viewTopY = Math.min(0, Math.floor(ISO_ORIGIN_Y - wallH - 18))
+  const viewBottomY = Math.max(ISO_VIEW_H, Math.ceil(bottomCorner[1] + ISO_SLAB_H + 22))
+  const viewBoxH = viewBottomY - viewTopY
 
   // 左墙立体凹槽观景窗
   const winT1 = 0.21
@@ -685,7 +691,7 @@ export function PalaceIsoStage({
     >
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${ISO_VIEW_W} ${ISO_VIEW_H}`}
+        viewBox={`0 ${viewTopY} ${ISO_VIEW_W} ${viewBoxH}`}
         className="palace-iso-svg"
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
@@ -818,7 +824,7 @@ export function PalaceIsoStage({
           />
         </g>
 
-        {/* 若主题配置了 AI 手绘 2:1 全景墙面贴图，按精确正交仿射矩阵无接缝折贴到左右两面墙 */}
+        {/* 若主题配置了 AI 手绘 21:9 全景墙面贴图，按精确正交仿射矩阵无接缝折贴到左右两面墙 */}
         {palette.wallTextureUrl && (
           <>
             <g clipPath="url(#palace-left-wall-clip)" pointerEvents="none">
@@ -842,11 +848,25 @@ export function PalaceIsoStage({
                 preserveAspectRatio="none"
                 transform={textureMatrices.rightWallMatrix}
               />
+              {/* 右墙叠加微弱立体背光阴影，拉开左右两面正交墙的明暗空间感 */}
+              <polygon
+                points={polyStr([wallTopCorner, wallRightTop, rightCorner, topCorner])}
+                fill="rgba(6, 10, 22, 0.13)"
+              />
             </g>
+            {/* 贴图房间的细精致外檐收边 */}
+            <polyline
+              points={polyStr([wallLeftTop, wallTopCorner, wallRightTop])}
+              fill="none"
+              stroke={palette.wallTrimLight}
+              strokeWidth="1.6"
+              opacity="0.65"
+              pointerEvents="none"
+            />
           </>
         )}
 
-        {/* 墙角立体阴影折痕 + 顶部顶角线 */}
+        {/* 墙角立体阴影折痕 + 非贴图主题的顶部顶角线 */}
         <polygon
           points={polyStr([
             [wallTopCorner[0] - 10, wallTopCorner[1] + 5],
@@ -854,7 +874,8 @@ export function PalaceIsoStage({
             topCorner,
             [topCorner[0] - 10, topCorner[1] + 5],
           ])}
-          fill="rgba(0, 0, 0, 0.14)"
+          fill="rgba(0, 0, 0, 0.16)"
+          pointerEvents="none"
         />
         <polygon
           points={polyStr([
@@ -863,43 +884,50 @@ export function PalaceIsoStage({
             [topCorner[0] + 10, topCorner[1] + 5],
             topCorner,
           ])}
-          fill="rgba(0, 0, 0, 0.18)"
+          fill="rgba(0, 0, 0, 0.22)"
+          pointerEvents="none"
         />
-        <polygon
-          points={polyStr([
-            wallTopCorner,
-            wallLeftTop,
-            [wallLeftTop[0], wallLeftTop[1] + 8],
-            [wallTopCorner[0], wallTopCorner[1] + 8],
-          ])}
-          fill={palette.wallTrim}
-          opacity="0.92"
-        />
-        <polygon
-          points={polyStr([
-            wallTopCorner,
-            wallRightTop,
-            [wallRightTop[0], wallRightTop[1] + 8],
-            [wallTopCorner[0], wallTopCorner[1] + 8],
-          ])}
-          fill={palette.wallTrim}
-          opacity="0.82"
-        />
+        {!palette.wallTextureUrl && (
+          <>
+            <polygon
+              points={polyStr([
+                wallTopCorner,
+                wallLeftTop,
+                [wallLeftTop[0], wallLeftTop[1] + 8],
+                [wallTopCorner[0], wallTopCorner[1] + 8],
+              ])}
+              fill={palette.wallTrim}
+              opacity="0.92"
+            />
+            <polygon
+              points={polyStr([
+                wallTopCorner,
+                wallRightTop,
+                [wallRightTop[0], wallRightTop[1] + 8],
+                [wallTopCorner[0], wallTopCorner[1] + 8],
+              ])}
+              fill={palette.wallTrim}
+              opacity="0.82"
+            />
+          </>
+        )}
 
-        {/* 无外置墙面贴图时渲染精致主题手绘建筑结构 */}
+        {/* 无外置墙面贴图时渲染精致主题手绘建筑结构与木踢脚线 */}
         {!palette.wallTextureUrl && renderThemeWallArchitecture()}
-
-        {/* 底部木质踢脚线 */}
-        <polygon
-          points={polyStr([leftWallPt(0, 12), leftWallPt(1, 12), leftCorner, topCorner])}
-          fill={palette.wallTrim}
-          opacity="0.9"
-        />
-        <polygon
-          points={polyStr([rightWallPt(0, 12), rightWallPt(1, 12), rightCorner, topCorner])}
-          fill={palette.wallTrim}
-          opacity="0.78"
-        />
+        {!palette.wallTextureUrl && (
+          <>
+            <polygon
+              points={polyStr([leftWallPt(0, 12), leftWallPt(1, 12), leftCorner, topCorner])}
+              fill={palette.wallTrim}
+              opacity="0.9"
+            />
+            <polygon
+              points={polyStr([rightWallPt(0, 12), rightWallPt(1, 12), rightCorner, topCorner])}
+              fill={palette.wallTrim}
+              opacity="0.78"
+            />
+          </>
+        )}
 
         {/* 左墙 3D 凹槽观景窗 + 窗帘 + 四套主题实时风景 */}
         {!palette.wallTextureUrl && (
@@ -1185,7 +1213,7 @@ export function PalaceIsoStage({
                 : isAlt
                   ? palette.floorA
                   : palette.floorB
-              let stroke = palette.floorTextureUrl ? 'rgba(255,255,255,0.08)' : palette.floorStroke
+              let stroke = palette.floorTextureUrl ? 'transparent' : palette.floorStroke
               let strokeW = isCuphead ? 1 : 0.7
 
               if (isDragTarget) {

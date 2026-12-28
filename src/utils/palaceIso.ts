@@ -1,3 +1,5 @@
+import floorLibraryTex from '../assets/palace/floor-library.webp'
+import wallLibraryTex from '../assets/palace/wall-library.webp'
 import type { PalaceItem, PalaceRoomTheme } from '../types/api'
 
 export const ISO_VIEW_W = 820
@@ -80,19 +82,19 @@ export function screenToIsoClamped(
  * 计算将平面 2:1 全景墙面贴图（宽 2*span，高 ISO_WALL_H）与 1:1 俯视地板贴图（span×span）
  * 精确折叠到 2.5D 正交等距左墙、右墙与地板菱形上的 SVG affine matrix 字符串。
  */
-export function isoSurfaceTextureMatrices(gridW = 10, gridH = 10) {
+export function isoSurfaceTextureMatrices(gridW = 10, gridH = 10, wallHeight = ISO_WALL_H) {
   const spanW = gridW * (ISO_TILE_W / 2)
   const spanH = gridH * (ISO_TILE_W / 2)
-  const wallTopY = ISO_ORIGIN_Y - ISO_WALL_H
+  const wallTopY = ISO_ORIGIN_Y - wallHeight
   const leftWallTopX = ISO_ORIGIN_X - spanH
   const leftWallTopY = wallTopY + spanH * 0.5
   return {
     leftSpan: spanH,
     rightSpan: spanW,
-    wallHeight: ISO_WALL_H,
-    // 左半贴图 [0..spanH]×[0..ISO_WALL_H] → 左墙
+    wallHeight,
+    // 左半贴图 [0..spanH]×[0..wallHeight] → 左墙
     leftWallMatrix: `matrix(1 -0.5 0 1 ${leftWallTopX} ${leftWallTopY})`,
-    // 右半贴图 [spanH..spanH+spanW]×[0..ISO_WALL_H] → 右墙（拐角处无缝拼接）
+    // 右半贴图 [spanH..spanH+spanW]×[0..wallHeight] → 右墙（拐角处无缝拼接）
     rightWallMatrix: `matrix(1 0.5 0 1 ${ISO_ORIGIN_X - spanH} ${wallTopY - spanH * 0.5})`,
     // 1:1 俯视地板贴图 [0..spanW]×[0..spanH] → 地板菱形
     floorMatrix: `matrix(1 0.5 -1 0.5 ${ISO_ORIGIN_X} ${ISO_ORIGIN_Y})`,
@@ -158,6 +160,7 @@ export interface PalaceThemePalette {
   windowEffect: 'stars' | 'sunbeams' | 'snow' | 'cuphead'
   moteColor: string
   ambientTint: string
+  wallHeight?: number
   wallTextureUrl?: string
   floorTextureUrl?: string
 }
@@ -197,6 +200,9 @@ export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
     windowEffect: 'stars',
     moteColor: '#f6d58e',
     ambientTint: 'rgba(230, 184, 115, 0.08)',
+    wallHeight: 290,
+    wallTextureUrl: wallLibraryTex,
+    floorTextureUrl: floorLibraryTex,
   },
   warm_study: {
     id: 'warm_study',
