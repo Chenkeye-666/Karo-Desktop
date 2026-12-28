@@ -1,0 +1,365 @@
+import {
+  Check,
+  FolderPlus,
+  Image as ImageIcon,
+  Music,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wind,
+  X,
+} from 'lucide-react'
+import type { CustomAudioTrack, CustomWallpaper } from '../../electron/media'
+import { AMBIENT_SOUNDS, BUILTIN_MUSIC, BUILTIN_SCENES } from '../constants/focusScenes'
+
+export type PlayMode = 'list' | 'single' | 'shuffle'
+
+interface SceneDrawerProps {
+  open: boolean
+  onClose: () => void
+  selectedSceneId: string
+  customWallpapers: CustomWallpaper[]
+  onSelectScene: (sceneId: string) => void
+  onImportWallpaper: () => void
+  onImportWallpaperEngine: () => void
+  onRemoveWallpaper: (filename: string) => void
+}
+
+export function FocusSceneDrawer({
+  open,
+  onClose,
+  selectedSceneId,
+  customWallpapers,
+  onSelectScene,
+  onImportWallpaper,
+  onImportWallpaperEngine,
+  onRemoveWallpaper,
+}: SceneDrawerProps) {
+  if (!open) return null
+
+  return (
+    <div className="studio-drawer-backdrop" onClick={onClose}>
+      <div className="studio-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="between" style={{ marginBottom: 14 }}>
+          <div>
+            <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
+              沉浸自习室场景
+            </div>
+            <div className="muted">7 套精选 4K 静谧书房（配微粒光效）· 支持导入本地视频与 Wallpaper Engine</div>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
+          <button className="btn btn-primary btn-sm" onClick={onImportWallpaper}>
+            <FolderPlus size={14} /> 导入本地图片 / MP4 视频
+          </button>
+          <button className="btn btn-sm" onClick={onImportWallpaperEngine}>
+            <Sparkles size={14} /> 从 Wallpaper Engine 导入
+          </button>
+        </div>
+
+        <div className="studio-drawer-scroll">
+          <div className="muted" style={{ marginBottom: 8, fontWeight: 600 }}>内置书房场景（7）</div>
+          <div className="scene-grid">
+            {BUILTIN_SCENES.map((scene) => {
+              const active = selectedSceneId === scene.id
+              return (
+                <button
+                  key={scene.id}
+                  className={`scene-tile ${active ? 'active' : ''}`}
+                  onClick={() => onSelectScene(scene.id)}
+                >
+                  <img src={scene.url} alt={scene.name} />
+                  <div className="scene-tile-overlay">
+                    <div className="between">
+                      <strong>{scene.name}</strong>
+                      {active && <span className="scene-check"><Check size={12} /></span>}
+                    </div>
+                    <span className="scene-tile-sub">{scene.subtitle}</span>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          {customWallpapers.length > 0 && (
+            <>
+              <div className="muted" style={{ margin: '16px 0 8px', fontWeight: 600 }}>
+                自定义导入壁纸 / 动态视频（{customWallpapers.length}）
+              </div>
+              <div className="scene-grid">
+                {customWallpapers.map((wp) => {
+                  const active = selectedSceneId === wp.id
+                  return (
+                    <div key={wp.id} className={`scene-tile ${active ? 'active' : ''}`} onClick={() => onSelectScene(wp.id)}>
+                      {wp.kind === 'video' ? (
+                        <video src={wp.url} muted playsInline preload="metadata" />
+                      ) : (
+                        <img src={wp.url} alt={wp.name} />
+                      )}
+                      <div className="scene-tile-overlay">
+                        <div className="between">
+                          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {wp.name}
+                          </strong>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: 3, color: '#ffb4b4' }}
+                            title="删除该自定义壁纸"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRemoveWallpaper(wp.filename)
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                        <span className="scene-tile-sub">
+                          <ImageIcon size={10} style={{ marginRight: 4, verticalAlign: -1 }} />
+                          {wp.kind === 'video' ? '动态视频壁纸' : '自定义图片'} · {(wp.sizeBytes / 1024 / 1024).toFixed(1)} MB
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface AudioDrawerProps {
+  open: boolean
+  onClose: () => void
+  ambientId: string
+  ambientVolume: number
+  onSelectAmbient: (id: string) => void
+  onAmbientVolumeChange: (v: number) => void
+
+  customTracks: CustomAudioTrack[]
+  activeTrackId: string | null
+  musicPlaying: boolean
+  musicVolume: number
+  playMode: PlayMode
+  onToggleMusicTrack: (trackId: string) => void
+  onMusicPlayPause: () => void
+  onMusicPrev: () => void
+  onMusicNext: () => void
+  onCyclePlayMode: () => void
+  onMusicVolumeChange: (v: number) => void
+  onImportMusic: () => void
+  onRemoveCustomTrack: (filename: string) => void
+}
+
+export function FocusAudioDrawer({
+  open,
+  onClose,
+  ambientId,
+  ambientVolume,
+  onSelectAmbient,
+  onAmbientVolumeChange,
+  customTracks,
+  activeTrackId,
+  musicPlaying,
+  musicVolume,
+  playMode,
+  onToggleMusicTrack,
+  onMusicPlayPause,
+  onMusicPrev,
+  onMusicNext,
+  onCyclePlayMode,
+  onMusicVolumeChange,
+  onImportMusic,
+  onRemoveCustomTrack,
+}: AudioDrawerProps) {
+  if (!open) return null
+
+  const allTracks = [
+    ...BUILTIN_MUSIC.map((t) => ({ ...t, custom: false, filename: '' })),
+    ...customTracks.map((t) => ({ id: t.id, name: t.name, tag: '本地导入', url: t.url, custom: true, filename: t.filename })),
+  ]
+  const activeTrack = allTracks.find((t) => t.id === activeTrackId) || allTracks[0]
+
+  return (
+    <div className="studio-drawer-backdrop" onClick={onClose}>
+      <div className="studio-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="between" style={{ marginBottom: 14 }}>
+          <div>
+            <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
+              双轨声景混音台
+            </div>
+            <div className="muted">真实自然白噪音 + 专注纯音乐独立调音叠加，支持导入本地音频</div>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="studio-drawer-scroll col" style={{ gap: 18 }}>
+          {/* 轨道 1：自然环境白噪音 */}
+          <div className="card-subtle col" style={{ gap: 10 }}>
+            <div className="between">
+              <strong className="row" style={{ fontSize: 14 }}>
+                <Wind size={15} color="var(--teal)" /> 轨道 A · 自然白噪音
+              </strong>
+              <div className="row" style={{ gap: 6, width: 150 }}>
+                {ambientId === 'none' ? <VolumeX size={14} color="var(--text-muted)" /> : <Volume2 size={14} color="var(--teal)" />}
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={ambientVolume}
+                  onChange={(e) => onAmbientVolumeChange(Number(e.target.value))}
+                  style={{ flex: 1 }}
+                />
+                <span className="muted" style={{ width: 32, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                  {Math.round(ambientVolume * 100)}%
+                </span>
+              </div>
+            </div>
+
+            <div className="chips">
+              {AMBIENT_SOUNDS.map((s) => (
+                <button
+                  key={s.id}
+                  className={`chip ${ambientId === s.id ? 'selected' : ''}`}
+                  title={s.desc}
+                  onClick={() => onSelectAmbient(s.id)}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 轨道 2：专注纯音乐台 */}
+          <div className="card-subtle col" style={{ gap: 12 }}>
+            <div className="between">
+              <strong className="row" style={{ fontSize: 14 }}>
+                <Music size={15} color="var(--accent)" /> 轨道 B · 专注纯音乐
+              </strong>
+              <button className="btn btn-sm" onClick={onImportMusic}>
+                <FolderPlus size={13} /> 导入本地 MP3/WAV
+              </button>
+            </div>
+
+            {/* 播放控制条 */}
+            <div
+              className="between"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {activeTrack?.name || '选择一首纯音乐'}
+                </div>
+                <div className="muted" style={{ fontSize: 11.5 }}>
+                  {musicPlaying ? '正在播放' : '已暂停'} · {activeTrack?.tag}
+                </div>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button className="btn btn-ghost btn-sm" onClick={onMusicPrev} title="上一首">
+                  <SkipBack size={14} />
+                </button>
+                <button className="btn btn-primary btn-sm" onClick={onMusicPlayPause} title={musicPlaying ? '暂停' : '播放'}>
+                  {musicPlaying ? <Pause size={14} /> : <Play size={14} fill="currentColor" />}
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={onMusicNext} title="下一首">
+                  <SkipForward size={14} />
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={onCyclePlayMode}
+                  title={playMode === 'list' ? '列表循环' : playMode === 'single' ? '单曲循环' : '随机播放'}
+                >
+                  {playMode === 'list' ? <Repeat size={14} /> : playMode === 'single' ? <Repeat1 size={14} /> : <Shuffle size={14} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="row" style={{ gap: 8 }}>
+              <Volume2 size={14} color="var(--accent)" />
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={musicVolume}
+                onChange={(e) => onMusicVolumeChange(Number(e.target.value))}
+                style={{ flex: 1 }}
+              />
+              <span className="muted" style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                {Math.round(musicVolume * 100)}%
+              </span>
+            </div>
+
+            <div className="col" style={{ gap: 5, maxHeight: 280, overflowY: 'auto' }}>
+              {allTracks.map((track) => {
+                const isCurrent = track.id === activeTrackId
+                return (
+                  <div
+                    key={track.id}
+                    onClick={() => onToggleMusicTrack(track.id)}
+                    className="between"
+                    style={{
+                      padding: '8px 11px',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      background: isCurrent ? 'var(--accent-soft)' : 'var(--bg-card)',
+                      border: `1px solid ${isCurrent ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                    }}
+                  >
+                    <div className="row" style={{ minWidth: 0, gap: 8 }}>
+                      {isCurrent && musicPlaying ? (
+                        <Pause size={13} color="var(--accent)" />
+                      ) : (
+                        <Play size={13} color="var(--text-muted)" />
+                      )}
+                      <span style={{ fontSize: 13, fontWeight: isCurrent ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {track.name}
+                      </span>
+                    </div>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="badge" style={{ fontSize: 10.5 }}>{track.tag}</span>
+                      {track.custom && (
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: 2, color: 'var(--danger)' }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onRemoveCustomTrack(track.filename)
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

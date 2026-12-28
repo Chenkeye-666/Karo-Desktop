@@ -1,5 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { DndStatus } from './dndManager'
+import type { CustomAudioTrack, CustomWallpaper } from './media'
 import type { DesktopSettings, SidecarStatus } from './sidecar'
+
+export interface SyncedTimerState {
+  active: boolean
+  status: 'idle' | 'ongoing' | 'paused'
+  mode: 'pomodoro' | 'focus' | 'countdown'
+  subject: string
+  displayTime: string
+  subtitle: string
+  progress: number
+}
+
+export interface TimerCommandPayload {
+  action: 'toggle' | 'complete' | 'abort' | 'focusMain'
+}
 
 export interface KaroDesktopBridge {
   getStatus: () => Promise<SidecarStatus | null>
@@ -11,6 +27,40 @@ export interface KaroDesktopBridge {
   restartBackend: () => Promise<SidecarStatus | null>
   openDataDir: () => Promise<string>
   saveJsonFile: (filename: string, content: string) => Promise<string>
+
+  // Immersive Full-Screen Study Room
+  setImmersive: (enable: boolean) => Promise<boolean>
+  isImmersive: () => Promise<boolean>
+  onImmersiveChanged: (cb: (immersive: boolean) => void) => () => void
+
+  // Floating Mini Timer & Tray Sync
+  toggleFloatingTimer: (show?: boolean) => Promise<boolean>
+  isFloatingTimerOpen: () => Promise<boolean>
+  syncTimerState: (state: SyncedTimerState) => void
+  onTimerStateSync: (cb: (state: SyncedTimerState) => void) => () => void
+  sendTimerCommand: (cmd: TimerCommandPayload) => void
+  onTimerCommand: (cb: (cmd: TimerCommandPayload) => void) => () => void
+  focusMainWindow: () => Promise<void>
+
+  // Windows Per-Process DND
+  getDndStatus: () => Promise<DndStatus>
+  setDndEnabled: (enabled: boolean) => Promise<DndStatus>
+  onDndChanged: (cb: (status: DndStatus) => void) => () => void
+
+  // Custom Wallpapers & Local Study Music
+  listWallpapers: () => Promise<CustomWallpaper[]>
+  importWallpaper: () => Promise<{ canceled?: boolean; error?: string; wallpaper?: CustomWallpaper }>
+  importWallpaperEngine: () => Promise<{ canceled?: boolean; error?: string; wallpaper?: CustomWallpaper }>
+  removeWallpaper: (filename: string) => Promise<boolean>
+  listSounds: () => Promise<CustomAudioTrack[]>
+  importSounds: () => Promise<{ canceled?: boolean; error?: string; sounds?: CustomAudioTrack[] }>
+  removeSound: (filename: string) => Promise<boolean>
+}
+
+function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T) => cb(payload)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
 }
 
 const bridge: KaroDesktopBridge = {
@@ -21,6 +71,30 @@ const bridge: KaroDesktopBridge = {
   restartBackend: () => ipcRenderer.invoke('karo:restart-backend'),
   openDataDir: () => ipcRenderer.invoke('karo:open-data-dir'),
   saveJsonFile: (filename, content) => ipcRenderer.invoke('karo:save-json-file', filename, content),
+
+  setImmersive: (enable) => ipcRenderer.invoke('karo:immersive-set', enable),
+  isImmersive: () => ipcRenderer.invoke('karo:immersive-get'),
+  onImmersiveChanged: (cb) => subscribe('karo:immersive-changed', cb),
+
+  toggleFloatingTimer: (show) => ipcRenderer.invoke('karo:floating-toggle', show),
+  isFloatingTimerOpen: () => ipcRenderer.invoke('karo:floating-status'),
+  syncTimerState: (state) => ipcRenderer.send('karo:timer-state-sync', state),
+  onTimerStateSync: (cb) => subscribe('karo:timer-state-sync', cb),
+  sendTimerCommand: (cmd) => ipcRenderer.send('karo:timer-command', cmd),
+  onTimerCommand: (cb) => subscribe('karo:timer-command', cb),
+  focusMainWindow: () => ipcRenderer.invoke('karo:focus-main'),
+
+  getDndStatus: () => ipcRenderer.invoke('karo:dnd-get-status'),
+  setDndEnabled: (enabled) => ipcRenderer.invoke('karo:dnd-set-enabled', enabled),
+  onDndChanged: (cb) => subscribe('karo:dnd-changed', cb),
+
+  listWallpapers: () => ipcRenderer.invoke('karo:media-list-wallpapers'),
+  importWallpaper: () => ipcRenderer.invoke('karo:media-import-wallpaper'),
+  importWallpaperEngine: () => ipcRenderer.invoke('karo:media-import-wallpaper-engine'),
+  removeWallpaper: (filename) => ipcRenderer.invoke('karo:media-remove-wallpaper', filename),
+  listSounds: () => ipcRenderer.invoke('karo:media-list-sounds'),
+  importSounds: () => ipcRenderer.invoke('karo:media-import-sounds'),
+  removeSound: (filename) => ipcRenderer.invoke('karo:media-remove-sound', filename),
 }
 
 contextBridge.exposeInMainWorld('karoDesktop', bridge)

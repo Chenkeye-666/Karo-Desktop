@@ -15,6 +15,13 @@ export interface DesktopSettings {
   ocrDailyQuota: number
   autoLoginPhone: string
   theme: 'dark' | 'light'
+  closeToTray: boolean
+  focusSceneId: string
+  focusAutoImmersive: boolean
+  focusAutoDnd: boolean
+  focusAmbientId: string
+  focusAmbientVolume: number
+  focusMusicVolume: number
 }
 
 export const DEFAULT_SETTINGS: DesktopSettings = {
@@ -28,6 +35,13 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   ocrDailyQuota: 50,
   autoLoginPhone: '13800000001',
   theme: 'dark',
+  closeToTray: false,
+  focusSceneId: 'sanctuary',
+  focusAutoImmersive: false,
+  focusAutoDnd: false,
+  focusAmbientId: 'none',
+  focusAmbientVolume: 0.45,
+  focusMusicVolume: 0.5,
 }
 
 export interface SidecarStatus {

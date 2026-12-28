@@ -4,20 +4,44 @@ import {
   ChevronDown,
   ChevronUp,
   Flame,
+  Image as ImageIcon,
+  Maximize2,
+  Minimize2,
+  Music,
   Pause,
+  PictureInPicture2,
   Play,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
+  Volume2,
+  Wind,
 } from 'lucide-react'
-import focusSanctuaryImg from '../assets/focus-sanctuary.jpg'
+import type { DndStatus } from '../../electron/dndManager'
+import type { CustomAudioTrack, CustomWallpaper } from '../../electron/media'
+import type { DesktopSettings } from '../../electron/sidecar'
 import { api } from '../api/client'
+import { AmbientParticles } from '../components/AmbientParticles'
+import { FocusAudioDrawer, FocusSceneDrawer, type PlayMode } from '../components/FocusStudioDrawers'
+import {
+  AMBIENT_SOUNDS,
+  BUILTIN_MUSIC,
+  BUILTIN_SCENES,
+  type AmbientParticlePreset,
+} from '../constants/focusScenes'
 import { SUBJECTS, SUBJECT_COLORS } from '../constants/subjects'
+import { ambientAudio, musicAudio } from '../core/focusAudio'
 import type { LosProfile, TimerMode, TimerMonthStats, TimerSession, TimerStats } from '../types/api'
 
 interface TimerPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   onActiveBadgeChange: (badge: string | null) => void
+  immersive: boolean
+  onSetImmersive: (enable: boolean) => Promise<void>
+  desktopSettings: DesktopSettings
+  onUpdateDesktopSettings: (partial: Partial<DesktopSettings>) => void
 }
 
 function formatClock(sec: number): string {
@@ -55,53 +79,36 @@ function defaultCountdownTime(): string {
   return toTimeInputValue(new Date(Date.now() + 90 * 60_000))
 }
 
-function resolveCountdownTarget(timeStr: string, baseNow: Date): {
-  target: Date
-  diffSec: number
-  isTomorrow: boolean
-  valid: boolean
-  error: string | null
-} {
+function resolveCountdownTarget(timeStr: string, baseNow: Date) {
   const match = /^(\d{2}):(\d{2})$/.exec(timeStr.trim())
   if (!match) {
     return { target: baseNow, diffSec: 0, isTomorrow: false, valid: false, error: '请选择有效截止时间' }
   }
-  const hh = Number(match[1])
-  const mm = Number(match[2])
   const candidate = new Date(baseNow.getTime())
-  candidate.setHours(hh, mm, 0, 0)
-
+  candidate.setHours(Number(match[1]), Number(match[2]), 0, 0)
   let isTomorrow = false
   if (candidate.getTime() <= baseNow.getTime() + 30_000) {
     candidate.setDate(candidate.getDate() + 1)
     isTomorrow = true
   }
-
-  let diffSec = Math.floor((candidate.getTime() - baseNow.getTime()) / 1000)
-  // 贴近 12 小时边界时预留 10 秒安全裕度，防止真机/系统时钟漂移触发 422
-  const maxSec = 12 * 3600 - 10
-  if (diffSec > maxSec) {
-    return {
-      target: candidate,
-      diffSec,
-      isTomorrow,
-      valid: false,
-      error: '倒计时跨度不能超过 12 小时',
-    }
+  const diffSec = Math.floor((candidate.getTime() - baseNow.getTime()) / 1000)
+  if (diffSec > 12 * 3600 - 10) {
+    return { target: candidate, diffSec, isTomorrow, valid: false, error: '倒计时跨度不能超过 12 小时' }
   }
   if (diffSec < 60) {
-    return {
-      target: candidate,
-      diffSec,
-      isTomorrow,
-      valid: false,
-      error: '截止时刻需至少晚于当前 1 分钟',
-    }
+    return { target: candidate, diffSec, isTomorrow, valid: false, error: '截止时刻需至少晚于当前 1 分钟' }
   }
   return { target: candidate, diffSec, isTomorrow, valid: true, error: null }
 }
 
-export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
+export function TimerPage({
+  onToast,
+  onActiveBadgeChange,
+  immersive,
+  onSetImmersive,
+  desktopSettings,
+  onUpdateDesktopSettings,
+}: TimerPageProps) {
   const [active, setActive] = useState<TimerSession | null>(null)
   const [mode, setMode] = useState<TimerMode>('pomodoro')
   const [subject, setSubject] = useState<string>('数学')
@@ -119,6 +126,153 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const autoSettledIdRef = useRef<number | null>(null)
+
+  // Focus Study Room Studio State (DeskSill-grade experience)
+  const [sceneDrawerOpen, setSceneDrawerOpen] = useState(false)
+  const [audioDrawerOpen, setAudioDrawerOpen] = useState(false)
+  const [customWallpapers, setCustomWallpapers] = useState<CustomWallpaper[]>([])
+  const [customTracks, setCustomTracks] = useState<CustomAudioTrack[]>([])
+  const [selectedSceneId, setSelectedSceneId] = useState<string>(desktopSettings.focusSceneId || 'sanctuary')
+
+  const [ambientId, setAmbientId] = useState<string>(desktopSettings.focusAmbientId || 'none')
+  const [ambientVol, setAmbientVol] = useState<number>(desktopSettings.focusAmbientVolume ?? 0.45)
+
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(BUILTIN_MUSIC[0].id)
+  const [musicPlaying, setMusicPlaying] = useState(false)
+  const [musicVol, setMusicVol] = useState<number>(desktopSettings.focusMusicVolume ?? 0.5)
+  const [playMode, setPlayMode] = useState<PlayMode>('list')
+
+  const [dndStatus, setDndStatus] = useState<DndStatus>({
+    enabled: false,
+    supported: false,
+    platform: 'unknown',
+    mutedApps: [],
+  })
+  const [dndBusy, setDndBusy] = useState(false)
+  const [floatingOpen, setFloatingOpen] = useState(false)
+
+  // Immersive HUD idle fade
+  const [hudVisible, setHudVisible] = useState(true)
+  const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    if (desktopSettings.focusSceneId) setSelectedSceneId(desktopSettings.focusSceneId)
+    if (desktopSettings.focusAmbientId) setAmbientId(desktopSettings.focusAmbientId)
+    if (typeof desktopSettings.focusAmbientVolume === 'number') setAmbientVol(desktopSettings.focusAmbientVolume)
+    if (typeof desktopSettings.focusMusicVolume === 'number') setMusicVol(desktopSettings.focusMusicVolume)
+  }, [
+    desktopSettings.focusSceneId,
+    desktopSettings.focusAmbientId,
+    desktopSettings.focusAmbientVolume,
+    desktopSettings.focusMusicVolume,
+  ])
+
+  // 加载自定义壁纸/音频 + DND 状态
+  useEffect(() => {
+    const loadDesktopStudio = async () => {
+      if (!window.karoDesktop) return
+      const [wps, snds, dnd, floatVis] = await Promise.all([
+        window.karoDesktop.listWallpapers().catch(() => []),
+        window.karoDesktop.listSounds().catch(() => []),
+        window.karoDesktop.getDndStatus().catch(() => ({
+          enabled: false,
+          supported: false,
+          platform: 'unknown',
+          mutedApps: [],
+        })),
+        window.karoDesktop.isFloatingTimerOpen().catch(() => false),
+      ])
+      setCustomWallpapers(wps)
+      setCustomTracks(snds)
+      setDndStatus(dnd)
+      setFloatingOpen(floatVis)
+    }
+    void loadDesktopStudio()
+
+    const unsubDnd = window.karoDesktop?.onDndChanged((st) => setDndStatus(st))
+    return () => unsubDnd?.()
+  }, [])
+
+  // 解析当前场景对象
+  const currentScene = useMemo(() => {
+    const custom = customWallpapers.find((w) => w.id === selectedSceneId)
+    if (custom) {
+      return {
+        id: custom.id,
+        name: custom.name,
+        kind: custom.kind,
+        url: custom.url,
+        particles: 'none' as AmbientParticlePreset,
+      }
+    }
+    const builtin = BUILTIN_SCENES.find((s) => s.id === selectedSceneId) || BUILTIN_SCENES[0]
+    return {
+      id: builtin.id,
+      name: builtin.name,
+      kind: 'image' as const,
+      url: builtin.url,
+      particles: builtin.particles,
+    }
+  }, [customWallpapers, selectedSceneId])
+
+  const allMusicTracks = useMemo(
+    () => [
+      ...BUILTIN_MUSIC.map((t) => ({ id: t.id, name: t.name, url: t.url })),
+      ...customTracks.map((t) => ({ id: t.id, name: t.name, url: t.url })),
+    ],
+    [customTracks]
+  )
+
+  // 自然白噪音轨道控制
+  useEffect(() => {
+    ambientAudio.setCallbacks({
+      onError: (msg) => onToast(`自然环境音：${msg}`, 'error'),
+    })
+    const def = AMBIENT_SOUNDS.find((s) => s.id === ambientId)
+    if (!def || !def.url) {
+      ambientAudio.stop(220)
+    } else {
+      ambientAudio.play(def.url, ambientVol)
+    }
+  }, [ambientId, ambientVol, onToast])
+
+  // 纯音乐轨道控制与自动切歌
+  const playNextTrack = useCallback(
+    (direction: 1 | -1 = 1) => {
+      if (allMusicTracks.length === 0) return
+      const curIdx = allMusicTracks.findIndex((t) => t.id === activeTrackId)
+      let nextIdx = 0
+      if (playMode === 'single' && curIdx >= 0) {
+        nextIdx = curIdx
+      } else if (playMode === 'shuffle' && allMusicTracks.length > 1) {
+        do {
+          nextIdx = Math.floor(Math.random() * allMusicTracks.length)
+        } while (nextIdx === curIdx)
+      } else {
+        nextIdx = (curIdx + direction + allMusicTracks.length) % allMusicTracks.length
+      }
+      const next = allMusicTracks[nextIdx]
+      setActiveTrackId(next.id)
+      setMusicPlaying(true)
+      musicAudio.stopImmediate()
+      musicAudio.play(next.url, musicVol)
+    },
+    [activeTrackId, allMusicTracks, musicVol, playMode]
+  )
+
+  useEffect(() => {
+    musicAudio.setCallbacks({
+      onEnded: () => playNextTrack(1),
+      onError: (msg) => {
+        setMusicPlaying(false)
+        onToast(`纯音乐：${msg}`, 'error')
+      },
+    })
+  }, [onToast, playNextTrack])
+
+  useEffect(() => {
+    musicAudio.setVolume(musicVol)
+  }, [musicVol])
 
   const refreshAll = useCallback(async () => {
     try {
@@ -149,9 +303,10 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
     return () => clearInterval(t)
   }, [active])
 
-  const countdownPreview = useMemo(() => {
-    return resolveCountdownTarget(countdownTime, new Date(nowTick))
-  }, [countdownTime, nowTick])
+  const countdownPreview = useMemo(
+    () => resolveCountdownTarget(countdownTime, new Date(nowTick)),
+    [countdownTime, nowTick]
+  )
 
   const timing = useMemo(() => {
     if (!active) return { elapsed: 0, remaining: null as number | null, progress: 0 }
@@ -172,10 +327,30 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       const rem = Math.max(0, Math.floor((targetMs - refMs) / 1000))
       return { elapsed, remaining: rem, progress: Math.min(1, (total - rem) / total) }
     }
-    // 自由正向模式以 60 分钟一圈做视觉呼吸弧
     return { elapsed, remaining: null, progress: (elapsed % 3600) / 3600 }
   }, [active, nowTick])
 
+  const displayTime = active
+    ? formatClock(timing.remaining !== null ? timing.remaining : timing.elapsed)
+    : mode === 'pomodoro'
+      ? formatClock(pomodoroMin * 60)
+      : mode === 'countdown'
+        ? countdownPreview.valid
+          ? formatClock(countdownPreview.diffSec)
+          : '--:--'
+        : '00:00'
+
+  const statusSubtitle = active
+    ? active.mode === 'countdown' && active.target_end_at
+      ? `截止 ${toTimeInputValue(new Date(active.target_end_at))} · 硬结算`
+      : `已专注 ${formatDurationHuman(timing.elapsed)}`
+    : mode === 'countdown'
+      ? countdownPreview.valid
+        ? `${countdownPreview.isTomorrow ? '明日 ' : '今日 '}${countdownTime} 准时停笔`
+        : countdownPreview.error || '请选择截止时刻'
+      : `当前科目：${subject}`
+
+  // 同步侧栏徽章 + 悬浮迷你窗 + 系统托盘
   useEffect(() => {
     if (!active) {
       onActiveBadgeChange(null)
@@ -185,8 +360,69 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       const val = timing.remaining !== null ? timing.remaining : timing.elapsed
       onActiveBadgeChange(formatClock(val))
     }
-  }, [active, timing.elapsed, timing.remaining, onActiveBadgeChange])
 
+    window.karoDesktop?.syncTimerState({
+      active: Boolean(active),
+      status: active ? (active.status === 'paused' ? 'paused' : 'ongoing') : 'idle',
+      mode: active ? active.mode : mode,
+      subject: active ? active.subject_tag || '未分类' : subject,
+      displayTime,
+      subtitle: statusSubtitle,
+      progress: active ? timing.progress : 0,
+    })
+  }, [active, displayTime, mode, onActiveBadgeChange, statusSubtitle, subject, timing.elapsed, timing.progress, timing.remaining])
+
+  // 全屏沉浸模式 Esc 退出与鼠标静止自动淡出工具栏
+  useEffect(() => {
+    if (!immersive) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (sceneDrawerOpen) {
+          setSceneDrawerOpen(false)
+        } else if (audioDrawerOpen) {
+          setAudioDrawerOpen(false)
+        } else {
+          void onSetImmersive(false)
+        }
+      }
+    }
+    const wakeHud = () => {
+      setHudVisible(true)
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current)
+      hudTimerRef.current = setTimeout(() => {
+        setHudVisible(false)
+      }, 3600)
+    }
+    wakeHud()
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousemove', wakeHud)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousemove', wakeHud)
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current)
+    }
+  }, [audioDrawerOpen, immersive, onSetImmersive, sceneDrawerOpen])
+
+  const handleComplete = useCallback(async () => {
+    if (!active) return
+    setBusy(true)
+    try {
+      const res = await api.completeTimer(active.id)
+      setActive(null)
+      const checkinTip = res.checkin ? ` · 已连签 ${res.checkin.streak} 天！` : ''
+      onToast(`专注结算完成（${formatDurationHuman(res.session.duration_sec || 0)}）${checkinTip}`, 'success')
+      if (desktopSettings.focusAutoDnd && dndStatus.enabled) {
+        void window.karoDesktop?.setDndEnabled(false)
+      }
+      await refreshAll()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '结算失败', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }, [active, desktopSettings.focusAutoDnd, dndStatus.enabled, onToast, refreshAll])
+
+  // 到点自动结算（防死循环）
   useEffect(() => {
     if (
       active &&
@@ -199,10 +435,9 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       autoSettledIdRef.current = active.id
       void handleComplete()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timing.remaining, active?.id, active?.status, busy])
+  }, [active, busy, handleComplete, timing.remaining])
 
-  async function handleStart() {
+  const handleStart = useCallback(async () => {
     setBusy(true)
     try {
       const payload: {
@@ -228,14 +463,33 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       setActive(res.session)
       setNowTick(Date.now())
       onToast(`进入专注状态 · ${subject}`, 'success')
+
+      if (desktopSettings.focusAutoDnd && dndStatus.supported && !dndStatus.enabled) {
+        void window.karoDesktop?.setDndEnabled(true)
+      }
+      if (desktopSettings.focusAutoImmersive && !immersive) {
+        void onSetImmersive(true)
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '启动计时失败', 'error')
     } finally {
       setBusy(false)
     }
-  }
+  }, [
+    countdownTime,
+    desktopSettings.focusAutoDnd,
+    desktopSettings.focusAutoImmersive,
+    dndStatus.enabled,
+    dndStatus.supported,
+    immersive,
+    mode,
+    onSetImmersive,
+    onToast,
+    pomodoroMin,
+    subject,
+  ])
 
-  async function handlePauseResume() {
+  const handlePauseResume = useCallback(async () => {
     if (!active) return
     setBusy(true)
     try {
@@ -248,37 +502,183 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
     } finally {
       setBusy(false)
     }
-  }
+  }, [active, onToast])
 
-  async function handleComplete() {
-    if (!active) return
-    setBusy(true)
-    try {
-      const res = await api.completeTimer(active.id)
-      setActive(null)
-      const checkinTip = res.checkin ? ` · 已连签 ${res.checkin.streak} 天！` : ''
-      onToast(`专注结算完成（${formatDurationHuman(res.session.duration_sec || 0)}）${checkinTip}`, 'success')
-      await refreshAll()
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : '结算失败', 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function handleAbort() {
+  const handleAbort = useCallback(async () => {
     if (!active) return
     setBusy(true)
     try {
       await api.abortTimer(active.id)
       setActive(null)
       onToast('已结束本次专注', 'info')
+      if (desktopSettings.focusAutoDnd && dndStatus.enabled) {
+        void window.karoDesktop?.setDndEnabled(false)
+      }
       await refreshAll()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '放弃失败', 'error')
     } finally {
       setBusy(false)
     }
+  }, [active, desktopSettings.focusAutoDnd, dndStatus.enabled, onToast, refreshAll])
+
+  // 监听悬浮小窗 / 系统托盘指令
+  useEffect(() => {
+    const unsub = window.karoDesktop?.onTimerCommand((cmd) => {
+      if (cmd.action === 'toggle') {
+        if (active) void handlePauseResume()
+        else void handleStart()
+      } else if (cmd.action === 'complete') {
+        void handleComplete()
+      } else if (cmd.action === 'abort') {
+        void handleAbort()
+      }
+    })
+    return () => unsub?.()
+  }, [active, handleAbort, handleComplete, handlePauseResume, handleStart])
+
+  async function handleToggleDnd() {
+    if (!window.karoDesktop) {
+      onToast('进程级勿扰静音仅在 Electron Windows 桌面端可用', 'info')
+      return
+    }
+    setDndBusy(true)
+    try {
+      const next = await window.karoDesktop.setDndEnabled(!dndStatus.enabled)
+      setDndStatus(next)
+      if (next.error) {
+        onToast(next.error, 'error')
+      } else if (next.enabled) {
+        const apps = next.mutedApps.length ? `（已静音：${next.mutedApps.slice(0, 4).join('、')}）` : '（将自动静音新发声的外部应用）'
+        onToast(`已开启进程级勿扰${apps}`, 'success')
+      } else {
+        onToast('已关闭勿扰并恢复全部外部应用音量', 'info')
+      }
+    } finally {
+      setDndBusy(false)
+    }
+  }
+
+  async function handleToggleFloating() {
+    if (!window.karoDesktop) {
+      onToast('置顶悬浮窗仅在桌面客户端可用', 'info')
+      return
+    }
+    const next = await window.karoDesktop.toggleFloatingTimer()
+    setFloatingOpen(next)
+  }
+
+  function handleSelectScene(id: string) {
+    setSelectedSceneId(id)
+    onUpdateDesktopSettings({ focusSceneId: id })
+  }
+
+  function handleSelectAmbient(id: string) {
+    setAmbientId(id)
+    onUpdateDesktopSettings({ focusAmbientId: id })
+  }
+
+  function handleAmbientVolume(v: number) {
+    setAmbientVol(v)
+    onUpdateDesktopSettings({ focusAmbientVolume: v })
+  }
+
+  function handleMusicVolume(v: number) {
+    setMusicVol(v)
+    onUpdateDesktopSettings({ focusMusicVolume: v })
+  }
+
+  function handleToggleMusicTrack(trackId: string) {
+    const track = allMusicTracks.find((t) => t.id === trackId)
+    if (!track) return
+    if (activeTrackId === trackId && musicPlaying) {
+      musicAudio.pause()
+      setMusicPlaying(false)
+    } else {
+      setActiveTrackId(trackId)
+      setMusicPlaying(true)
+      musicAudio.play(track.url, musicVol)
+    }
+  }
+
+  function handleMusicPlayPause() {
+    const track = allMusicTracks.find((t) => t.id === activeTrackId) || allMusicTracks[0]
+    if (!track) return
+    if (musicPlaying) {
+      musicAudio.pause()
+      setMusicPlaying(false)
+    } else {
+      setActiveTrackId(track.id)
+      setMusicPlaying(true)
+      musicAudio.play(track.url, musicVol)
+    }
+  }
+
+  async function handleImportWallpaper(fromWE = false) {
+    if (!window.karoDesktop) {
+      onToast('壁纸导入仅在桌面客户端可用', 'info')
+      return
+    }
+    const res = fromWE
+      ? await window.karoDesktop.importWallpaperEngine()
+      : await window.karoDesktop.importWallpaper()
+    if (res.canceled) return
+    if (res.error) {
+      onToast(res.error, 'error')
+      return
+    }
+    if (res.wallpaper) {
+      const list = await window.karoDesktop.listWallpapers()
+      setCustomWallpapers(list)
+      handleSelectScene(res.wallpaper.id)
+      onToast(`已导入并切换至《${res.wallpaper.name}》`, 'success')
+    }
+  }
+
+  async function handleRemoveWallpaper(filename: string) {
+    if (!window.karoDesktop) return
+    await window.karoDesktop.removeWallpaper(filename)
+    const list = await window.karoDesktop.listWallpapers()
+    setCustomWallpapers(list)
+    if (selectedSceneId === `custom:${filename}`) {
+      handleSelectScene('sanctuary')
+    }
+    onToast('已删除自定义壁纸', 'info')
+  }
+
+  async function handleImportMusic() {
+    if (!window.karoDesktop) {
+      onToast('本地音乐导入仅在桌面客户端可用', 'info')
+      return
+    }
+    const res = await window.karoDesktop.importSounds()
+    if (res.canceled) return
+    if (res.error) {
+      onToast(res.error, 'error')
+      return
+    }
+    if (res.sounds && res.sounds.length > 0) {
+      const list = await window.karoDesktop.listSounds()
+      setCustomTracks(list)
+      const first = res.sounds[0]
+      setActiveTrackId(first.id)
+      setMusicPlaying(true)
+      musicAudio.play(first.url, musicVol)
+      onToast(`已导入 ${res.sounds.length} 首本地专注音乐`, 'success')
+    }
+  }
+
+  async function handleRemoveCustomTrack(filename: string) {
+    if (!window.karoDesktop) return
+    await window.karoDesktop.removeSound(filename)
+    const list = await window.karoDesktop.listSounds()
+    setCustomTracks(list)
+    if (activeTrackId === `custom:${filename}`) {
+      musicAudio.stop(180)
+      setMusicPlaying(false)
+      setActiveTrackId(BUILTIN_MUSIC[0].id)
+    }
+    onToast('已移除本地音乐', 'info')
   }
 
   async function handleRebuildLos() {
@@ -297,9 +697,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       const next = new Date(base.getTime())
       next.setMinutes(0, 0, 0)
       next.setHours(next.getHours() + 1)
-      if (next.getTime() - base.getTime() < 5 * 60_000) {
-        next.setHours(next.getHours() + 1)
-      }
+      if (next.getTime() - base.getTime() < 5 * 60_000) next.setHours(next.getHours() + 1)
       setCountdownTime(toTimeInputValue(next))
     } else {
       setCountdownTime(toTimeInputValue(new Date(base.getTime() + kind * 60_000)))
@@ -307,17 +705,131 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
     setNowTick(Date.now())
   }
 
-  const displayTime = active
-    ? formatClock(timing.remaining !== null ? timing.remaining : timing.elapsed)
-    : mode === 'pomodoro'
-      ? formatClock(pomodoroMin * 60)
-      : mode === 'countdown'
-        ? countdownPreview.valid
-          ? formatClock(countdownPreview.diffSec)
-          : '--:--'
-        : '00:00'
+  const audioActive = ambientId !== 'none' || musicPlaying
 
-  // SVG 环形刻度表盘参数
+  // ==================== 全屏纯净沉浸自习室视图 ====================
+  if (immersive) {
+    return (
+      <div className="immersive-stage">
+        {currentScene.kind === 'video' ? (
+          <video className="immersive-bg" src={currentScene.url} autoPlay loop muted playsInline />
+        ) : (
+          <img className="immersive-bg" src={currentScene.url} alt={currentScene.name} />
+        )}
+        <AmbientParticles preset={currentScene.particles} active={immersive} />
+        <div className="immersive-vignette" />
+
+        {/* 顶部悬浮磨砂玻璃控制胶囊（静止自动淡出，滑鼠唤起） */}
+        <div className={`immersive-topbar ${hudVisible || sceneDrawerOpen || audioDrawerOpen ? 'visible' : ''}`}>
+          <div className="glass-pill">
+            <Sparkles size={13} color="#e6b873" />
+            <span>{currentScene.name}</span>
+          </div>
+
+          <div className="row" style={{ gap: 8 }}>
+            <button className="glass-btn" onClick={() => setSceneDrawerOpen(true)}>
+              <ImageIcon size={14} /> 切换场景
+            </button>
+            <button className={`glass-btn ${audioActive ? 'active' : ''}`} onClick={() => setAudioDrawerOpen(true)}>
+              {musicPlaying ? <Music size={14} /> : <Wind size={14} />}
+              {audioActive ? '声景播放中' : '白噪音 / 音乐'}
+            </button>
+            <button
+              className={`glass-btn ${dndStatus.enabled ? 'active' : ''}`}
+              disabled={dndBusy}
+              onClick={() => void handleToggleDnd()}
+              title={dndStatus.mutedApps.length ? `已静音：${dndStatus.mutedApps.join('、')}` : '静音微信/QQ/浏览器等外部应用，不静音 Karo 音乐'}
+            >
+              {dndStatus.enabled ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
+              {dndStatus.enabled ? `勿扰已开 (${dndStatus.mutedApps.length})` : '专注勿扰'}
+            </button>
+            <button className="glass-btn" onClick={() => void handleToggleFloating()}>
+              <PictureInPicture2 size={14} /> 悬浮小窗
+            </button>
+            <button className="glass-btn" onClick={() => void onSetImmersive(false)}>
+              <Minimize2 size={14} /> 退出全屏
+            </button>
+          </div>
+        </div>
+
+        {/* 左下角液态磨砂玻璃倒计时 HUD（致敬 DeskSill 实拍构图） */}
+        <div className="immersive-hud">
+          <div className="between" style={{ marginBottom: 6 }}>
+            <div className="row" style={{ gap: 7, fontSize: 12.5, opacity: 0.9 }}>
+              <span className={`floating-dot ${active?.status === 'ongoing' ? 'live' : ''}`} />
+              <span>{active ? `${active.subject_tag || '未分类'} · ${active.status === 'paused' ? '已暂停' : '深度专注中'}` : `${subject} · 就绪`}</span>
+            </div>
+            {audioActive && <Volume2 size={13} color="#e6b873" />}
+          </div>
+
+          <div className="immersive-digits">{displayTime}</div>
+
+          <div className="immersive-progress">
+            <div className="immersive-progress-fill" style={{ width: `${Math.round((active ? timing.progress : 0) * 100)}%` }} />
+          </div>
+
+          <div className="between" style={{ marginTop: 10 }}>
+            <span style={{ fontSize: 12, opacity: 0.78 }}>{statusSubtitle}</span>
+            <div className="row" style={{ gap: 6 }}>
+              {!active ? (
+                <button className="glass-btn active" disabled={busy} onClick={() => void handleStart()}>
+                  <Play size={13} fill="currentColor" /> 开始
+                </button>
+              ) : (
+                <>
+                  <button className="glass-btn" disabled={busy} onClick={() => void handlePauseResume()}>
+                    {active.status === 'ongoing' ? <Pause size={13} /> : <Play size={13} />}
+                    {active.status === 'ongoing' ? '暂停' : '继续'}
+                  </button>
+                  <button className="glass-btn active" disabled={busy} onClick={() => void handleComplete()}>
+                    <CheckCircle2 size={13} /> 完成
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className={`immersive-hint ${hudVisible ? 'visible' : ''}`}>
+          按 Esc 退出纯净全屏 · 计时与音乐后台不中断
+        </div>
+
+        <FocusSceneDrawer
+          open={sceneDrawerOpen}
+          onClose={() => setSceneDrawerOpen(false)}
+          selectedSceneId={selectedSceneId}
+          customWallpapers={customWallpapers}
+          onSelectScene={handleSelectScene}
+          onImportWallpaper={() => void handleImportWallpaper(false)}
+          onImportWallpaperEngine={() => void handleImportWallpaper(true)}
+          onRemoveWallpaper={(f) => void handleRemoveWallpaper(f)}
+        />
+        <FocusAudioDrawer
+          open={audioDrawerOpen}
+          onClose={() => setAudioDrawerOpen(false)}
+          ambientId={ambientId}
+          ambientVolume={ambientVol}
+          onSelectAmbient={handleSelectAmbient}
+          onAmbientVolumeChange={handleAmbientVolume}
+          customTracks={customTracks}
+          activeTrackId={activeTrackId}
+          musicPlaying={musicPlaying}
+          musicVolume={musicVol}
+          playMode={playMode}
+          onToggleMusicTrack={handleToggleMusicTrack}
+          onMusicPlayPause={handleMusicPlayPause}
+          onMusicPrev={() => playNextTrack(-1)}
+          onMusicNext={() => playNextTrack(1)}
+          onCyclePlayMode={() => setPlayMode((m) => (m === 'list' ? 'single' : m === 'single' ? 'shuffle' : 'list'))}
+          onMusicVolumeChange={handleMusicVolume}
+          onImportMusic={() => void handleImportMusic()}
+          onRemoveCustomTrack={(f) => void handleRemoveCustomTrack(f)}
+        />
+      </div>
+    )
+  }
+
+  // ==================== 常规工作台视图 ====================
   const radius = 104
   const circumference = 2 * Math.PI * radius
   const visualProgress = active
@@ -334,39 +846,93 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">专注圣殿</h1>
-          <p className="page-desc">静心研习 · 番茄与倒计时精准对齐本机时钟，切页后台持续计时</p>
+          <p className="page-desc">
+            4K 沉浸自习室 · 双轨自然白噪音与纯音乐 · 置顶悬浮窗 · Windows 进程级勿扰静音
+          </p>
         </div>
-        <button className="btn btn-sm" onClick={() => void refreshAll()}>
-          <RefreshCw size={13} /> 同步数据
-        </button>
+
+        {/* 桌面级自习室快捷工具栏 */}
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <button className="btn btn-sm" onClick={() => setSceneDrawerOpen(true)}>
+            <ImageIcon size={14} color="var(--accent)" /> 场景：{currentScene.name}
+          </button>
+          <button
+            className={`btn btn-sm ${audioActive ? 'btn-teal' : ''}`}
+            onClick={() => setAudioDrawerOpen(true)}
+          >
+            {musicPlaying ? <Music size={14} /> : <Wind size={14} />}
+            {audioActive ? '双轨声景中' : '白噪音 / 音乐'}
+          </button>
+          <button
+            className={`btn btn-sm ${dndStatus.enabled ? 'btn-teal' : ''}`}
+            disabled={dndBusy}
+            onClick={() => void handleToggleDnd()}
+            title={
+              dndStatus.mutedApps.length
+                ? `已静音外部应用：${dndStatus.mutedApps.join('、')}`
+                : '静音微信 / QQ / 浏览器 / 系统提示音，绝不静音 Karo 音乐'
+            }
+          >
+            {dndStatus.enabled ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
+            {dndStatus.enabled ? `勿扰 (${dndStatus.mutedApps.length})` : '进程勿扰'}
+          </button>
+          <button
+            className={`btn btn-sm ${floatingOpen ? 'btn-primary' : ''}`}
+            onClick={() => void handleToggleFloating()}
+          >
+            <PictureInPicture2 size={14} /> 悬浮小窗
+          </button>
+          <button className="btn btn-primary btn-sm" onClick={() => void onSetImmersive(true)}>
+            <Maximize2 size={14} /> 沉浸全屏
+          </button>
+        </div>
       </div>
 
-      {/* 非对称主次布局：左侧 1.32fr 沉浸圣殿 + 右侧 1fr 数据与记录 */}
+      {/* 非对称主次布局 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(440px, 1.32fr) minmax(320px, 1fr)', gap: 20, alignItems: 'start' }}>
-        {/* 左侧主视觉：星夜书斋专注表盘 */}
         <div className="sanctuary-card">
-          <div className="sanctuary-banner">
-            <img src={focusSanctuaryImg} alt="深夜星夜书斋" />
+          <div className="sanctuary-banner" style={{ height: 172 }}>
+            {currentScene.kind === 'video' ? (
+              <video
+                src={currentScene.url}
+                autoPlay
+                loop
+                muted
+                playsInline
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+            ) : (
+              <img src={currentScene.url} alt={currentScene.name} />
+            )}
+            <AmbientParticles preset={currentScene.particles} active={!immersive} />
             <div className="sanctuary-overlay-bar">
               <div className="glass-pill">
                 <Sparkles size={13} color="#e6b873" />
                 <span>
                   {active
                     ? `${active.subject_tag || '未分类'} · ${active.status === 'paused' ? '已暂停' : '深度专注中'}`
-                    : 'Celestial Study Desk'}
+                    : currentScene.name}
                 </span>
               </div>
-              {stats && stats.streak > 0 && (
-                <div className="glass-pill">
-                  <Flame size={13} color="#e6b873" />
-                  <span>连签 {stats.streak} 天</span>
-                </div>
-              )}
+              <div className="row" style={{ gap: 8 }}>
+                {stats && stats.streak > 0 && (
+                  <div className="glass-pill">
+                    <Flame size={13} color="#e6b873" />
+                    <span>连签 {stats.streak} 天</span>
+                  </div>
+                )}
+                <button
+                  className="glass-btn"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => void onSetImmersive(true)}
+                >
+                  <Maximize2 size={12} /> 沉浸进入
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="col" style={{ padding: '0 26px 26px', alignItems: 'center', gap: 16 }}>
-            {/* 精密 SVG 环形表盘 */}
+          <div className="col" style={{ padding: '0 26px 24px', alignItems: 'center', gap: 15 }}>
             <div className="dial-wrap">
               <svg width="248" height="248" viewBox="0 0 248 248">
                 <defs>
@@ -375,7 +941,6 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                     <stop offset="100%" stopColor="#5ec2b7" />
                   </linearGradient>
                 </defs>
-                {/* 外圈 48 道微刻度 */}
                 {Array.from({ length: 48 }).map((_, i) => {
                   const angle = (i * 360) / 48
                   const major = i % 4 === 0
@@ -393,16 +958,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                     />
                   )
                 })}
-                {/* 背景圆轨 */}
-                <circle
-                  cx="124"
-                  cy="124"
-                  r={radius}
-                  fill="var(--bg-card-subtle)"
-                  stroke="var(--border)"
-                  strokeWidth="7"
-                />
-                {/* 动态进度弧 */}
+                <circle cx="124" cy="124" r={radius} fill="var(--bg-card-subtle)" stroke="var(--border)" strokeWidth="7" />
                 <circle
                   cx="124"
                   cy="124"
@@ -429,20 +985,10 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                       ? '番茄专注'
                       : mode === 'focus'
                         ? '自由正向'
-                        : '目标倒计时'}
+                        : '硬截止倒计时'}
                 </div>
                 <div className="dial-digits" style={{ marginTop: 4 }}>{displayTime}</div>
-                <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-                  {active
-                    ? active.mode === 'countdown' && active.target_end_at
-                      ? `截止 ${toTimeInputValue(new Date(active.target_end_at))} · 到点硬结算`
-                      : `已专注 ${formatDurationHuman(timing.elapsed)}`
-                    : mode === 'countdown'
-                      ? countdownPreview.valid
-                        ? `${countdownPreview.isTomorrow ? '明日 ' : '今日 '}${countdownTime} 准时停笔`
-                        : countdownPreview.error || '请选择截止时刻'
-                      : `当前科目：${subject}`}
-                </div>
+                <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>{statusSubtitle}</div>
               </div>
             </div>
 
@@ -461,11 +1007,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                     <div className="between">
                       <div className="chips">
                         {QUICK_MINUTES.map((m) => (
-                          <button
-                            key={m}
-                            className={`chip ${pomodoroMin === m ? 'selected' : ''}`}
-                            onClick={() => setPomodoroMin(m)}
-                          >
+                          <button key={m} className={`chip ${pomodoroMin === m ? 'selected' : ''}`} onClick={() => setPomodoroMin(m)}>
                             {m} min
                           </button>
                         ))}
@@ -474,14 +1016,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                         {pomodoroMin} min
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      min={5}
-                      max={120}
-                      step={5}
-                      value={pomodoroMin}
-                      onChange={(e) => setPomodoroMin(Number(e.target.value))}
-                    />
+                    <input type="range" min={5} max={120} step={5} value={pomodoroMin} onChange={(e) => setPomodoroMin(Number(e.target.value))} />
                     <div className="muted" style={{ textAlign: 'center', fontSize: 11.5 }}>
                       按净专注时长计算，中途暂停会顺延结束时间
                     </div>
@@ -493,9 +1028,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                     <div className="card-subtle between" style={{ padding: '10px 14px' }}>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: 13 }}>设定截止时刻（硬交卷）</div>
-                        <div className="muted" style={{ fontSize: 11.5 }}>
-                          暂停不顺延，到点服务端自动结算 · 最长 12 小时
-                        </div>
+                        <div className="muted" style={{ fontSize: 11.5 }}>暂停不顺延，到点服务端自动结算 · 最长 12 小时</div>
                       </div>
                       <input
                         type="time"
@@ -525,15 +1058,31 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
                 <div style={{ width: '100%', maxWidth: 460 }}>
                   <div className="chips" style={{ justifyContent: 'center' }}>
                     {SUBJECTS.map((s) => (
-                      <button
-                        key={s}
-                        className={`chip ${subject === s ? 'selected' : ''}`}
-                        onClick={() => setSubject(s)}
-                      >
+                      <button key={s} className={`chip ${subject === s ? 'selected' : ''}`} onClick={() => setSubject(s)}>
                         {s}
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* 自动联动偏好 */}
+                <div className="row muted" style={{ fontSize: 12, gap: 16 }}>
+                  <label className="row" style={{ gap: 5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={desktopSettings.focusAutoImmersive}
+                      onChange={(e) => onUpdateDesktopSettings({ focusAutoImmersive: e.target.checked })}
+                    />
+                    开始时自动全屏沉浸
+                  </label>
+                  <label className="row" style={{ gap: 5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={desktopSettings.focusAutoDnd}
+                      onChange={(e) => onUpdateDesktopSettings({ focusAutoDnd: e.target.checked })}
+                    />
+                    开始时自动进程勿扰
+                  </label>
                 </div>
 
                 <button
@@ -567,7 +1116,7 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
           </div>
         </div>
 
-        {/* 右侧信息列：精炼指标 + 历史记录 */}
+        {/* 右侧信息列 */}
         <div className="col" style={{ gap: 16 }}>
           <div className="grid-2" style={{ gap: 12 }}>
             <div className="card" style={{ padding: '16px 18px' }}>
@@ -616,17 +1165,20 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
           <div className="card" style={{ padding: '18px 20px' }}>
             <div className="card-title">
               <span>专注足迹</span>
-              <select
-                className="select"
-                style={{ width: 120, padding: '4px 8px', fontSize: 12 }}
-                value={filterSubject}
-                onChange={(e) => setFilterSubject(e.target.value)}
-              >
-                <option value="">全部科目</option>
-                {SUBJECTS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
+              <div className="row" style={{ gap: 6 }}>
+                <select
+                  className="select"
+                  style={{ width: 112, padding: '4px 8px', fontSize: 12 }}
+                  value={filterSubject}
+                  onChange={(e) => setFilterSubject(e.target.value)}
+                >
+                  <option value="">全部科目</option>
+                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <button className="btn btn-ghost btn-sm" onClick={() => void refreshAll()} title="刷新">
+                  <RefreshCw size={13} />
+                </button>
+              </div>
             </div>
 
             {history.length === 0 ? (
@@ -674,7 +1226,6 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
             )}
           </div>
 
-          {/* 折叠式 Learning OS 学情投影 */}
           <div className="card" style={{ padding: '14px 18px' }}>
             <div className="between" style={{ cursor: 'pointer' }} onClick={() => setShowLos((v) => !v)}>
               <div className="row" style={{ gap: 8 }}>
@@ -727,6 +1278,39 @@ export function TimerPage({ onToast, onActiveBadgeChange }: TimerPageProps) {
           </div>
         </div>
       </div>
+
+      {/* 场景选择抽屉 & 双轨混音抽屉 */}
+      <FocusSceneDrawer
+        open={sceneDrawerOpen}
+        onClose={() => setSceneDrawerOpen(false)}
+        selectedSceneId={selectedSceneId}
+        customWallpapers={customWallpapers}
+        onSelectScene={handleSelectScene}
+        onImportWallpaper={() => void handleImportWallpaper(false)}
+        onImportWallpaperEngine={() => void handleImportWallpaper(true)}
+        onRemoveWallpaper={(f) => void handleRemoveWallpaper(f)}
+      />
+      <FocusAudioDrawer
+        open={audioDrawerOpen}
+        onClose={() => setAudioDrawerOpen(false)}
+        ambientId={ambientId}
+        ambientVolume={ambientVol}
+        onSelectAmbient={handleSelectAmbient}
+        onAmbientVolumeChange={handleAmbientVolume}
+        customTracks={customTracks}
+        activeTrackId={activeTrackId}
+        musicPlaying={musicPlaying}
+        musicVolume={musicVol}
+        playMode={playMode}
+        onToggleMusicTrack={handleToggleMusicTrack}
+        onMusicPlayPause={handleMusicPlayPause}
+        onMusicPrev={() => playNextTrack(-1)}
+        onMusicNext={() => playNextTrack(1)}
+        onCyclePlayMode={() => setPlayMode((m) => (m === 'list' ? 'single' : m === 'single' ? 'shuffle' : 'list'))}
+        onMusicVolumeChange={handleMusicVolume}
+        onImportMusic={() => void handleImportMusic()}
+        onRemoveCustomTrack={(f) => void handleRemoveCustomTrack(f)}
+      />
     </div>
   )
 }

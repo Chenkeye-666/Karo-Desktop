@@ -22,12 +22,20 @@ const FALLBACK_SETTINGS: DesktopSettings = {
   ocrDailyQuota: 50,
   autoLoginPhone: '13800000001',
   theme: 'dark',
+  closeToTray: false,
+  focusSceneId: 'sanctuary',
+  focusAutoImmersive: false,
+  focusAutoDnd: false,
+  focusAmbientId: 'none',
+  focusAmbientVolume: 0.45,
+  focusMusicVolume: 0.5,
 }
 
 export function App() {
   const [nav, setNav] = useState<NavKey>('timer')
   const [ready, setReady] = useState(false)
   const [bootError, setBootError] = useState<string | null>(null)
+  const [immersive, setImmersive] = useState(false)
 
   const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus | null>(null)
   const [settings, setSettings] = useState<DesktopSettings>(FALLBACK_SETTINGS)
@@ -50,7 +58,7 @@ export function App() {
       let status: SidecarStatus | null = null
 
       if (window.karoDesktop) {
-        currentSettings = await window.karoDesktop.getSettings()
+        currentSettings = { ...FALLBACK_SETTINGS, ...(await window.karoDesktop.getSettings()) }
         status = await window.karoDesktop.getStatus()
         if (status?.apiBaseUrl) {
           api.setBaseUrl(status.apiBaseUrl)
@@ -77,24 +85,37 @@ export function App() {
     void bootstrap()
   }, [bootstrap])
 
-  async function handleSaveSettings(partial: Partial<DesktopSettings>, restart = true) {
-    if (window.karoDesktop) {
-      const res = await window.karoDesktop.saveSettings(partial, restart)
-      setSettings(res.settings)
-      setSidecarStatus(res.status)
-      document.documentElement.setAttribute('data-theme', res.settings.theme)
-      if (res.status?.apiBaseUrl) {
-        api.setBaseUrl(res.status.apiBaseUrl)
+  useEffect(() => {
+    const unsub = window.karoDesktop?.onImmersiveChanged((next) => {
+      setImmersive(next)
+      if (next) setNav('timer')
+    })
+    return () => unsub?.()
+  }, [])
+
+  const handleSaveSettings = useCallback(
+    async (partial: Partial<DesktopSettings>, restart = true) => {
+      if (window.karoDesktop) {
+        const res = await window.karoDesktop.saveSettings(partial, restart)
+        setSettings(res.settings)
+        setSidecarStatus(res.status)
+        document.documentElement.setAttribute('data-theme', res.settings.theme)
+        if (res.status?.apiBaseUrl) {
+          api.setBaseUrl(res.status.apiBaseUrl)
+        }
+        if (restart) {
+          await api.ensureAuthenticated()
+        }
+      } else {
+        setSettings((prev) => {
+          const next = { ...prev, ...partial }
+          document.documentElement.setAttribute('data-theme', next.theme)
+          return next
+        })
       }
-      if (restart) {
-        await api.ensureAuthenticated()
-      }
-    } else {
-      const next = { ...settings, ...partial }
-      setSettings(next)
-      document.documentElement.setAttribute('data-theme', next.theme)
-    }
-  }
+    },
+    []
+  )
 
   async function handleRestartBackend() {
     if (!window.karoDesktop) return
@@ -111,6 +132,16 @@ export function App() {
     const nextTheme = settings.theme === 'dark' ? 'light' : 'dark'
     void handleSaveSettings({ theme: nextTheme }, false)
   }
+
+  const handleSetImmersive = useCallback(async (enable: boolean) => {
+    if (window.karoDesktop) {
+      const result = await window.karoDesktop.setImmersive(enable)
+      setImmersive(result)
+    } else {
+      setImmersive(enable)
+    }
+    if (enable) setNav('timer')
+  }, [])
 
   if (!ready) {
     return (
@@ -136,20 +167,29 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar
-        active={nav}
-        onSelect={setNav}
-        backendOnline={sidecarStatus ? sidecarStatus.running : true}
-        backendPort={sidecarStatus?.port ?? 15080}
-        userNickname={user?.nickname || ''}
-        activeTimerBadge={activeTimerBadge}
-        theme={settings.theme}
-        onToggleTheme={handleToggleTheme}
-      />
+      {!immersive && (
+        <Sidebar
+          active={nav}
+          onSelect={setNav}
+          backendOnline={sidecarStatus ? sidecarStatus.running : true}
+          backendPort={sidecarStatus?.port ?? 15080}
+          userNickname={user?.nickname || ''}
+          activeTimerBadge={activeTimerBadge}
+          theme={settings.theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      )}
 
       <main className="main-area">
         <div className="tab-pane" style={{ display: nav === 'timer' ? 'flex' : 'none' }}>
-          <TimerPage onToast={pushToast} onActiveBadgeChange={setActiveTimerBadge} />
+          <TimerPage
+            onToast={pushToast}
+            onActiveBadgeChange={setActiveTimerBadge}
+            immersive={immersive}
+            onSetImmersive={handleSetImmersive}
+            desktopSettings={settings}
+            onUpdateDesktopSettings={(partial) => void handleSaveSettings(partial, false)}
+          />
         </div>
         <div className="tab-pane" style={{ display: nav === 'twin' ? 'flex' : 'none' }}>
           <TwinPage onToast={pushToast} />

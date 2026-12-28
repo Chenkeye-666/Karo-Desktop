@@ -1,11 +1,58 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeImage,
+  protocol,
+  safeStorage,
+  screen,
+  shell,
+  Tray,
+} from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { DndManager } from './dndManager'
+import { registerMediaIpc, registerMediaProtocol } from './media'
+import type { SyncedTimerState, TimerCommandPayload } from './preload'
 import { DEFAULT_SETTINGS, DesktopSettings, FlaskSidecar } from './sidecar'
+
+// 允许沉浸壁纸视频与自然环境白噪音无需额外手势即可平滑淡入
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'karo-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+])
 
 const PROJECT_ROOT = path.resolve(__dirname, '..')
 let mainWindow: BrowserWindow | null = null
+let floatingWindow: BrowserWindow | null = null
+let tray: Tray | null = null
 let sidecar: FlaskSidecar | null = null
+let dndManager: DndManager | null = null
+
+let isQuitting = false
+let isImmersive = false
+let preImmersiveState: { wasMaximized: boolean; bounds: Electron.Rectangle } | null = null
+let lastTimerState: SyncedTimerState = {
+  active: false,
+  status: 'idle',
+  mode: 'pomodoro',
+  subject: '数学',
+  displayTime: '25:00',
+  subtitle: '就绪',
+  progress: 0,
+}
 
 interface PersistedSettings extends Omit<DesktopSettings, 'llmApiKey' | 'visionApiKey'> {
   llmApiKey?: string
@@ -26,7 +73,7 @@ function encryptSecret(plain: string): { enc?: string; raw?: string } {
       return { enc: safeStorage.encryptString(trimmed).toString('base64') }
     }
   } catch {
-    // fallback below
+    // fallback
   }
   return { raw: trimmed }
 }
@@ -57,6 +104,19 @@ function loadSettings(): DesktopSettings {
       aiDailyQuota: Number(parsed?.aiDailyQuota) || DEFAULT_SETTINGS.aiDailyQuota,
       ocrDailyQuota: Number(parsed?.ocrDailyQuota) || DEFAULT_SETTINGS.ocrDailyQuota,
       theme: parsed?.theme === 'light' ? 'light' : 'dark',
+      closeToTray: Boolean(parsed?.closeToTray),
+      focusSceneId: typeof parsed?.focusSceneId === 'string' && parsed.focusSceneId ? parsed.focusSceneId : DEFAULT_SETTINGS.focusSceneId,
+      focusAutoImmersive: Boolean(parsed?.focusAutoImmersive),
+      focusAutoDnd: Boolean(parsed?.focusAutoDnd),
+      focusAmbientId: typeof parsed?.focusAmbientId === 'string' ? parsed.focusAmbientId : DEFAULT_SETTINGS.focusAmbientId,
+      focusAmbientVolume:
+        typeof parsed?.focusAmbientVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.focusAmbientVolume))
+          : DEFAULT_SETTINGS.focusAmbientVolume,
+      focusMusicVolume:
+        typeof parsed?.focusMusicVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.focusMusicVolume))
+          : DEFAULT_SETTINGS.focusMusicVolume,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -80,6 +140,13 @@ function saveSettings(partial: Partial<DesktopSettings>): DesktopSettings {
     ocrDailyQuota: merged.ocrDailyQuota,
     autoLoginPhone: merged.autoLoginPhone,
     theme: merged.theme,
+    closeToTray: merged.closeToTray,
+    focusSceneId: merged.focusSceneId,
+    focusAutoImmersive: merged.focusAutoImmersive,
+    focusAutoDnd: merged.focusAutoDnd,
+    focusAmbientId: merged.focusAmbientId,
+    focusAmbientVolume: merged.focusAmbientVolume,
+    focusMusicVolume: merged.focusMusicVolume,
     ...(llmSecret.enc ? { llmApiKeyEnc: llmSecret.enc } : llmSecret.raw ? { llmApiKey: llmSecret.raw } : {}),
     ...(visionSecret.enc
       ? { visionApiKeyEnc: visionSecret.enc }
@@ -94,14 +161,191 @@ function saveSettings(partial: Partial<DesktopSettings>): DesktopSettings {
   return merged
 }
 
+function getAppUrl(hash = ''): string {
+  const devUrl = process.env.VITE_DEV_SERVER_URL
+  if (devUrl) {
+    return hash ? `${devUrl}/#${hash}` : devUrl
+  }
+  const indexHtml = path.join(PROJECT_ROOT, 'dist', 'index.html')
+  const fileUrl = pathToFileURL(indexHtml).toString()
+  return hash ? `${fileUrl}#${hash}` : fileUrl
+}
+
+function buildTrayIcon(): Electron.NativeImage {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <rect x="2" y="2" width="28" height="28" rx="8" fill="#151A24" stroke="#E6B873" stroke-width="2.2"/>
+    <text x="16" y="22" text-anchor="middle" font-family="Georgia,serif" font-weight="700" font-size="18" fill="#E6B873">K</text>
+  </svg>`
+  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+  return nativeImage.createFromDataURL(dataUrl).resize({ width: 16, height: 16 })
+}
+
+function focusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function setImmersiveMode(enable: boolean): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) return false
+  if (enable === isImmersive) return isImmersive
+
+  if (enable) {
+    preImmersiveState = {
+      wasMaximized: mainWindow.isMaximized(),
+      bounds: mainWindow.getNormalBounds(),
+    }
+    isImmersive = true
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.setFullScreen(true)
+    mainWindow.focus()
+  } else {
+    isImmersive = false
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false)
+    }
+    if (preImmersiveState) {
+      if (preImmersiveState.wasMaximized) {
+        mainWindow.maximize()
+      } else {
+        mainWindow.setBounds(preImmersiveState.bounds)
+      }
+      preImmersiveState = null
+    }
+  }
+
+  mainWindow.webContents.send('karo:immersive-changed', isImmersive)
+  refreshTrayMenu()
+  return isImmersive
+}
+
+function createFloatingWindow(): BrowserWindow {
+  const display = screen.getPrimaryDisplay()
+  const { width, height } = display.workAreaSize
+  const winW = 296
+  const winH = 114
+
+  const win = new BrowserWindow({
+    width: winW,
+    height: winH,
+    x: width - winW - 26,
+    y: height - winH - 26,
+    frame: false,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    transparent: false,
+    backgroundColor: '#131722',
+    title: 'Karo 专注悬浮窗',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  })
+
+  win.setAlwaysOnTop(true, 'floating')
+  void win.loadURL(getAppUrl('/floating-timer'))
+  win.webContents.once('did-finish-load', () => {
+    win.webContents.send('karo:timer-state-sync', lastTimerState)
+  })
+  win.on('closed', () => {
+    floatingWindow = null
+    refreshTrayMenu()
+  })
+  return win
+}
+
+function toggleFloatingTimer(show?: boolean): boolean {
+  const visible = Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
+  const target = show === undefined ? !visible : show
+  if (target) {
+    if (!floatingWindow || floatingWindow.isDestroyed()) {
+      floatingWindow = createFloatingWindow()
+    } else {
+      floatingWindow.show()
+      floatingWindow.setAlwaysOnTop(true, 'floating')
+      floatingWindow.webContents.send('karo:timer-state-sync', lastTimerState)
+    }
+  } else if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.hide()
+  }
+  refreshTrayMenu()
+  return target
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return
+  const tip =
+    lastTimerState.status === 'ongoing'
+      ? `Karo 书斋 · ${lastTimerState.subject} ${lastTimerState.displayTime}`
+      : lastTimerState.status === 'paused'
+        ? `Karo 书斋 · 已暂停 ${lastTimerState.displayTime}`
+        : 'Karo 书斋 · 个人 AI 学习工作台'
+  tray.setToolTip(tip)
+
+  const floatOpen = Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
+  const dndOn = Boolean(dndManager?.getStatus().enabled)
+
+  const menu = Menu.buildFromTemplate([
+    { label: '打开 Karo 书斋', click: () => focusMainWindow() },
+    { type: 'separator' },
+    {
+      label: lastTimerState.status === 'ongoing' ? `暂停专注 (${lastTimerState.displayTime})` : '开始 / 继续专注',
+      click: () => {
+        mainWindow?.webContents.send('karo:timer-command', { action: 'toggle' } satisfies TimerCommandPayload)
+      },
+    },
+    {
+      label: isImmersive ? '退出全屏沉浸自习室' : '进入全屏沉浸自习室',
+      click: () => setImmersiveMode(!isImmersive),
+    },
+    {
+      label: floatOpen ? '隐藏置顶悬浮小窗' : '打开置顶悬浮小窗',
+      click: () => toggleFloatingTimer(),
+    },
+    {
+      label: dndOn ? '关闭进程级专注勿扰' : '开启进程级专注勿扰',
+      enabled: process.platform === 'win32',
+      click: () => {
+        void dndManager?.setEnabled(!dndOn)
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '完全退出 Karo',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      },
+    },
+  ])
+  tray.setContextMenu(menu)
+}
+
+function createTray(): void {
+  if (tray) return
+  tray = new Tray(buildTrayIcon())
+  tray.on('click', () => focusMainWindow())
+  tray.on('double-click', () => focusMainWindow())
+  refreshTrayMenu()
+}
+
 async function createWindow() {
+  const settings = loadSettings()
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
     minWidth: 1080,
     minHeight: 700,
-    title: 'Karo — 个人 AI 学习工作台',
-    backgroundColor: '#0f1120',
+    title: 'Karo 书斋 — 个人 AI 学习工作台',
+    backgroundColor: settings.theme === 'light' ? '#f5f1e8' : '#0d1017',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -111,7 +355,6 @@ async function createWindow() {
     },
   })
 
-  // 安全与体验护栏：阻止拖拽 PDF/图片偏出投放区时把整个客户端导航成文件浏览器
   const devUrl = process.env.VITE_DEV_SERVER_URL
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (devUrl && targetUrl.startsWith(devUrl)) return
@@ -125,6 +368,30 @@ async function createWindow() {
     return { action: 'deny' }
   })
 
+  mainWindow.on('leave-full-screen', () => {
+    if (!isImmersive) return
+    isImmersive = false
+    preImmersiveState = null
+    mainWindow?.webContents.send('karo:immersive-changed', false)
+    refreshTrayMenu()
+  })
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && loadSettings().closeToTray) {
+      event.preventDefault()
+      if (isImmersive) setImmersiveMode(false)
+      mainWindow?.hide()
+      return
+    }
+    if (!isQuitting) {
+      isQuitting = true
+      if (floatingWindow && !floatingWindow.isDestroyed()) {
+        floatingWindow.destroy()
+        floatingWindow = null
+      }
+    }
+  })
+
   if (devUrl) {
     await mainWindow.loadURL(devUrl)
   } else {
@@ -132,18 +399,15 @@ async function createWindow() {
   }
 
   mainWindow.on('closed', () => {
+    isImmersive = false
+    preImmersiveState = null
     mainWindow = null
   })
 }
 
 function registerIpc() {
-  ipcMain.handle('karo:get-status', () => {
-    return sidecar?.getStatus() ?? null
-  })
-
-  ipcMain.handle('karo:get-settings', () => {
-    return loadSettings()
-  })
+  ipcMain.handle('karo:get-status', () => sidecar?.getStatus() ?? null)
+  ipcMain.handle('karo:get-settings', () => loadSettings())
 
   ipcMain.handle('karo:save-settings', async (_event, partial: Partial<DesktopSettings>, restartBackend = true) => {
     const next = saveSettings(partial)
@@ -175,6 +439,52 @@ function registerIpc() {
     await shell.showItemInFolder(target)
     return target
   })
+
+  // Immersive Full-Screen
+  ipcMain.handle('karo:immersive-set', (_e, enable: boolean) => setImmersiveMode(Boolean(enable)))
+  ipcMain.handle('karo:immersive-get', () => isImmersive)
+
+  // Floating Mini Timer & Tray Sync
+  ipcMain.handle('karo:floating-toggle', (_e, show?: boolean) => toggleFloatingTimer(show))
+  ipcMain.handle('karo:floating-status', () =>
+    Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
+  )
+  ipcMain.handle('karo:focus-main', () => focusMainWindow())
+
+  ipcMain.on('karo:timer-state-sync', (_e, state: SyncedTimerState) => {
+    lastTimerState = state
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.webContents.send('karo:timer-state-sync', state)
+    }
+    refreshTrayMenu()
+  })
+
+  ipcMain.on('karo:timer-command', (_e, cmd: TimerCommandPayload) => {
+    if (cmd.action === 'focusMain') {
+      focusMainWindow()
+      return
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('karo:timer-command', cmd)
+    }
+  })
+
+  // Windows Per-Process DND
+  ipcMain.handle('karo:dnd-get-status', () =>
+    dndManager
+      ? dndManager.getStatus()
+      : { enabled: false, supported: process.platform === 'win32', platform: process.platform, mutedApps: [] }
+  )
+  ipcMain.handle('karo:dnd-set-enabled', async (_e, enable: boolean) => {
+    if (!dndManager) {
+      return { enabled: false, supported: false, platform: process.platform, mutedApps: [] }
+    }
+    const status = await dndManager.setEnabled(Boolean(enable))
+    refreshTrayMenu()
+    return status
+  })
+
+  registerMediaIpc(app.getPath('userData'))
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -182,17 +492,40 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+    focusMainWindow()
   })
 
   app.whenReady().then(async () => {
+    const userDataDir = app.getPath('userData')
+    registerMediaProtocol(PROJECT_ROOT, userDataDir)
     registerIpc()
-    sidecar = new FlaskSidecar(PROJECT_ROOT, app.getPath('userData'))
+
+    dndManager = new DndManager({
+      recoveryFilePath: path.join(userDataDir, 'dnd-recovery.json'),
+      getExcludePids: () => {
+        const pids = [process.pid]
+        try {
+          for (const m of app.getAppMetrics()) {
+            if (m.pid) pids.push(m.pid)
+          }
+        } catch {
+          // ignore
+        }
+        return pids
+      },
+      onStatusChanged: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('karo:dnd-changed', status)
+        }
+        refreshTrayMenu()
+      },
+    })
+    void dndManager.recoverStaleSessions().catch(() => {})
+
+    sidecar = new FlaskSidecar(PROJECT_ROOT, userDataDir)
     await sidecar.start(loadSettings())
     await createWindow()
+    createTray()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -202,17 +535,28 @@ if (!gotLock) {
   })
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
+    if (process.platform !== 'darwin' && (isQuitting || !loadSettings().closeToTray)) {
       app.quit()
     }
   })
 
-  let isQuitting = false
+  let cleanupStarted = false
   app.on('before-quit', (event) => {
-    if (isQuitting || !sidecar) return
     isQuitting = true
+    if (cleanupStarted) return
+    cleanupStarted = true
     event.preventDefault()
-    void sidecar.stop().finally(() => {
+
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.destroy()
+      floatingWindow = null
+    }
+
+    const dndClean = dndManager ? dndManager.dispose().catch(() => {}) : Promise.resolve()
+    const sidecarClean = sidecar ? sidecar.stop().catch(() => {}) : Promise.resolve()
+    const timeout = new Promise<void>((r) => setTimeout(r, 3500))
+
+    void Promise.race([Promise.all([dndClean, sidecarClean]), timeout]).finally(() => {
       app.quit()
     })
   })

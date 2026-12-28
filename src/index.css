@@ -1298,3 +1298,356 @@ input[type='range'] {
   border-color: rgba(94, 194, 183, 0.5);
   color: var(--teal);
 }
+
+/* ==========================================================================
+   Full-Screen Immersive Study Room, Drawers & Floating Mini Timer
+   ========================================================================== */
+
+.immersive-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: #0a0d14;
+  overflow: hidden;
+  user-select: none;
+}
+
+.immersive-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.immersive-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(8, 10, 16, 0.34) 0%, transparent 24%, transparent 66%, rgba(8, 10, 16, 0.56) 100%);
+  pointer-events: none;
+}
+
+.immersive-topbar {
+  position: absolute;
+  top: 22px;
+  left: 28px;
+  right: 28px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.immersive-topbar.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.glass-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(14, 17, 25, 0.56);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 246, 232, 0.18);
+  color: #f4efe6;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.glass-btn:hover:not(:disabled) {
+  background: rgba(24, 29, 42, 0.78);
+  border-color: rgba(230, 184, 115, 0.55);
+}
+
+.glass-btn.active {
+  background: rgba(230, 184, 115, 0.24);
+  border-color: rgba(230, 184, 115, 0.65);
+  color: #ffe3b3;
+}
+
+.immersive-hud {
+  position: absolute;
+  left: 34px;
+  bottom: 34px;
+  z-index: 10;
+  width: 318px;
+  padding: 20px 22px 18px;
+  border-radius: 20px;
+  background: rgba(15, 18, 26, 0.54);
+  backdrop-filter: blur(22px) saturate(135%);
+  border: 1px solid rgba(255, 246, 232, 0.2);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #f7f3eb;
+}
+
+.immersive-digits {
+  font-family: var(--font-serif);
+  font-size: 56px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+  line-height: 1.04;
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}
+
+.immersive-progress {
+  margin-top: 10px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.immersive-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f3d29b, #5ec2b7);
+  transition: width 0.5s ease;
+}
+
+.immersive-hint {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  z-index: 8;
+  font-size: 12px;
+  color: rgba(244, 239, 230, 0.72);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+.immersive-hint.visible {
+  opacity: 1;
+}
+
+/* Studio Right Drawers */
+.studio-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(6, 8, 14, 0.52);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.studio-drawer {
+  width: 460px;
+  max-width: 92vw;
+  height: 100%;
+  background: var(--bg-card);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-drawer-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.scene-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scene-tile {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: 13px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  background: var(--bg-input);
+  text-align: left;
+  transition: all 0.16s ease;
+}
+
+.scene-tile:hover {
+  border-color: rgba(230, 184, 115, 0.5);
+  transform: translateY(-1px);
+}
+
+.scene-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.scene-tile img,
+.scene-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.scene-tile-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 35%, rgba(10, 12, 18, 0.9) 100%);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  color: #f5efe6;
+  font-size: 12.5px;
+}
+
+.scene-tile-sub {
+  font-size: 10.5px;
+  color: rgba(245, 239, 230, 0.72);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scene-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+/* Floating Always-on-Top Mini Timer Window */
+.floating-shell {
+  width: 100vw;
+  height: 100vh;
+  background: linear-gradient(145deg, #161b28, #0f131d);
+  color: #f4efe6;
+  border: 1px solid rgba(230, 184, 115, 0.32);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 14px 0;
+  -webkit-app-region: drag;
+  user-select: none;
+  overflow: hidden;
+}
+
+.floating-nodrag {
+  -webkit-app-region: no-drag;
+}
+
+.floating-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.floating-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #6e7688;
+}
+
+.floating-dot.live {
+  background: #e6b873;
+  box-shadow: 0 0 8px #e6b873;
+}
+
+.floating-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e6b873;
+}
+
+.floating-mode {
+  font-size: 11px;
+  color: #8f96a8;
+}
+
+.floating-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #9ba3b5;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.floating-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.floating-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0 8px;
+}
+
+.floating-digits {
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 1px;
+}
+
+.floating-sub {
+  font-size: 11px;
+  color: #9ba3b5;
+  margin-top: 3px;
+}
+
+.floating-ctrl-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4efe6;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.floating-ctrl-btn.primary {
+  background: #e6b873;
+  border-color: transparent;
+  color: #1a140a;
+}
+
+.floating-progress {
+  margin: 0 -14px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.floating-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #e6b873, #5ec2b7);
+  transition: width 0.5s ease;
+}

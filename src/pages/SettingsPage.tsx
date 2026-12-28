@@ -271,6 +271,21 @@ export function SettingsPage({
                 <input type="number" className="input" value={form.ocrDailyQuota} onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })} />
               </label>
             </div>
+            <label className="card-subtle between" style={{ cursor: 'pointer' }}>
+              <div>
+                <strong style={{ fontSize: 13 }}>关闭窗口时最小化到系统托盘</strong>
+                <div className="muted" style={{ fontSize: 11.5 }}>后台保持专注计时与双轨白噪音运行（可在托盘右键完全退出）</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.closeToTray}
+                onChange={(e) => {
+                  const next = { ...form, closeToTray: e.target.checked }
+                  setForm(next)
+                  void onSaveDesktopSettings({ closeToTray: e.target.checked }, false)
+                }}
+              />
+            </label>
             <button className="btn btn-primary" disabled={savingAi} onClick={() => void handleSaveAi()}>
               <Save size={14} /> {savingAi ? '正在热重启本地引擎…' : '保存并立即生效'}
             </button>
