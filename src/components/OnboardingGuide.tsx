@@ -61,10 +61,10 @@ const TOUR_STEPS: TourStep[] = [
     nav: 'twin',
     target: '[data-tour="twin-portrait"]',
     placement: 'right',
-    title: '你的专属 AI 学伴',
+    title: '你的专属二次元学伴',
     description:
-      '可以随时切换不同风格的学伴形象。和 TA 聊学习计划、卡壳的思路或焦虑情绪，聊过的目标与薄弱点会自动沉淀为长期记忆。',
-    tips: ['3 位风格学伴', '长期记忆', '温和陪伴'],
+      '内置 4 位性格鲜明的二次元伴学伙伴与自定义角色工坊。点击立绘可以戳一戳互动，还能一键切换「剧场模式」、设置专属称呼并用情景按钮随时求骂醒或求哄。',
+    tips: ['4 位人设 + OC 工坊', '戳一戳互动', 'Galgame 剧场模式'],
     icon: Sparkles,
   },
   {

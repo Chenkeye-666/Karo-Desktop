@@ -55,6 +55,11 @@ export interface KaroDesktopBridge {
   listSounds: () => Promise<CustomAudioTrack[]>
   importSounds: () => Promise<{ canceled?: boolean; error?: string; sounds?: CustomAudioTrack[] }>
   removeSound: (filename: string) => Promise<boolean>
+  importCompanionAvatar: () => Promise<{
+    canceled?: boolean
+    error?: string
+    avatar?: { filename: string; url: string }
+  }>
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -95,6 +100,7 @@ const bridge: KaroDesktopBridge = {
   listSounds: () => ipcRenderer.invoke('karo:media-list-sounds'),
   importSounds: () => ipcRenderer.invoke('karo:media-import-sounds'),
   removeSound: (filename) => ipcRenderer.invoke('karo:media-remove-sound', filename),
+  importCompanionAvatar: () => ipcRenderer.invoke('karo:media-import-avatar'),
 }
 
 contextBridge.exposeInMainWorld('karoDesktop', bridge)

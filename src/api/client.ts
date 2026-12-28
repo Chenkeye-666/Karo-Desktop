@@ -20,11 +20,14 @@ import type {
   TimerMonthStats,
   TimerSession,
   TimerStats,
+  TwinAvatarId,
   TwinMemoryItem,
   TwinMessage,
   TwinMood,
   TwinProactiveItem,
   TwinProfile,
+  TwinQuickScene,
+  CustomPersonaPayload,
   UserAccount,
   UserProfile,
   WrongQuestion,
@@ -462,7 +465,7 @@ class KaroApiClient {
   getTwinProfile() {
     return this.requestRaw<TwinProfile>('GET', '/twin/profile')
   }
-  setTwinAvatar(avatarId: 'a1' | 'a2' | 'a3') {
+  setTwinAvatar(avatarId: TwinAvatarId) {
     return this.requestRaw<TwinProfile>('POST', '/twin/config', { body: { avatar_id: avatarId } })
   }
   getTwinMood() {
@@ -475,11 +478,21 @@ class KaroApiClient {
   }
   sendTwinMessageStream(
     content: string,
-    handlers: StreamHandlers<{ user_message: TwinMessage; message: TwinMessage }>
+    handlers: StreamHandlers<{ user_message: TwinMessage; message: TwinMessage }>,
+    options?: {
+      user_call_name?: string
+      quick_scene?: TwinQuickScene
+      custom_persona?: CustomPersonaPayload
+    }
   ) {
     return this.streamNdjson<{ user_message: TwinMessage; message: TwinMessage }>(
       '/twin/messages',
-      { content },
+      {
+        content,
+        ...(options?.user_call_name ? { user_call_name: options.user_call_name } : {}),
+        ...(options?.quick_scene ? { quick_scene: options.quick_scene } : {}),
+        ...(options?.custom_persona ? { custom_persona: options.custom_persona } : {}),
+      },
       handlers
     )
   }

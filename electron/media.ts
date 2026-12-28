@@ -50,6 +50,12 @@ function getSoundsDir(userDataDir: string): string {
   return dir
 }
 
+function getAvatarsDir(userDataDir: string): string {
+  const dir = path.join(userDataDir, 'avatars')
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
 function buildWallpaper(dir: string, filename: string): CustomWallpaper | null {
   const ext = path.extname(filename).toLowerCase()
   const isVideo = VIDEO_EXTS.has(ext)
@@ -129,8 +135,13 @@ export function registerMediaProtocol(projectRoot: string, userDataDir: string):
           return new Response('Forbidden', { status: 403 })
         }
         fullPath = safeResolve(path.join(builtinRoot, parts[0]), parts[1])
-      } else if (bucket === 'wallpapers' || bucket === 'sounds') {
-        const baseDir = bucket === 'wallpapers' ? getWallpapersDir(userDataDir) : getSoundsDir(userDataDir)
+      } else if (bucket === 'wallpapers' || bucket === 'sounds' || bucket === 'avatars') {
+        const baseDir =
+          bucket === 'wallpapers'
+            ? getWallpapersDir(userDataDir)
+            : bucket === 'sounds'
+              ? getSoundsDir(userDataDir)
+              : getAvatarsDir(userDataDir)
         fullPath = safeResolve(baseDir, rawPath)
       } else {
         return new Response('Forbidden', { status: 403 })
@@ -231,5 +242,30 @@ export function registerMediaIpc(userDataDir: string): void {
     const target = safeResolve(dir, filename)
     if (fs.existsSync(target)) fs.unlinkSync(target)
     return true
+  })
+
+  ipcMain.handle('karo:media-import-avatar', async () => {
+    const res = await dialog.showOpenDialog({
+      title: '选择自定义学伴立绘图片',
+      properties: ['openFile'],
+      filters: [{ name: '立绘图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    })
+    if (res.canceled || !res.filePaths.length) return { canceled: true }
+    const srcPath = res.filePaths[0]
+    const ext = path.extname(srcPath).toLowerCase()
+    if (!IMAGE_EXTS.has(ext)) {
+      return { error: '仅支持 png / jpg / webp / gif 格式图片' }
+    }
+    const dir = getAvatarsDir(userDataDir)
+    const base = sanitizeName(path.basename(srcPath, ext))
+    const targetName = `${base}-${Date.now().toString(36)}${ext}`
+    const dest = safeResolve(dir, targetName)
+    fs.copyFileSync(srcPath, dest)
+    return {
+      avatar: {
+        filename: targetName,
+        url: `karo-media://avatars/${encodeURIComponent(targetName)}`,
+      },
+    }
   })
 }

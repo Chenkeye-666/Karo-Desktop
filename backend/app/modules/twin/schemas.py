@@ -13,7 +13,7 @@ class BaseSchema(Schema):
 class TwinConfigSchema(BaseSchema):
     """POST /twin/config（TWN-02）：avatar_id 必填。"""
 
-    avatar_id = fields.String(required=True, validate=validate.OneOf(["a1", "a2", "a3"]))
+    avatar_id = fields.String(required=True, validate=validate.OneOf(["a1", "a2", "a3", "a4", "custom"]))
 
 
 class TwinProfileQuerySchema(BaseSchema):
@@ -27,16 +27,36 @@ class MessageListQuerySchema(BaseSchema):
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
 
 
+class CustomPersonaSchema(BaseSchema):
+    """自定义二次元 OC 人设（仅当 avatar_id='custom' 时使用）。"""
+
+    name = fields.String(load_default="星野 绘里", validate=validate.Length(min=1, max=24))
+    title = fields.String(load_default="专属伴学伙伴", validate=validate.Length(max=32))
+    style = fields.String(load_default="温柔敏锐、陪你专注学习", validate=validate.Length(max=300))
+    catchphrase = fields.String(load_default="今天也一起加油吧。", validate=validate.Length(max=120))
+
+
 class TwinMessageSchema(BaseSchema):
     """POST /twin/messages（TWN-03）：content 去除首尾空白后必填 1-500 字。"""
 
     content = fields.String(required=True, validate=validate.Length(min=1, max=500))
+    user_call_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    quick_scene = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=validate.OneOf(["scold", "comfort", "plan", "quiz", "chat"]),
+    )
+    custom_persona = fields.Nested(CustomPersonaSchema, load_default=None, allow_none=True)
 
     @pre_load
     def strip_content(self, data, **kwargs):
-        if isinstance(data, dict) and isinstance(data.get("content"), str):
+        if isinstance(data, dict):
             data = dict(data)
-            data["content"] = data["content"].strip()
+            if isinstance(data.get("content"), str):
+                data["content"] = data["content"].strip()
+            if isinstance(data.get("user_call_name"), str):
+                val = data["user_call_name"].strip()
+                data["user_call_name"] = val or None
         return data
 
 

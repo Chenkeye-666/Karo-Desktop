@@ -587,3 +587,45 @@ def test_twin_emotion_false_positive_and_huge_before_id_validation(client):
 
     overflow = client.get("/api/v1/twin/messages?before_id=99999999999999999999999", headers=auth(tok))
     assert overflow.status_code == 422 and overflow.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_anime_personas_custom_oc_and_quick_scene(client):
+    """支持 a4 与 custom 角色、自定义称呼、情景模式与自定义 OC 人设注入。"""
+    tok = _login_user(client, "13910000011")["access_token"]
+
+    r_a4 = client.post("/api/v1/twin/config", json={"avatar_id": "a4"}, headers=auth(tok))
+    assert r_a4.status_code == 200 and r_a4.get_json()["data"]["avatar_id"] == "a4"
+
+    r_scold = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "我又在摸鱼了", "user_call_name": "小陈", "quick_scene": "scold"},
+        headers=auth(tok),
+    )
+    assert r_scold.status_code == 200
+    ev_scold = _parse_ndjson(r_scold)
+    assert ev_scold[-1]["type"] == "done"
+    assert "小陈" in ev_scold[-1]["data"]["message"]["content"]
+
+    r_custom = client.post("/api/v1/twin/config", json={"avatar_id": "custom"}, headers=auth(tok))
+    assert r_custom.status_code == 200 and r_custom.get_json()["data"]["avatar_id"] == "custom"
+
+    r_oc = client.post(
+        "/api/v1/twin/messages",
+        json={
+            "content": "今晚陪我背单词",
+            "user_call_name": "前辈",
+            "custom_persona": {
+                "name": "白川 璃",
+                "title": "星夜剑士",
+                "style": "爽朗干练",
+                "catchphrase": "星辰会见证你的努力。",
+            },
+        },
+        headers=auth(tok),
+    )
+    assert r_oc.status_code == 200
+    ev_oc = _parse_ndjson(r_oc)
+    assert ev_oc[-1]["type"] == "done"
+    oc_reply = ev_oc[-1]["data"]["message"]["content"]
+    assert "前辈" in oc_reply and "星辰会见证你的努力" in oc_reply
+

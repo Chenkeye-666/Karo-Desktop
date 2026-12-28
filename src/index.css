@@ -1840,3 +1840,397 @@ input[type='range'] {
     transform: translateY(0);
   }
 }
+
+/* ==========================================================================
+   Anime Companion Stage & Galgame Visual Novel Theater Mode
+   ========================================================================== */
+
+.anime-stage-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 3.7;
+  max-height: 365px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-strong);
+  cursor: pointer;
+  user-select: none;
+  background: #0d1017;
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
+
+.anime-stage-card.mood-happy {
+  border-color: rgba(240, 198, 120, 0.65);
+  box-shadow: 0 0 26px rgba(240, 198, 120, 0.22);
+}
+
+.anime-stage-card.mood-anxious {
+  border-color: rgba(132, 165, 240, 0.55);
+  box-shadow: 0 0 24px rgba(132, 165, 240, 0.18);
+}
+
+.anime-stage-card.mood-crushed {
+  border-color: rgba(94, 194, 183, 0.55);
+  box-shadow: 0 0 24px rgba(94, 194, 183, 0.18);
+}
+
+.anime-breathe-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 12%;
+  display: block;
+  transform-origin: center bottom;
+  animation: anime-breathe 5.6s ease-in-out infinite;
+}
+
+.anime-stage-card.poking .anime-breathe-img,
+.vn-portrait-frame.poking .anime-breathe-img {
+  animation: anime-poke-bounce 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes anime-breathe {
+  0%,
+  100% {
+    transform: scale(1) translateY(0);
+  }
+  50% {
+    transform: scale(1.018) translateY(-2px);
+  }
+}
+
+@keyframes anime-poke-bounce {
+  0% {
+    transform: scale(1) translateY(0);
+  }
+  30% {
+    transform: scale(1.045) translateY(-6px);
+  }
+  65% {
+    transform: scale(0.99) translateY(1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+.anime-stage-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.anime-stage-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 46px 14px 12px;
+  background: linear-gradient(180deg, transparent 0%, rgba(10, 12, 20, 0.72) 48%, rgba(10, 12, 20, 0.94) 100%);
+  color: #f6f2ea;
+}
+
+.anime-poke-bubble {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 48px;
+  z-index: 5;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: rgba(16, 20, 30, 0.88);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(230, 184, 115, 0.55);
+  color: #f7f3eb;
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  animation: tour-fade-in 0.2s ease;
+}
+
+/* Galgame Visual Novel Theater Stage */
+.vn-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: #090b12;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.vn-backdrop {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  object-fit: cover;
+  filter: blur(26px) brightness(0.46) saturate(1.18);
+  transform: scale(1.08);
+  pointer-events: none;
+}
+
+.vn-atmosphere {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 56% 62% at 50% 42%, rgba(230, 184, 115, 0.14), transparent 70%),
+    linear-gradient(180deg, rgba(8, 10, 18, 0.52) 0%, rgba(8, 10, 18, 0.14) 38%, rgba(8, 10, 18, 0.82) 100%);
+}
+
+.vn-atmosphere.mood-happy {
+  background:
+    radial-gradient(ellipse 60% 60% at 50% 40%, rgba(246, 198, 116, 0.22), transparent 70%),
+    linear-gradient(180deg, rgba(8, 10, 18, 0.45) 0%, rgba(8, 10, 18, 0.12) 40%, rgba(8, 10, 18, 0.8) 100%);
+}
+
+.vn-atmosphere.mood-anxious {
+  background:
+    radial-gradient(ellipse 60% 60% at 50% 40%, rgba(132, 165, 240, 0.2), transparent 70%),
+    linear-gradient(180deg, rgba(8, 10, 18, 0.5) 0%, rgba(8, 10, 18, 0.16) 40%, rgba(8, 10, 18, 0.84) 100%);
+}
+
+.vn-atmosphere.mood-crushed {
+  background:
+    radial-gradient(ellipse 60% 60% at 50% 40%, rgba(94, 194, 183, 0.2), transparent 70%),
+    linear-gradient(180deg, rgba(8, 10, 18, 0.5) 0%, rgba(8, 10, 18, 0.16) 40%, rgba(8, 10, 18, 0.84) 100%);
+}
+
+.vn-topbar {
+  position: relative;
+  z-index: 10;
+  padding: 16px 24px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vn-char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px 4px 5px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.62);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 246, 232, 0.16);
+  color: #ede7dc;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.vn-char-pill:hover {
+  border-color: rgba(230, 184, 115, 0.5);
+}
+
+.vn-char-pill.active {
+  background: rgba(230, 184, 115, 0.24);
+  border-color: var(--char-accent, #e6b873);
+  color: #fff3db;
+}
+
+.vn-char-pill img,
+.vn-char-pill-plus {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: center top;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.vn-stage-center {
+  position: relative;
+  z-index: 6;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 24px 0;
+}
+
+.vn-portrait-frame {
+  position: relative;
+  height: min(56vh, 470px);
+  aspect-ratio: 3 / 4;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 246, 232, 0.22);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.62),
+    0 0 42px rgba(230, 184, 115, 0.16);
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.2s ease, box-shadow 0.3s ease;
+}
+
+.vn-portrait-frame:hover {
+  border-color: var(--char-accent, #e6b873);
+}
+
+.vn-portrait-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(12, 15, 22, 0.68);
+  backdrop-filter: blur(8px);
+  color: rgba(246, 241, 232, 0.82);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.vn-portrait-frame:hover .vn-portrait-hint {
+  opacity: 1;
+}
+
+.vn-poke-bubble {
+  position: absolute;
+  top: 18px;
+  right: max(24px, calc(50% - 430px));
+  max-width: 280px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: rgba(15, 19, 29, 0.88);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--char-accent, #e6b873);
+  color: #f8f4ec;
+  font-size: 13px;
+  line-height: 1.55;
+  display: flex;
+  gap: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  animation: tour-fade-in 0.22s ease;
+}
+
+.vn-dialogue-shell {
+  position: relative;
+  z-index: 12;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 24px 20px;
+}
+
+.vn-nameplate-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: -1px;
+  padding: 0 12px;
+}
+
+.vn-nameplate {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 18px 8px;
+  border-radius: 14px 14px 0 0;
+  background: rgba(15, 19, 29, 0.86);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 246, 232, 0.22);
+  border-bottom: none;
+  color: #fff6e6;
+}
+
+.vn-name-main {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--char-accent, #e6b873);
+}
+
+.vn-name-sub {
+  font-size: 12px;
+  color: rgba(244, 238, 228, 0.72);
+}
+
+.vn-dialogue-box {
+  background: rgba(14, 18, 27, 0.84);
+  backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 246, 232, 0.22);
+  border-radius: 18px;
+  padding: 16px 20px 14px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f5f1e9;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vn-dialogue-content {
+  max-height: 132px;
+  overflow-y: auto;
+  font-size: 15px;
+  line-height: 1.72;
+  color: #f6f2ea;
+  padding-right: 4px;
+}
+
+.vn-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.vn-scene-chip {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 246, 232, 0.16);
+  color: #ece6db;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.vn-scene-chip:hover:not(:disabled) {
+  background: rgba(230, 184, 115, 0.22);
+  border-color: var(--char-accent, #e6b873);
+  color: #fff6e6;
+}
+
+.vn-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  background: rgba(8, 10, 16, 0.62);
+  border: 1px solid rgba(255, 246, 232, 0.14);
+}
+
+.vn-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f7f3eb;
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.vn-input::placeholder {
+  color: rgba(244, 238, 228, 0.45);
+}

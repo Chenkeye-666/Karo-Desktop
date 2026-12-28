@@ -119,8 +119,18 @@ export interface TimerMonthStats {
 }
 
 // Twin
+export type TwinAvatarId = 'a1' | 'a2' | 'a3' | 'a4' | 'custom'
+export type TwinQuickScene = 'scold' | 'comfort' | 'plan' | 'quiz' | 'chat'
+
+export interface CustomPersonaPayload {
+  name: string
+  title?: string
+  style?: string
+  catchphrase?: string
+}
+
 export interface TwinProfile {
-  avatar_id: 'a1' | 'a2' | 'a3'
+  avatar_id: TwinAvatarId
   avatar_label?: string
   intimacy: number
   level?: number

@@ -1,0 +1,355 @@
+import { useEffect, useRef, useState } from 'react'
+import { Heart, ImagePlus, Lock, Save, Sparkles, UserCheck, X } from 'lucide-react'
+import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
+
+interface CompanionStudioModalProps {
+  open: boolean
+  initialTab: 'bond' | 'oc'
+  onClose: () => void
+  character: CompanionCharacter
+  level: number
+  levelTitle: string
+  intimacy: number
+  callName: string
+  onSaveCallName: (nextName: string) => void
+  customOc: CustomOcProfile
+  onSaveCustomOc: (oc: CustomOcProfile, switchToCustom: boolean) => void
+  onToast: (text: string, type?: 'info' | 'success' | 'error') => void
+}
+
+const BOND_THRESHOLDS = [0, 20, 60, 120]
+
+export function CompanionStudioModal({
+  open,
+  initialTab,
+  onClose,
+  character,
+  level,
+  levelTitle,
+  intimacy,
+  callName,
+  onSaveCallName,
+  customOc,
+  onSaveCustomOc,
+  onToast,
+}: CompanionStudioModalProps) {
+  const [tab, setTab] = useState<'bond' | 'oc'>(initialTab)
+  const [callDraft, setCallDraft] = useState(callName)
+  const [ocDraft, setOcDraft] = useState<CustomOcProfile>(customOc)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab)
+      setCallDraft(callName)
+      setOcDraft(customOc)
+    }
+  }, [open, initialTab, callName, customOc])
+
+  if (!open) return null
+
+  const nextThreshold = BOND_THRESHOLDS[level] ?? null
+  const currentFloor = BOND_THRESHOLDS[level - 1] ?? 0
+  const pct = nextThreshold
+    ? Math.min(100, Math.round(((intimacy - currentFloor) / Math.max(1, nextThreshold - currentFloor)) * 100))
+    : 100
+
+  async function handlePickAvatar() {
+    if (window.karoDesktop) {
+      const res = await window.karoDesktop.importCompanionAvatar()
+      if (res.canceled) return
+      if (res.error) {
+        onToast(res.error, 'error')
+        return
+      }
+      if (res.avatar) {
+        setOcDraft((prev) => ({ ...prev, portraitUrl: res.avatar!.url }))
+        onToast('立绘已导入', 'success')
+      }
+      return
+    }
+    fileInputRef.current?.click()
+  }
+
+  function handleWebAvatarFile(file: File | undefined) {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setOcDraft((prev) => ({ ...prev, portraitUrl: reader.result as string }))
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  return (
+    <div className="studio-drawer-backdrop" onClick={onClose}>
+      <div className="studio-drawer" style={{ width: 500 }} onClick={(e) => e.stopPropagation()}>
+        <div className="between" style={{ marginBottom: 14 }}>
+          <div className="tabs">
+            <button className={`tab ${tab === 'bond' ? 'active' : ''}`} onClick={() => setTab('bond')}>
+              <Heart size={13} /> 羁绊档案
+            </button>
+            <button className={`tab ${tab === 'oc' ? 'active' : ''}`} onClick={() => setTab('oc')}>
+              <Sparkles size={13} /> 自定义角色工坊
+            </button>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="studio-drawer-scroll col" style={{ gap: 16 }}>
+          {tab === 'bond' && (
+            <>
+              <div className="card-subtle row" style={{ gap: 14, alignItems: 'stretch' }}>
+                <img
+                  src={character.img}
+                  alt={character.name}
+                  style={{
+                    width: 92,
+                    height: 122,
+                    borderRadius: 12,
+                    objectFit: 'cover',
+                    objectPosition: 'center top',
+                    flexShrink: 0,
+                    border: `1.5px solid ${character.accent}`,
+                  }}
+                />
+                <div className="col" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+                  <div className="between">
+                    <div>
+                      <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
+                        {character.name}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12 }}>{character.roleTitle}</div>
+                    </div>
+                    <span className="badge badge-gold">Lv.{level} · {levelTitle}</span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                    {character.bio}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>偏好：{character.likes}</div>
+                </div>
+              </div>
+
+              {/* 羁绊进度 */}
+              <div className="card-subtle col" style={{ gap: 8 }}>
+                <div className="between" style={{ fontSize: 12.5 }}>
+                  <strong>当前羁绊值：{intimacy}</strong>
+                  <span className="muted">
+                    {nextThreshold ? `距离 Lv.${level + 1} 还差 ${Math.max(0, nextThreshold - intimacy)} 点` : '已达成最高羁绊'}
+                  </span>
+                </div>
+                <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${pct}%`,
+                      height: '100%',
+                      background: `linear-gradient(90deg, ${character.accent}, var(--accent))`,
+                      transition: 'width 0.3s ease',
+                    }}
+                  />
+                </div>
+                <div className="muted" style={{ fontSize: 11.5 }}>
+                  每日报到、日常对话、完成专注打卡都会悄悄提升你们的羁绊
+                </div>
+              </div>
+
+              {/* 自定义称呼 */}
+              <div className="card-subtle col" style={{ gap: 8 }}>
+                <strong className="row" style={{ fontSize: 13.5 }}>
+                  <UserCheck size={14} color="var(--accent)" /> 她对你的专属称呼
+                </strong>
+                <div className="row">
+                  <input
+                    className="input"
+                    maxLength={24}
+                    placeholder={`默认：${character.defaultCallName}`}
+                    value={callDraft}
+                    onChange={(e) => setCallDraft(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      onSaveCallName(callDraft)
+                      onToast(`称呼已更新为「${callDraft.trim() || character.defaultCallName}」`, 'success')
+                    }}
+                  >
+                    <Save size={13} /> 保存
+                  </button>
+                </div>
+              </div>
+
+              {/* 羁绊小剧场（按等级解锁） */}
+              <div className="col" style={{ gap: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>羁绊纪念片段</strong>
+                {character.bondStories.map((story) => {
+                  const unlocked = level >= story.level
+                  return (
+                    <div
+                      key={story.level}
+                      className="card-subtle"
+                      style={{
+                        opacity: unlocked ? 1 : 0.58,
+                        borderColor: unlocked ? 'var(--border-strong)' : 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="between" style={{ marginBottom: 4 }}>
+                        <strong style={{ fontSize: 13 }}>{story.title}</strong>
+                        {!unlocked && (
+                          <span className="badge" style={{ fontSize: 10.5 }}>
+                            <Lock size={10} /> Lv.{story.level} 解锁
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                        {unlocked ? story.content : '继续一起专注与对话，解锁这段专属回忆…'}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          {tab === 'oc' && (
+            <>
+              <div className="muted" style={{ fontSize: 12.5 }}>
+                导入你喜欢的二次元角色立绘，写下名字、性格与口癖，即可把专属本命请进书斋陪你学习。
+              </div>
+
+              <div className="card-subtle row" style={{ gap: 14, alignItems: 'center' }}>
+                <div
+                  style={{
+                    width: 84,
+                    height: 112,
+                    borderRadius: 12,
+                    overflow: 'hidden',
+                    background: 'var(--bg-input)',
+                    border: '1px dashed var(--border-strong)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {ocDraft.portraitUrl ? (
+                    <img
+                      src={ocDraft.portraitUrl}
+                      alt={ocDraft.name}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top' }}
+                    />
+                  ) : (
+                    <ImagePlus size={22} color="var(--text-muted)" />
+                  )}
+                </div>
+                <div className="col" style={{ gap: 8, flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>角色立绘</div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>推荐竖版 3:4 半身二次元立绘（PNG / JPG / WEBP）</div>
+                  <div className="row">
+                    <button className="btn btn-sm btn-primary" onClick={() => void handlePickAvatar()}>
+                      <ImagePlus size={13} /> 选择本地图片
+                    </button>
+                    {ocDraft.portraitUrl && (
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setOcDraft((prev) => ({ ...prev, portraitUrl: '' }))}
+                      >
+                        恢复默认
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => handleWebAvatarFile(e.target.files?.[0])}
+                  />
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <label>
+                  <div className="muted" style={{ marginBottom: 4 }}>角色名称</div>
+                  <input
+                    className="input"
+                    maxLength={24}
+                    placeholder="如：星野 绘里"
+                    value={ocDraft.name}
+                    onChange={(e) => setOcDraft({ ...ocDraft, name: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <div className="muted" style={{ marginBottom: 4 }}>头衔 / 属性</div>
+                  <input
+                    className="input"
+                    maxLength={32}
+                    placeholder="如：毒舌天才少女 / 温柔学姐"
+                    value={ocDraft.title}
+                    onChange={(e) => setOcDraft({ ...ocDraft, title: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <label>
+                <div className="muted" style={{ marginBottom: 4 }}>性格与说话风格</div>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 86 }}
+                  maxLength={300}
+                  placeholder="描述角色的性格特点、和你相处的氛围、擅长怎样鼓励或督促你…"
+                  value={ocDraft.style}
+                  onChange={(e) => setOcDraft({ ...ocDraft, style: e.target.value })}
+                />
+              </label>
+
+              <label>
+                <div className="muted" style={{ marginBottom: 4 }}>标志口头禅</div>
+                <input
+                  className="input"
+                  maxLength={120}
+                  placeholder="例如：今天也要一起稳步前进哦。"
+                  value={ocDraft.catchphrase}
+                  onChange={(e) => setOcDraft({ ...ocDraft, catchphrase: e.target.value })}
+                />
+              </label>
+
+              <label>
+                <div className="muted" style={{ marginBottom: 4 }}>戳一戳互动台词</div>
+                <input
+                  className="input"
+                  maxLength={120}
+                  placeholder="点击立绘时弹出的俏皮台词…"
+                  value={ocDraft.pokeLine}
+                  onChange={(e) => setOcDraft({ ...ocDraft, pokeLine: e.target.value })}
+                />
+              </label>
+
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    onSaveCustomOc(ocDraft, false)
+                    onToast('自定义角色已保存', 'success')
+                  }}
+                >
+                  仅保存设定
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onSaveCustomOc(ocDraft, true)
+                    onClose()
+                  }}
+                >
+                  <Sparkles size={14} /> 保存并切换为 TA
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
