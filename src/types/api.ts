@@ -301,7 +301,7 @@ export interface WrongQuestion {
 // Palace
 export type PalaceItemType = 'bookshelf' | 'desk' | 'box' | 'frame' | 'plant' | 'lamp'
 export type PalaceLinkType = 'none' | 'file' | 'note' | 'wrong'
-export type PalaceRoomTheme = 'library' | 'warm_study' | 'snow_cabin' | 'cyber_lab'
+export type PalaceRoomTheme = 'library' | 'warm_study' | 'snow_cabin' | 'cuphead_parlor'
 
 export interface PalaceRoom {
   id: number

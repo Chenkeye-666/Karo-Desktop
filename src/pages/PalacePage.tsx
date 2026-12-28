@@ -57,7 +57,7 @@ const ITEM_META: Record<PalaceItemType, { label: string; icon: typeof BookOpen; 
   plant: { label: '绿植', icon: Flower2, hint: '给书房添一点柔和生机，也可挂载学习锚点' },
 }
 
-const THEME_LIST: PalaceRoomTheme[] = ['library', 'warm_study', 'snow_cabin', 'cyber_lab']
+const THEME_LIST: PalaceRoomTheme[] = ['library', 'warm_study', 'snow_cabin', 'cuphead_parlor']
 
 const WALL_LABEL: Record<'left-wall' | 'right-wall' | 'floor', string> = {
   'left-wall': '贴左墙摆放',

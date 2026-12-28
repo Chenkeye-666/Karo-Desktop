@@ -37,7 +37,7 @@ BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
 
 ITEM_TYPES = ("bookshelf", "desk", "box", "frame", "plant", "lamp")
 LINK_TYPES = ("file", "note", "wrong")
-ROOM_THEMES = ("library", "warm_study", "snow_cabin", "cyber_lab")
+ROOM_THEMES = ("library", "warm_study", "snow_cabin", "cuphead_parlor")
 DEFAULT_THEME = "library"
 DEFAULT_GRID = 10
 MAX_ITEMS = 20

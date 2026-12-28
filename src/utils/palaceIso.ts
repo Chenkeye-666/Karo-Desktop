@@ -53,6 +53,29 @@ export function screenToIso(
 }
 
 /**
+ * 计算将平面 2:1 全景墙面贴图（宽 2*span，高 ISO_WALL_H）与 1:1 俯视地板贴图（span×span）
+ * 精确折叠到 2.5D 正交等距左墙、右墙与地板菱形上的 SVG affine matrix 字符串。
+ */
+export function isoSurfaceTextureMatrices(gridW = 10, gridH = 10) {
+  const spanW = gridW * (ISO_TILE_W / 2)
+  const spanH = gridH * (ISO_TILE_W / 2)
+  const wallTopY = ISO_ORIGIN_Y - ISO_WALL_H
+  const leftWallTopX = ISO_ORIGIN_X - spanH
+  const leftWallTopY = wallTopY + spanH * 0.5
+  return {
+    leftSpan: spanH,
+    rightSpan: spanW,
+    wallHeight: ISO_WALL_H,
+    // 左半贴图 [0..spanH]×[0..ISO_WALL_H] → 左墙
+    leftWallMatrix: `matrix(1 -0.5 0 1 ${leftWallTopX} ${leftWallTopY})`,
+    // 右半贴图 [spanH..spanH+spanW]×[0..ISO_WALL_H] → 右墙（拐角处无缝拼接）
+    rightWallMatrix: `matrix(1 0.5 0 1 ${ISO_ORIGIN_X - spanH} ${wallTopY - spanH * 0.5})`,
+    // 1:1 俯视地板贴图 [0..spanW]×[0..spanH] → 地板菱形
+    floorMatrix: `matrix(1 0.5 -1 0.5 ${ISO_ORIGIN_X} ${ISO_ORIGIN_Y})`,
+  }
+}
+
+/**
  * 判断家具贴靠哪面墙，用于自动调整书柜/挂画朝向：
  * - 'right-wall'：贴右后墙 (gy === 0)，面向左下方
  * - 'left-wall'：贴左后墙 (gx === 0 且 gy > 0)，面向右下方
@@ -108,9 +131,11 @@ export interface PalaceThemePalette {
   windowSkyBottom: string
   windowBeamColor: string
   windowBeamOpacity: number
-  windowEffect: 'stars' | 'sunbeams' | 'snow' | 'cyber'
+  windowEffect: 'stars' | 'sunbeams' | 'snow' | 'cuphead'
   moteColor: string
   ambientTint: string
+  wallTextureUrl?: string
+  floorTextureUrl?: string
 }
 
 export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
@@ -219,44 +244,45 @@ export const PALACE_THEMES: Record<PalaceRoomTheme, PalaceThemePalette> = {
     moteColor: '#ffd494',
     ambientTint: 'rgba(255, 184, 108, 0.14)',
   },
-  cyber_lab: {
-    id: 'cyber_lab',
-    label: '极客星夜工坊',
-    desc: '声学格栅墙、护眼极光灯带与全景夜窗',
-    swatch: ['#151e30', '#1d4d57', '#5ec2b7'],
-    isLightBackdrop: false,
-    backdropTop: '#101a2e',
-    backdropBottom: '#060911',
-    backdropGlow: 'rgba(94, 194, 183, 0.16)',
-    wallLeftTop: '#232e47',
-    wallLeft: '#171f33',
-    wallRightTop: '#1b2438',
-    wallRight: '#111827',
-    wallTrim: '#2d3f5e',
-    wallTrimLight: '#5ec2b7',
-    wainscotFill: '#1a2438',
-    floorA: '#2d374c',
-    floorB: '#252e40',
-    floorStroke: 'rgba(94, 194, 183, 0.19)',
-    slabLeft: '#171f30',
-    slabRight: '#0f1522',
-    slabAccent: '#5ec2b7',
-    rugMain: '#1a424b',
-    rugInner: '#13323a',
-    rugBorder: '#64d8cb',
-    curtainColor: '#1e2b42',
-    curtainShadow: '#121a2b',
-    windowSkyTop: '#071124',
-    windowSkyBottom: '#163c59',
-    windowBeamColor: '#5ec2b7',
-    windowBeamOpacity: 0.18,
-    windowEffect: 'cyber',
-    moteColor: '#7be3d7',
-    ambientTint: 'rgba(94, 194, 183, 0.09)',
+  cuphead_parlor: {
+    id: 'cuphead_parlor',
+    label: '茶杯绘本屋',
+    desc: '二次元 × 1930s 茶杯头复古手绘水彩与爵士画室',
+    swatch: ['#f5e4bd', '#4f8f82', '#d45247'],
+    isLightBackdrop: true,
+    backdropTop: '#f4e4c4',
+    backdropBottom: '#dbc092',
+    backdropGlow: 'rgba(245, 194, 96, 0.34)',
+    wallLeftTop: '#fbf0d5',
+    wallLeft: '#efdcb2',
+    wallRightTop: '#f3e2bc',
+    wallRight: '#e3cb98',
+    wallTrim: '#4c3222',
+    wallTrimLight: '#d99a44',
+    wainscotFill: '#558e82',
+    floorA: '#f2dfb8',
+    floorB: '#d18456',
+    floorStroke: 'rgba(72, 44, 26, 0.44)',
+    slabLeft: '#5a3a26',
+    slabRight: '#3e2618',
+    slabAccent: '#f2c15a',
+    rugMain: '#cc4b43',
+    rugInner: '#a83630',
+    rugBorder: '#f7d688',
+    curtainColor: '#cf4840',
+    curtainShadow: '#73241f',
+    windowSkyTop: '#6ec4dc',
+    windowSkyBottom: '#fce4a6',
+    windowBeamColor: '#ffe08a',
+    windowBeamOpacity: 0.28,
+    windowEffect: 'cuphead',
+    moteColor: '#fff2b2',
+    ambientTint: 'rgba(244, 198, 106, 0.14)',
   },
 }
 
 export function resolvePalaceTheme(raw: string | undefined): PalaceThemePalette {
+  if (raw === 'cyber_lab') return PALACE_THEMES.cuphead_parlor
   if (raw && raw in PALACE_THEMES) {
     return PALACE_THEMES[raw as PalaceRoomTheme]
   }

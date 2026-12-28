@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PalaceItem } from '../types/api'
 import {
   detectWallPlacement,
+  isoSurfaceTextureMatrices,
   isoToScreen,
   resolvePalaceTheme,
   screenToIso,
@@ -47,5 +48,11 @@ describe('palaceIso 2.5D projection, depth sorting, and wall detection', () => {
     expect(detectWallPlacement(4, 4)).toBe('floor')
     expect(resolvePalaceTheme('unknown').id).toBe('library')
     expect(resolvePalaceTheme('snow_cabin').windowEffect).toBe('snow')
+    expect(resolvePalaceTheme('cuphead_parlor').windowEffect).toBe('cuphead')
+    expect(resolvePalaceTheme('cyber_lab').id).toBe('cuphead_parlor')
+    const mats = isoSurfaceTextureMatrices(10, 10)
+    expect(mats.leftWallMatrix).toContain('matrix(1 -0.5 0 1')
+    expect(mats.rightWallMatrix).toContain('matrix(1 0.5 0 1')
+    expect(mats.floorMatrix).toContain('matrix(1 0.5 -1 0.5')
   })
 })
