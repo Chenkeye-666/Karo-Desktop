@@ -51,6 +51,19 @@ SOLVE_SYSTEM_PROMPT = (
     "【是否需核对】\n"
     "只写“是”或“否”；信息不足、题目有歧义或你不确定时必须写“是”。"
 )
+SOLVE_CODING_SYSTEM_PROMPT = (
+    "你是一名资深软件工程与算法面试辅导导师。请用中文讲解，严格按以下四段固定格式输出，"
+    "四段标题必须逐字保留，不要输出 JSON：\n"
+    "【解题步骤】\n"
+    "用 1. 2. 3. 4. 编号分步写清：① 问题抽象与核心思路；② 数据结构/算法选择与时间/空间复杂度分析；"
+    "③ 常见边界用例与易踩坑（空输入、越界、溢出、并发/状态机边界等）；④ 关键实现要点与简洁核心代码。\n"
+    "【最终答案】\n"
+    "给出一句最精炼的结论/最优复杂度或核心修复方案。\n"
+    "【知识点】\n"
+    "用顿号分隔的 1-5 个计算机/算法知识点标签。\n"
+    "【是否需核对】\n"
+    "只写“是”或“否”；题干/报错上下文不足或存在多种语义时必须写“是”。"
+)
 SOLVE_MOCK_REPLY = (
     "【解题步骤】\n"
     "1. 读取题干中的已知条件与待求量。\n"
@@ -226,8 +239,9 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
 
 def _build_solve_messages(question_text: str, subject_tag: str) -> list[dict]:
     hint = f"科目：{subject_tag}\n" if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED else ""
+    sys_prompt = SOLVE_CODING_SYSTEM_PROMPT if subject_tag == "编程" else SOLVE_SYSTEM_PROMPT
     return [
-        {"role": "system", "content": SOLVE_SYSTEM_PROMPT},
+        {"role": "system", "content": sys_prompt},
         {"role": "user", "content": f"{hint}题目：{question_text}"},
     ]
 
@@ -516,31 +530,201 @@ def get_linkable_resource(user_id, resource_type, resource_id):
 
 
 def list_sessions(user_id, params):
-    """SLV-06：解题历史。
-
-    实现步骤：
-    1. 按 user_id + 可选科目查解题历史。
-    2. 按 created_at 倒序分页。
-    """
-    raise NotImplementedError("solve.list_sessions 待实现（SLV-06）")
-
-
-def hints(user_id, payload):
-    """SLV-07：引导式分步求解。
-
-    实现步骤：
-    1. 按 user_id 校验会话归属。
-    2. 按卡点返回下一层提示（≤20 字），不直接给全解。
-    3. 最后一步才返回完整过程；V0.1 结果页保留「换种讲法」入口。
-    """
-    raise NotImplementedError("solve.hints 待实现（SLV-07）")
+    """SLV-06：按 user_id + 可选科目分页返回解题历史（created_at DESC, id DESC）。"""
+    account_service.ensure_active_user(user_id)
+    subject_tag = normalize_subject_filter(params.get("subject_tag")) or ""
+    page = max(1, int(params.get("page") or 1))
+    page_size = max(1, min(50, int(params.get("page_size") or 20)))
+    rows, total = repository.list_solve_sessions(
+        user_id,
+        {"subject_tag": subject_tag, "page": page, "page_size": page_size},
+    )
+    return {
+        "items": [_dump_session(r) for r in rows],
+        "total": total,
+        "page": page,
+    }
 
 
-def variants(user_id, payload):
-    """SLV-08：变式题推荐。
+_HINT_STAGE_META = {
+    1: ("第 1 步 · 破题方向", "只点出题干最关键的已知条件、隐含约束或该先观察的切入点，绝对不要剧透最终答案或完整步骤。"),
+    2: ("第 2 步 · 方法与转化", "提示应该选用哪种定理、数据结构或等价转化，并反问对方一个帮助其自己推下去的小问题，不要直接写出结果。"),
+    3: ("第 3 步 · 临门一脚", "给出核心中间推导或关键公式/状态转移方向，把最后一步验证与计算留给对方自己完成。"),
+}
 
-    实现步骤：
-    1. 按错题知识点匹配同类变式题（V0.5 实现）。
-    2. 按复习曲线安排推送；本期返回空数组占位。
-    """
-    raise NotImplementedError("solve.variants 待实现（SLV-08）")
+
+def hints(user_id, payload, client_tz=None):
+    """SLV-07：苏格拉底引导式分步求解（每次只给一层启发提示 + 引导反问，不直接剧透全解）。"""
+    account_service.ensure_active_user(user_id)
+    session_id = payload.get("session_id")
+    question_text = (payload.get("question_text") or "").strip()
+    subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+    step = int(payload.get("step") or 1)
+    stuck_point = (payload.get("stuck_point") or "").strip()
+    companion_name = (payload.get("companion_name") or "").strip()
+    companion_style = (payload.get("companion_style") or "").strip()
+
+    if session_id is not None:
+        rec = repository.get_solve_session(user_id, session_id)
+        if rec is None:
+            raise ApiError("NOT_FOUND", "解题记录不存在", 404)
+        if not question_text:
+            question_text = rec.question_text or ""
+        if not payload.get("subject_tag"):
+            subject_tag = normalize_subject_tag(rec.subject_tag)
+
+    stage_label, stage_rule = _HINT_STAGE_META.get(step, _HINT_STAGE_META[1])
+    persona_line = (
+        f"请以伴学角色「{companion_name}」的自然口吻引导（风格：{companion_style or '温柔清晰'}），但保持简短克制不喧宾夺主。\n"
+        if companion_name
+        else ""
+    )
+    sys_prompt = (
+        f"{persona_line}"
+        f"你正在进行苏格拉底式分步解题引导（当前阶段：{stage_label}）。\n"
+        f"{stage_rule}\n"
+        "请严格按以下两段输出（总字数控制在 120 字以内）：\n"
+        "【启发提示】\n<一句到两句关键提示>\n"
+        "【思考反问】\n<一个帮对方自己迈出下一步的简短提问>"
+    )
+    user_msg = f"科目：{subject_tag}\n题目：{question_text}"
+    if stuck_point:
+        user_msg += f"\n对方当前卡点/想法：{stuck_point}"
+
+    mock_hints = {
+        1: (
+            "【启发提示】\n先圈出题目里最核心的已知条件与目标量，想想是否存在边界限制或隐含不变量。\n"
+            "【思考反问】\n如果先不急着算，你能把这道题的核心关系写成一句条件式吗？"
+        ),
+        2: (
+            "【启发提示】\n试着把原问题等价转化成你熟悉的标准模型（如方程组、单调性/双指针或经典定理）。\n"
+            "【思考反问】\n你觉得目前哪一步转化能直接消掉最麻烦的未知量？"
+        ),
+        3: (
+            "【启发提示】\n已经非常接近答案了！把上一步的中间结论代回约束条件，别忘了顺手核对极端边界值。\n"
+            "【思考反问】\n代入检验后，有没有需要舍去的增根或特殊边界情况？"
+        ),
+    }
+
+    db.session.remove()
+    raw = ai_client.complete_chat(
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_msg},
+        ],
+        user_id=user_id,
+        client_tz=client_tz,
+        mock_reply=mock_hints[step],
+        model=solve_settings.solve_llm_model(),
+        max_tokens=360,
+        timeout=solve_settings.solve_llm_timeout_seconds(),
+    )
+
+    hint_text = raw.strip()
+    follow_up = ""
+    m_h = re.search(r"【启发提示】\s*([\s\S]*?)(?:【思考反问】|$)", raw)
+    if m_h and m_h.group(1).strip():
+        hint_text = m_h.group(1).strip()
+    m_f = re.search(r"【思考反问】\s*([\s\S]*)$", raw)
+    if m_f and m_f.group(1).strip():
+        follow_up = m_f.group(1).strip()
+
+    return {
+        "step": step,
+        "stage_label": stage_label,
+        "hint": hint_text,
+        "follow_up_question": follow_up,
+        "has_next": step < 3,
+    }
+
+
+def _parse_variants(raw: str, count: int, fallback_focus: str) -> list[dict]:
+    blocks = re.split(r"(?m)^\s*【变式\s*\d+】\s*$", raw or "")
+    items: list[dict] = []
+    for blk in blocks:
+        blk = blk.strip()
+        if not blk:
+            continue
+        m_q = re.search(r"题干[:：]\s*([\s\S]*?)(?=\n\s*(?:提示|答案|考点)[:：]|$)", blk)
+        m_h = re.search(r"提示[:：]\s*([\s\S]*?)(?=\n\s*(?:答案|考点)[:：]|$)", blk)
+        m_a = re.search(r"答案[:：]\s*([\s\S]*?)(?=\n\s*(?:考点)[:：]|$)", blk)
+        m_f = re.search(r"考点[:：]\s*([\s\S]*)$", blk)
+        q_val = m_q.group(1).strip() if m_q else ""
+        if not q_val:
+            continue
+        items.append({
+            "question": q_val,
+            "hint": m_h.group(1).strip() if m_h else "回忆原错题的破题口与边界条件。",
+            "answer": m_a.group(1).strip() if m_a else "请结合原题步骤自行验算核对。",
+            "focus": (m_f.group(1).strip() if m_f else fallback_focus) or fallback_focus,
+        })
+        if len(items) >= count:
+            break
+    return items
+
+
+def variants(user_id, payload, client_tz=None):
+    """SLV-08：基于本人错题生成同考点变式验收题（更换参数/边界条件，用于验收是否真正掌握）。"""
+    account_service.ensure_active_user(user_id)
+    wrong_id = int(payload["wrong_id"])
+    count = int(payload.get("count") or 2)
+    rec = repository.get_wrong_question(user_id, wrong_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "错题不存在", 404)
+
+    subject_tag = rec.subject_tag or SUBJECT_UNCATEGORIZED
+    tags = [x for x in (rec.knowledge_tags or []) if isinstance(x, str)]
+    focus_str = "、".join(tags[:3]) if tags else subject_tag
+    q_text = rec.question_text or ""
+    wrong_reason = rec.wrong_reason or ""
+
+    sys_prompt = (
+        f"你是一名精准的备考命题导师。请围绕原错题的同一核心考点，生成 {count} 道条件微调或边界变化的新变式练习题，"
+        "用于检验学生是否真正举一反三。严格按以下格式逐题输出，不要输出多余寒暄：\n"
+        "【变式1】\n"
+        "题干：<清晰完整的新题干>\n"
+        "提示：<一句话破题线索>\n"
+        "答案：<简洁核心推导与最终结果>\n"
+        "考点：<1-2 个核心考点>\n"
+        "（后续依序用【变式2】…）"
+    )
+    user_msg = (
+        f"科目：{subject_tag}\n考点：{focus_str}\n原错题：{q_text}\n"
+        + (f"原参考答案：{rec.answer}\n" if rec.answer else "")
+        + (f"学生之前的错因：{wrong_reason}\n" if wrong_reason else "")
+        + f"请生成 {count} 道难度相当或略进阶的同考点变式题。"
+    )
+
+    mock_blocks = []
+    for idx in range(1, count + 1):
+        mock_blocks.append(
+            f"【变式{idx}】\n"
+            f"题干：围绕「{focus_str}」变式练习 #{idx}：将原题的关键条件或边界参数做一次等价改写后重新求解，并验证解的合法性。\n"
+            f"提示：先对照原错题易错点（{wrong_reason or '注意前提条件与边界检验'}），再套用核心思路。\n"
+            f"答案：先写出核心关系式与约束条件，代入新条件化简并做边界复核即可得出结果。\n"
+            f"考点：{focus_str}"
+        )
+    mock_reply = "\n\n".join(mock_blocks)
+
+    db.session.remove()
+    raw = ai_client.complete_chat(
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_msg},
+        ],
+        user_id=user_id,
+        client_tz=client_tz,
+        mock_reply=mock_reply,
+        model=solve_settings.solve_llm_model(),
+        max_tokens=1200,
+        timeout=solve_settings.solve_llm_timeout_seconds(),
+    )
+
+    parsed = _parse_variants(raw, count, focus_str)
+    if not parsed:
+        parsed = _parse_variants(mock_reply, count, focus_str)
+    return {
+        "wrong_id": wrong_id,
+        "subject_tag": subject_tag,
+        "items": parsed,
+    }

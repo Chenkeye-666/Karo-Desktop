@@ -76,13 +76,13 @@
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）
 - ★ SLV-03 POST /solve/sessions — 提交求解（流式）（Sprint W3 / 规格书 §5 SLV-03）
 - ★ SLV-03 GET /solve/sessions/{id} — 解题结果（Sprint W3 / 规格书 §5 SLV-03）
-- SLV-06 GET /solve/sessions — 解题历史（Sprint 后续 / 规格书 后续版本）
+- SLV-06 GET /solve/sessions — 解题历史（Sprint V0.3 / 规格书 §3 SLV-06）
 - ★ SLV-04 POST /solve/wrongs — 一键收入错题本（Sprint W3 / 规格书 §5 SLV-04）
 - ★ SLV-05 GET /solve/wrongs — 错题筛选 / 重做（Sprint W3 / 规格书 §5 SLV-05）
 - SLV-05 PATCH /solve/wrongs/{id} — 补错因 / 标记掌握（Sprint W3 / 规格书 §5 SLV-05）
 - SLV-05 DELETE /solve/wrongs/{id} — 删除错题（Sprint W3 / 规格书 §5 SLV-05）
-- SLV-07 POST /solve/hints — 引导式分步求解（Sprint 后续 / 规格书 后续版本）
-- SLV-08 POST /solve/variants — 变式题推荐（Sprint 后续 / 规格书 后续版本）
+- SLV-07 POST /solve/hints — 引导式分步求解（Sprint V0.3 / 规格书 §3 SLV-07）
+- SLV-08 POST /solve/variants — 变式题推荐（Sprint V0.3 / 规格书 §3 SLV-08）
 
 ## palace 记忆宫殿（9 · C · W4）
 - ★ PLS-01 GET /palace/room — 房间初始化 / 读取（Sprint W4 / 规格书 §6 PLS-01）

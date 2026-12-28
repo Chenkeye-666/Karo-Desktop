@@ -13,8 +13,10 @@ import type {
   PalaceLinkType,
   PalaceReviewResult,
   PalaceRoom,
+  SolveHintResult,
   SolveOcrResult,
   SolveSessionDetail,
+  SolveVariantResult,
   TimerCheckin,
   TimerMode,
   TimerMonthStats,
@@ -589,11 +591,17 @@ class KaroApiClient {
   brainChatStream(
     question: string,
     scope: 'all' | 'file' | 'note',
-    handlers: StreamHandlers<{ answer: string; citations: BrainCitation[] }>
+    handlers: StreamHandlers<{ answer: string; citations: BrainCitation[] }>,
+    options?: { companion_name?: string; companion_style?: string }
   ) {
     return this.streamNdjson<{ answer: string; citations: BrainCitation[] }>(
       '/brain/chat',
-      { question, scope },
+      {
+        question,
+        scope,
+        ...(options?.companion_name ? { companion_name: options.companion_name } : {}),
+        ...(options?.companion_style ? { companion_style: options.companion_style } : {}),
+      },
       handlers
     )
   }
@@ -637,6 +645,29 @@ class KaroApiClient {
   }
   getSolveSession(id: number) {
     return this.requestRaw<SolveSessionDetail>('GET', `/solve/sessions/${id}`)
+  }
+  listSolveSessions(params?: { subject_tag?: string; page?: number; page_size?: number }) {
+    return this.requestRaw<{ items: SolveSessionDetail[]; total: number; page: number }>(
+      'GET',
+      '/solve/sessions',
+      { query: params }
+    )
+  }
+  getSolveHint(payload: {
+    session_id?: number
+    question_text?: string
+    subject_tag?: string
+    step: number
+    stuck_point?: string
+    companion_name?: string
+    companion_style?: string
+  }) {
+    return this.requestRaw<SolveHintResult>('POST', '/solve/hints', { body: payload })
+  }
+  getSolveVariants(wrongId: number, count = 2) {
+    return this.requestRaw<SolveVariantResult>('POST', '/solve/variants', {
+      body: { wrong_id: wrongId, count },
+    })
   }
   async createWrong(sessionId: number, wrongReason = ''): Promise<WrongQuestion> {
     const res = await this.requestRaw<{ wrong: WrongQuestion }>('POST', '/solve/wrongs', {

@@ -1,6 +1,8 @@
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -37,6 +39,11 @@ protocol.registerSchemesAsPrivileged([
 const PROJECT_ROOT = path.resolve(__dirname, '..')
 let mainWindow: BrowserWindow | null = null
 let floatingWindow: BrowserWindow | null = null
+let snipWindow: BrowserWindow | null = null
+let snipSourceImage: Electron.NativeImage | null = null
+let snipDisplayBounds: Electron.Rectangle | null = null
+let snipScaleFactor = 1
+let snipHidMain = false
 let tray: Tray | null = null
 let sidecar: FlaskSidecar | null = null
 let dndManager: DndManager | null = null
@@ -306,6 +313,7 @@ function refreshTrayMenu(): void {
 
   const menu = Menu.buildFromTemplate([
     { label: '打开星页', click: () => focusMainWindow() },
+    { label: '截屏识题 (Ctrl+Shift+Q)', click: () => void startScreenSnip(false) },
     { type: 'separator' },
     {
       label: lastTimerState.status === 'ongoing' ? `暂停专注 (${lastTimerState.displayTime})` : '开始 / 继续专注',
@@ -338,6 +346,90 @@ function refreshTrayMenu(): void {
     },
   ])
   tray.setContextMenu(menu)
+}
+
+function closeSnipWindow(restoreMain: boolean): void {
+  const wasHid = snipHidMain
+  snipHidMain = false
+  snipSourceImage = null
+  snipDisplayBounds = null
+  if (snipWindow && !snipWindow.isDestroyed()) {
+    snipWindow.close()
+  }
+  snipWindow = null
+  if (restoreMain || wasHid) {
+    focusMainWindow()
+  }
+}
+
+async function startScreenSnip(hideMainFirst = false): Promise<boolean> {
+  if (snipWindow && !snipWindow.isDestroyed()) {
+    snipWindow.focus()
+    return true
+  }
+  const cursor = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursor)
+  const scaleFactor = display.scaleFactor || 1
+  const physW = Math.max(1, Math.round(display.bounds.width * scaleFactor))
+  const physH = Math.max(1, Math.round(display.bounds.height * scaleFactor))
+
+  snipHidMain = false
+  if (hideMainFirst && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainWindow.hide()
+    snipHidMain = true
+    await new Promise((r) => setTimeout(r, 150))
+  }
+
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: physW, height: physH },
+    })
+    const matched =
+      sources.find((s) => s.display_id && s.display_id === String(display.id)) || sources[0]
+    if (!matched || matched.thumbnail.isEmpty()) {
+      if (snipHidMain) focusMainWindow()
+      snipHidMain = false
+      return false
+    }
+
+    snipSourceImage = matched.thumbnail
+    snipDisplayBounds = display.bounds
+    snipScaleFactor = scaleFactor
+
+    snipWindow = new BrowserWindow({
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width: display.bounds.width,
+      height: display.bounds.height,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      fullscreenable: false,
+      backgroundColor: '#000000',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    })
+    snipWindow.setAlwaysOnTop(true, 'screen-saver')
+    snipWindow.on('closed', () => {
+      snipWindow = null
+      snipSourceImage = null
+    })
+    await snipWindow.loadURL(getAppUrl('/snip-overlay'))
+    snipWindow.focus()
+    return true
+  } catch {
+    closeSnipWindow(true)
+    return false
+  }
 }
 
 function createTray(): void {
@@ -529,6 +621,42 @@ function registerIpc() {
     return status
   })
 
+  ipcMain.handle('karo:snip-start', (_e, hideMainFirst = true) =>
+    startScreenSnip(Boolean(hideMainFirst))
+  )
+  ipcMain.handle('karo:snip-get-screenshot', () => {
+    if (!snipSourceImage) return null
+    return { dataUrl: snipSourceImage.toDataURL() }
+  })
+  ipcMain.handle('karo:snip-cancel', () => {
+    closeSnipWindow(false)
+    return true
+  })
+  ipcMain.handle(
+    'karo:snip-confirm',
+    (_e, rect: { x: number; y: number; width: number; height: number }) => {
+      if (!snipSourceImage || !snipDisplayBounds) {
+        closeSnipWindow(true)
+        return false
+      }
+      const imgSize = snipSourceImage.getSize()
+      const sx = imgSize.width / Math.max(1, snipDisplayBounds.width)
+      const sy = imgSize.height / Math.max(1, snipDisplayBounds.height)
+      const x = Math.max(0, Math.min(imgSize.width - 1, Math.round(rect.x * sx)))
+      const y = Math.max(0, Math.min(imgSize.height - 1, Math.round(rect.y * sy)))
+      const w = Math.max(1, Math.min(imgSize.width - x, Math.round(rect.width * sx)))
+      const h = Math.max(1, Math.min(imgSize.height - y, Math.round(rect.height * sy)))
+      const cropped = snipSourceImage.crop({ x, y, width: w, height: h })
+      const dataUrl = `data:image/png;base64,${cropped.toPNG().toString('base64')}`
+
+      closeSnipWindow(true)
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('karo:snip-captured', { dataUrl })
+      }
+      return true
+    }
+  )
+
   registerMediaIpc(PROJECT_ROOT, app.getPath('userData'))
 }
 
@@ -574,6 +702,13 @@ if (!gotLock) {
     await sidecar.start(loadSettings())
     await createWindow()
     createTray()
+    try {
+      globalShortcut.register('CommandOrControl+Shift+Q', () => {
+        void startScreenSnip(false)
+      })
+    } catch {
+      // ignore hotkey conflict
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -595,6 +730,11 @@ if (!gotLock) {
     cleanupStarted = true
     event.preventDefault()
 
+    globalShortcut.unregisterAll()
+    if (snipWindow && !snipWindow.isDestroyed()) {
+      snipWindow.destroy()
+      snipWindow = null
+    }
     if (floatingWindow && !floatingWindow.isDestroyed()) {
       floatingWindow.destroy()
       floatingWindow = null

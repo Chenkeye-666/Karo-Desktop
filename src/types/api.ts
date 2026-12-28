@@ -264,6 +264,27 @@ export interface SolveSessionDetail {
   created_at: string
 }
 
+export interface SolveHintResult {
+  step: number
+  stage_label: string
+  hint: string
+  follow_up_question: string
+  has_next: boolean
+}
+
+export interface SolveVariantItem {
+  question: string
+  hint: string
+  answer: string
+  focus: string
+}
+
+export interface SolveVariantResult {
+  wrong_id: number
+  subject_tag: string
+  items: SolveVariantItem[]
+}
+
 export interface WrongQuestion {
   id: number
   session_id: number | null

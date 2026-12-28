@@ -2362,6 +2362,43 @@ input[type='range'] {
   display: block;
 }
 
+/* Brain Selection Popover & Knowledge StarMap */
+.brain-selection-pop {
+  position: fixed;
+  z-index: 980;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(12px);
+}
+
+.starmap-canvas {
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #0c101b;
+}
+
+@keyframes starmap-ring-pulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.starmap-pulse {
+  animation: starmap-ring-pulse 2.4s ease-in-out infinite;
+}
+
 /* White-BG Smart Keying & Swappable Backdrop */
 .companion-backdrop-layer {
   position: absolute;

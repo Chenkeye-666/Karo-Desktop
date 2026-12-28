@@ -1,20 +1,24 @@
-"""solve 路由：OCR、提交求解、详情读与错题本 4 端点已接线；sessions GET、hints、variants 仍返回 501 占位。"""
+"""solve 路由：全部 10 个端点（OCR、求解、详情、历史、错题本 CRUD、苏格拉底引导、变式验收）均已落地。"""
 
 from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.common.streaming import stream_ndjson
 from app.modules.solve import service as solve_service
-from app.modules.solve.schemas import OcrSchema, SolveCreateSchema, WrongCreateSchema, WrongListSchema, WrongUpdateSchema
+from app.modules.solve.schemas import (
+    HintSchema,
+    OcrSchema,
+    SessionListSchema,
+    SolveCreateSchema,
+    VariantSchema,
+    WrongCreateSchema,
+    WrongListSchema,
+    WrongUpdateSchema,
+)
 
 bp = Blueprint("solve", __name__, url_prefix="/api/v1/solve")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"solve {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.post("/ocr")
@@ -42,7 +46,8 @@ def get_session(session_id):
 @bp.get("/sessions")
 @auth_required
 def list_sessions():
-    return _todo("GET /sessions", "SLV-06", "C", "后续", "后续版本")
+    params = SessionListSchema().load(request.args)
+    return success(solve_service.list_sessions(g.user_id, params))
 
 
 @bp.post("/wrongs")
@@ -75,10 +80,12 @@ def delete_wrong(wrong_id):
 @bp.post("/hints")
 @auth_required
 def hints():
-    return _todo("POST /hints", "SLV-07", "C", "后续", "后续版本")
+    payload = HintSchema().load(get_json_object())
+    return success(solve_service.hints(g.user_id, payload, g.client_tz))
 
 
 @bp.post("/variants")
 @auth_required
 def variants():
-    return _todo("POST /variants", "SLV-08", "C", "后续", "后续版本")
+    payload = VariantSchema().load(get_json_object())
+    return success(solve_service.variants(g.user_id, payload, g.client_tz))

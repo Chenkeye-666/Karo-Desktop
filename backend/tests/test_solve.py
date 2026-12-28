@@ -736,3 +736,59 @@ def test_ocr_vision_provider_parses_sections(client, token, app, seeded, monkeyp
     assert "\\lim_{x\\to 0}" in data["question_text"]
     assert data["uncertain_segments"] == ["分母指数 [?] 不清晰"]
     assert data["image_url"].startswith("/uploads/solve/")
+
+
+def test_solve_history_socratic_hints_and_variants_slv06_07_08(client, token, app, seeded):
+    """SLV-06 解题历史分页 + SLV-07 苏格拉底引导分步提示 + SLV-08 错题同考点变式验收 + 编程专属模板。"""
+    from app.common.auth import create_token
+
+    with app.app_context():
+        other_token = create_token(2)
+
+    s1 = _seed_session(app, subject_tag="编程", question_text="给定有序数组实现二分查找，要求时间复杂度 O(log n)")
+    s2 = _seed_session(app, subject_tag="数学", question_text="求函数 f(x)=x^2 在 x=1 处的导数")
+
+    # SLV-06 解题历史 + 按科目筛选 + 跨用户隔离
+    h_all = client.get("/api/v1/solve/sessions", headers=auth(token)).get_json()["data"]
+    assert h_all["total"] == 2 and len(h_all["items"]) == 2
+    h_code = client.get("/api/v1/solve/sessions?subject_tag=编程", headers=auth(token)).get_json()["data"]
+    assert h_code["total"] == 1 and h_code["items"][0]["id"] == s1
+    h_other = client.get("/api/v1/solve/sessions", headers=auth(other_token)).get_json()["data"]
+    assert h_other["total"] == 0
+
+    # 编程题自动走算法/排错系统提示词
+    msgs = solve_service._build_solve_messages("实现 LRU 缓存", "编程")
+    assert "复杂度" in msgs[0]["content"]
+
+    # SLV-07 苏格拉底分步引导（支持直接传题干 & 传 session_id，越权 404，空入参 422）
+    hint1 = client.post(
+        "/api/v1/solve/hints",
+        json={"question_text": "实现二分查找", "subject_tag": "编程", "step": 1, "companion_name": "斯卡蕾特"},
+        headers=auth(token),
+    )
+    assert hint1.status_code == 200
+    hd1 = hint1.get_json()["data"]
+    assert hd1["step"] == 1 and hd1["has_next"] is True and hd1["hint"] and hd1["follow_up_question"]
+
+    hint_by_sid = client.post(
+        "/api/v1/solve/hints",
+        json={"session_id": s2, "step": 3, "stuck_point": "导数定义忘记了"},
+        headers=auth(token),
+    )
+    assert hint_by_sid.status_code == 200 and hint_by_sid.get_json()["data"]["has_next"] is False
+    assert client.post("/api/v1/solve/hints", json={"session_id": s1, "step": 1}, headers=auth(other_token)).status_code == 404
+    assert client.post("/api/v1/solve/hints", json={"step": 1}, headers=auth(token)).status_code == 422
+
+    # SLV-08 错题同考点变式验收（跨用户 404）
+    w = client.post(
+        "/api/v1/solve/wrongs",
+        json={"session_id": s1, "wrong_reason": "循环退出条件 left <= right 写错"},
+        headers=auth(token),
+    ).get_json()["data"]["wrong"]
+    var_res = client.post("/api/v1/solve/variants", json={"wrong_id": w["id"], "count": 2}, headers=auth(token))
+    assert var_res.status_code == 200
+    vdata = var_res.get_json()["data"]
+    assert vdata["wrong_id"] == w["id"] and len(vdata["items"]) == 2
+    assert all(item["question"] and item["hint"] and item["answer"] for item in vdata["items"])
+    assert client.post("/api/v1/solve/variants", json={"wrong_id": w["id"]}, headers=auth(other_token)).status_code == 404
+

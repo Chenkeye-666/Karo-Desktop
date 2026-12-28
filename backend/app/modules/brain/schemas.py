@@ -206,10 +206,12 @@ class DiaryListSchema(BaseSchema):
 
 
 class ChatSchema(BaseSchema):
-    """POST /brain/chat（BRN-04，W6）：question 必填（去首尾空白 1–500 字）+ 检索范围。"""
+    """POST /brain/chat（BRN-04，W6）：question 必填（去首尾空白 1–500 字）+ 检索范围 + 可选学伴陪读口吻。"""
 
     question = fields.String(required=True, validate=validate.Length(min=1, max=500))
     scope = fields.String(load_default="all", validate=validate.OneOf(["file", "note", "all"]))
+    companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=200))
 
     @pre_load
     def normalize(self, data, **kwargs):
@@ -223,6 +225,10 @@ class ChatSchema(BaseSchema):
             elif isinstance(raw_scope, str):
                 cleaned = raw_scope.strip().lower()
                 data["scope"] = cleaned or "all"
+            for key in ("companion_name", "companion_style"):
+                if isinstance(data.get(key), str):
+                    val = data[key].strip()
+                    data[key] = val or None
         return data
 
 

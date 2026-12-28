@@ -47,6 +47,18 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [guideOpen, setGuideOpen] = useState(false)
   const [twinTheater, setTwinTheater] = useState(false)
+  const [pendingSnipDataUrl, setPendingSnipDataUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    const bridge = window.karoDesktop
+    if (!bridge) return
+    return bridge.onSnipCaptured(({ dataUrl }) => {
+      if (!dataUrl) return
+      setImmersive(false)
+      setNav('solve')
+      setPendingSnipDataUrl(dataUrl)
+    })
+  }, [])
 
   const isDarkSurface = settings.theme === 'dark' || (nav === 'twin' && twinTheater)
 
@@ -244,7 +256,12 @@ export function App() {
           <BrainPage onToast={pushToast} isActive={nav === 'brain'} />
         </div>
         <div className="tab-pane" style={{ display: nav === 'solve' ? 'flex' : 'none' }}>
-          <SolvePage onToast={pushToast} isActive={nav === 'solve'} />
+          <SolvePage
+            onToast={pushToast}
+            isActive={nav === 'solve'}
+            pendingSnipDataUrl={pendingSnipDataUrl}
+            onConsumePendingSnip={() => setPendingSnipDataUrl(null)}
+          />
         </div>
         <div className="tab-pane" style={{ display: nav === 'palace' ? 'flex' : 'none' }}>
           <PalacePage onToast={pushToast} />

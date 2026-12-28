@@ -809,8 +809,15 @@ def stream_chat_events(user_id: int, payload: dict, client_tz=None):
         }
         for hit in hits
     ]
-    llm_messages = rag.build_rag_messages(question, hits)
-    mock_reply = rag.build_rag_mock_answer(question, hits)
+    companion_name = payload.get("companion_name")
+    companion_style = payload.get("companion_style")
+    llm_messages = rag.build_rag_messages(
+        question,
+        hits,
+        companion_name=companion_name,
+        companion_style=companion_style,
+    )
+    mock_reply = rag.build_rag_mock_answer(question, hits, companion_name=companion_name)
 
     chunk_iter = ai_client.stream_chat(
         llm_messages,

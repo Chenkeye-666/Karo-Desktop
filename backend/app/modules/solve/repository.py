@@ -1,5 +1,7 @@
 """solve 数据访问层：每个查询都必须带 user_id 过滤；禁止跨模块查表；事务在 service 层提交。"""
 
+from sqlalchemy import func
+
 from app.extensions import db
 from app.modules.solve.models import SolveSession, WrongQuestion
 
@@ -19,8 +21,27 @@ def get_solve_session(user_id, session_id):
 
 
 def list_solve_sessions(user_id, params):
-    """查 solve_session（user_id + 分页）；必须带 user_id。（SLV-06）"""
-    raise NotImplementedError("solve.list_solve_sessions 待实现（SLV-06）")
+    """查 solve_session（user_id + 可选科目 + 分页），created_at DESC, id DESC。（SLV-06）"""
+    filters = [SolveSession.user_id == user_id]
+    subject_tag = params.get("subject_tag")
+    if subject_tag:
+        filters.append(SolveSession.subject_tag == subject_tag)
+    total = db.session.execute(db.select(func.count(SolveSession.id)).where(*filters)).scalar() or 0
+    page = max(1, int(params.get("page") or 1))
+    page_size = max(1, min(50, int(params.get("page_size") or 20)))
+    offset = (page - 1) * page_size
+    rows = (
+        db.session.execute(
+            db.select(SolveSession)
+            .where(*filters)
+            .order_by(SolveSession.created_at.desc(), SolveSession.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return rows, int(total)
 
 
 def create_wrong_question(user_id, fields):

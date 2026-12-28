@@ -44,6 +44,13 @@ export interface KaroDesktopBridge {
   windowControl: (action: 'minimize' | 'toggleMaximize' | 'close' | 'isMaximized') => Promise<boolean>
   onWindowMaximizedChanged: (cb: (maximized: boolean) => void) => () => void
 
+  // Global Screen Snip OCR
+  startScreenSnip: (hideMainFirst?: boolean) => Promise<boolean>
+  getSnipScreenshot: () => Promise<{ dataUrl: string } | null>
+  confirmSnipRect: (rect: { x: number; y: number; width: number; height: number }) => Promise<boolean>
+  cancelSnip: () => Promise<boolean>
+  onSnipCaptured: (cb: (payload: { dataUrl: string }) => void) => () => void
+
   // Windows Per-Process DND
   getDndStatus: () => Promise<DndStatus>
   setDndEnabled: (enabled: boolean) => Promise<DndStatus>
@@ -99,6 +106,12 @@ const bridge: KaroDesktopBridge = {
   focusMainWindow: () => ipcRenderer.invoke('karo:focus-main'),
   windowControl: (action) => ipcRenderer.invoke('karo:window-control', action),
   onWindowMaximizedChanged: (cb) => subscribe('karo:window-maximized-changed', cb),
+
+  startScreenSnip: (hideMainFirst = true) => ipcRenderer.invoke('karo:snip-start', hideMainFirst),
+  getSnipScreenshot: () => ipcRenderer.invoke('karo:snip-get-screenshot'),
+  confirmSnipRect: (rect) => ipcRenderer.invoke('karo:snip-confirm', rect),
+  cancelSnip: () => ipcRenderer.invoke('karo:snip-cancel'),
+  onSnipCaptured: (cb) => subscribe('karo:snip-captured', cb),
 
   getDndStatus: () => ipcRenderer.invoke('karo:dnd-get-status'),
   setDndEnabled: (enabled) => ipcRenderer.invoke('karo:dnd-set-enabled', enabled),

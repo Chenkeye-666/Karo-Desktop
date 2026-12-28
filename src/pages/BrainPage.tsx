@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Calendar,
   Columns2,
   Eye,
   FileText,
+  Keyboard,
   Layers,
   MessageSquare,
   PenLine,
@@ -12,12 +13,14 @@ import {
   RotateCw,
   Save,
   Send,
+  Sparkles,
   Square,
   Trash2,
   Upload,
 } from 'lucide-react'
 import { api, KaroApiError } from '../api/client'
 import { MarkdownView } from '../components/MarkdownView'
+import { loadCustomOcs, resolveCompanion } from '../constants/companions'
 import { SUBJECTS } from '../constants/subjects'
 import type {
   BrainCitation,
@@ -25,28 +28,56 @@ import type {
   BrainFile,
   BrainFlashcard,
   BrainNote,
+  TwinAvatarId,
+  WrongQuestion,
 } from '../types/api'
+import {
+  buildDailyDiaryDraft,
+  buildFlashcardDraftFromSelection,
+  buildKnowledgeStarMap,
+  evaluateFeynmanRecall,
+  type StarMapNode,
+} from '../utils/brainHelpers'
 
 interface BrainPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   isActive?: boolean
 }
 
-type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'diaries'
+type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'starmap' | 'diaries'
 type EditorView = 'split' | 'edit' | 'preview'
 
 const ALLOWED_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
+interface SelectionPopover {
+  text: string
+  x: number
+  y: number
+  sourceType: 'note' | 'file' | 'manual'
+  sourceId: number | null
+  sourceTitle: string
+  subjectTag: string
+}
+
 export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [tab, setTab] = useState<BrainTab>('notes')
   const [editorView, setEditorView] = useState<EditorView>('split')
 
+  // Active companion for persona-aware RAG / Feynman / Diary
+  const [activeAvatarId, setActiveAvatarId] = useState<TwinAvatarId>('a1')
+  const [companionVoice, setCompanionVoice] = useState(true)
+  const activeCompanion = useMemo(
+    () => resolveCompanion(activeAvatarId, loadCustomOcs()),
+    [activeAvatarId]
+  )
+
   // Files state
   const [files, setFiles] = useState<BrainFile[]>([])
-  const [fileSubject, setFileSubject] = useState('数学')
+  const [fileSubject, setFileSubject] = useState('编程')
   const [fileFilterSubject, setFileFilterSubject] = useState('')
   const [selectedFile, setSelectedFile] = useState<BrainFile | null>(null)
+  const [highlightChunkSeq, setHighlightChunkSeq] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -62,6 +93,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [noteDirty, setNoteDirty] = useState(false)
   const [savingNote, setSavingNote] = useState(false)
 
+  // Selection-to-card / Selection-to-ask floating popover
+  const [selPop, setSelPop] = useState<SelectionPopover | null>(null)
+
   // RAG state
   const [ragQuestion, setRagQuestion] = useState('')
   const [ragScope, setRagScope] = useState<'all' | 'file' | 'note'>('all')
@@ -70,22 +104,32 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [ragCitations, setRagCitations] = useState<BrainCitation[]>([])
   const ragAbortRef = useRef<AbortController | null>(null)
 
-  // Flashcards state (V0.3)
+  // Flashcards state (SM-2 + Keyboard + Feynman recall)
   const [cards, setCards] = useState<BrainFlashcard[]>([])
+  const [allCardsForMap, setAllCardsForMap] = useState<BrainFlashcard[]>([])
   const [dueCount, setDueCount] = useState(0)
   const [dueOnly, setDueOnly] = useState(true)
   const [cardFront, setCardFront] = useState('')
   const [cardBack, setCardBack] = useState('')
-  const [cardSubject, setCardSubject] = useState('数学')
+  const [cardSubject, setCardSubject] = useState('编程')
+  const [cardSourceType, setCardSourceType] = useState<'manual' | 'file' | 'note'>('manual')
+  const [cardSourceId, setCardSourceId] = useState<number | null>(null)
   const [showCardForm, setShowCardForm] = useState(false)
   const [cardIndex, setCardIndex] = useState(0)
   const [cardFlipped, setCardFlipped] = useState(false)
+  const [feynmanDraft, setFeynmanDraft] = useState('')
+  const [showFeynmanBox, setShowFeynmanBox] = useState(false)
+
+  // StarMap wrongs linkage
+  const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
+  const [selectedStarId, setSelectedStarId] = useState<string | null>(null)
 
   // Diaries state
   const [diaries, setDiaries] = useState<BrainDiary[]>([])
   const [diaryDate, setDiaryDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [diaryMood, setDiaryMood] = useState('充实')
   const [diaryContent, setDiaryContent] = useState('')
+  const [summarizingDiary, setSummarizingDiary] = useState(false)
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedNoteKeyword(noteKeyword.trim()), 300)
@@ -111,17 +155,31 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   }, [debouncedNoteKeyword])
 
   const loadFlashcards = useCallback(async () => {
-    const res = await api.listFlashcards({ due_only: dueOnly, page: 1, page_size: 50 })
+    const [res, allRes] = await Promise.all([
+      api.listFlashcards({ due_only: dueOnly, page: 1, page_size: 50 }),
+      api.listFlashcards({ due_only: false, page: 1, page_size: 50 }),
+    ])
     const items = res.items || []
     setCards(items)
+    setAllCardsForMap(allRes.items || [])
     setDueCount(res.due_count ?? 0)
     setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
     setCardFlipped(false)
+    setFeynmanDraft('')
   }, [dueOnly])
 
   const loadDiaries = useCallback(async () => {
     const res = await api.listBrainDiaries({ page: 1, page_size: 50 })
     setDiaries(res.items || [])
+  }, [])
+
+  const loadWrongsAndCompanion = useCallback(async () => {
+    const [wRes, twinProf] = await Promise.all([
+      api.listWrongs().catch(() => null),
+      api.getTwinProfile().catch(() => null),
+    ])
+    if (wRes) setWrongs(wRes.items || [])
+    if (twinProf?.avatar_id) setActiveAvatarId(twinProf.avatar_id)
   }, [])
 
   useEffect(() => {
@@ -141,6 +199,12 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   }, [loadDiaries, onToast])
 
   useEffect(() => {
+    if (isActive) {
+      void loadWrongsAndCompanion()
+    }
+  }, [isActive, loadWrongsAndCompanion])
+
+  useEffect(() => {
     const hasParsing = files.some((f) => f.parse_status === 'parsing')
     if (!hasParsing) return
     const t = setInterval(() => {
@@ -151,6 +215,58 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }, 2500)
     return () => clearInterval(t)
   }, [files, loadFiles, selectedFile])
+
+  // Close selection popover on scroll or tab change
+  useEffect(() => {
+    setSelPop(null)
+  }, [tab])
+
+  const captureTextSelection = (
+    e: React.MouseEvent,
+    meta: { sourceType: 'note' | 'file'; sourceId: number | null; sourceTitle: string; subjectTag: string }
+  ) => {
+    const sel = window.getSelection()
+    const raw = sel ? sel.toString().trim() : ''
+    if (raw.length < 4 || raw.length > 800) {
+      setSelPop(null)
+      return
+    }
+    const x = Math.min(window.innerWidth - 260, Math.max(16, e.clientX - 90))
+    const y = Math.max(48, e.clientY - 46)
+    setSelPop({
+      text: raw,
+      x,
+      y,
+      sourceType: meta.sourceId ? meta.sourceType : 'manual',
+      sourceId: meta.sourceId,
+      sourceTitle: meta.sourceTitle,
+      subjectTag: meta.subjectTag,
+    })
+  }
+
+  function handleSelectionToCard() {
+    if (!selPop) return
+    const draft = buildFlashcardDraftFromSelection(selPop.text, selPop.sourceTitle)
+    setCardFront(draft.front)
+    setCardBack(draft.back)
+    setCardSubject(SUBJECTS.includes(selPop.subjectTag as (typeof SUBJECTS)[number]) ? selPop.subjectTag : '编程')
+    setCardSourceType(selPop.sourceType)
+    setCardSourceId(selPop.sourceId)
+    setShowCardForm(true)
+    setSelPop(null)
+    setTab('flashcards')
+    onToast('已提取选中片段为闪卡草稿，核对后点保存即可入队', 'info')
+  }
+
+  function handleSelectionAskCompanion() {
+    if (!selPop) return
+    const snippet = selPop.text.slice(0, 260)
+    const question = `请帮我结合资料把这段内容讲透，并点出最容易考或最容易踩坑的地方：「${snippet}」`
+    setRagQuestion(question)
+    setSelPop(null)
+    setTab('rag')
+    void handleRagAsk(question)
+  }
 
   async function handleUploadFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return
@@ -178,10 +294,19 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
-  async function handleOpenFile(id: number) {
+  async function handleOpenFile(id: number, targetSeq?: number | null) {
     try {
       const detail = await api.getBrainFile(id)
       setSelectedFile(detail)
+      setHighlightChunkSeq(typeof targetSeq === 'number' ? targetSeq : null)
+      if (typeof targetSeq === 'number') {
+        requestAnimationFrame(() => {
+          document.getElementById(`brain-chunk-${id}-${targetSeq}`)?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+          })
+        })
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '读取文件详情失败', 'error')
     }
@@ -293,8 +418,8 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
-  async function handleRagAsk() {
-    const q = ragQuestion.trim()
+  async function handleRagAsk(questionOverride?: string) {
+    const q = (questionOverride ?? ragQuestion).trim()
     if (!q || ragStreaming) return
     const ctrl = new AbortController()
     ragAbortRef.current = ctrl
@@ -303,13 +428,23 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     setRagCitations([])
     try {
       let acc = ''
-      const done = await api.brainChatStream(q, ragScope, {
-        signal: ctrl.signal,
-        onDelta: (t) => {
-          acc += t
-          setRagAnswer(acc)
+      const done = await api.brainChatStream(
+        q,
+        ragScope,
+        {
+          signal: ctrl.signal,
+          onDelta: (t) => {
+            acc += t
+            setRagAnswer(acc)
+          },
         },
-      })
+        companionVoice
+          ? {
+              companion_name: activeCompanion.name,
+              companion_style: `${activeCompanion.roleTitle}；${activeCompanion.archetype}`,
+            }
+          : undefined
+      )
       setRagAnswer(done.answer || acc)
       setRagCitations(done.citations || [])
     } catch (err) {
@@ -319,6 +454,18 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     } finally {
       ragAbortRef.current = null
       setRagStreaming(false)
+    }
+  }
+
+  async function handleJumpToCitation(c: BrainCitation) {
+    if (c.source_type === 'note') {
+      setTab('notes')
+      await handleSelectNote(c.source_id)
+      onToast(`已定位到笔记《${c.title}》`, 'info')
+    } else {
+      setTab('files')
+      await handleOpenFile(c.source_id, c.seq)
+      onToast(`已定位到资料《${c.title}》第 ${c.seq + 1} 段`, 'info')
     }
   }
 
@@ -332,12 +479,15 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         front: cardFront.trim(),
         back: cardBack.trim(),
         subject_tag: cardSubject,
-        source_type: 'manual',
+        source_type: cardSourceType,
+        ...(cardSourceType !== 'manual' && cardSourceId ? { source_id: cardSourceId } : {}),
       })
       setCardFront('')
       setCardBack('')
+      setCardSourceType('manual')
+      setCardSourceId(null)
       setShowCardForm(false)
-      onToast('闪卡已创建', 'success')
+      onToast('闪卡已创建并进入 SM-2 复习队列', 'success')
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '创建闪卡失败', 'error')
@@ -348,6 +498,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     try {
       const updated = await api.reviewFlashcard(id, quality)
       setCardFlipped(false)
+      setFeynmanDraft('')
       onToast(`已记录，${updated.interval_days} 天后再次复习`, 'success')
       await loadFlashcards()
     } catch (err) {
@@ -362,6 +513,65 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
       onToast('闪卡已删除', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error')
+    }
+  }
+
+  const currentCard = cards[cardIndex] || null
+
+  // Keyboard-driven rapid flashcard review (Space to flip, 1/2/3/4 to rate)
+  useEffect(() => {
+    if (!isActive || tab !== 'flashcards' || showCardForm || !currentCard) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+      if (e.code === 'Space') {
+        e.preventDefault()
+        setCardFlipped((v) => !v)
+        return
+      }
+      if (!cardFlipped) return
+      const keyMap: Record<string, number> = { '1': 1, '2': 3, '3': 4, '4': 5 }
+      if (keyMap[e.key] !== undefined) {
+        e.preventDefault()
+        void handleReviewCard(currentCard.id, keyMap[e.key])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, tab, showCardForm, currentCard, cardFlipped])
+
+  const feynmanEval = useMemo(() => {
+    if (!cardFlipped || !currentCard || !feynmanDraft.trim()) return null
+    return evaluateFeynmanRecall(feynmanDraft, currentCard.back)
+  }, [cardFlipped, currentCard, feynmanDraft])
+
+  // Knowledge StarMap data
+  const starMap = useMemo(
+    () => buildKnowledgeStarMap(notes, files, allCardsForMap, wrongs),
+    [notes, files, allCardsForMap, wrongs]
+  )
+  const selectedStar: StarMapNode | null = useMemo(() => {
+    if (starMap.nodes.length === 0) return null
+    return starMap.nodes.find((n) => n.id === selectedStarId) || starMap.nodes[0]
+  }, [starMap.nodes, selectedStarId])
+
+  async function handleGenerateDiaryDraft() {
+    setSummarizingDiary(true)
+    try {
+      const stats = await api.getTimerStats('week').catch(() => null)
+      const draft = buildDailyDiaryDraft({
+        todayFocusMin: Math.floor((stats?.today_duration_sec || 0) / 60),
+        streak: stats?.streak || 0,
+        noteCount: notes.length,
+        dueCards: dueCount,
+        unmasteredWrongs: wrongs.filter((w) => w.review_status !== 'mastered').length,
+        companion: activeCompanion,
+      })
+      setDiaryContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${draft}` : draft))
+      onToast(`已汇总今日学习战果，并附带 ${activeCompanion.name} 的批注`, 'success')
+    } finally {
+      setSummarizingDiary(false)
     }
   }
 
@@ -381,14 +591,28 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
-  const currentCard = cards[cardIndex] || null
-
   return (
-    <div className="page-full">
+    <div className="page-full" onMouseDown={() => setSelPop(null)}>
+      {/* 划词悬浮工具条：选中即出卡 / 选中即问当前学伴 */}
+      {selPop && (
+        <div
+          className="brain-selection-pop"
+          style={{ left: selPop.x, top: selPop.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button className="btn btn-primary btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionToCard}>
+            <Layers size={12} /> 选中生成闪卡
+          </button>
+          <button className="btn btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionAskCompanion}>
+            <Sparkles size={12} color={activeCompanion.accent} /> 让 {activeCompanion.name} 讲透
+          </button>
+        </div>
+      )}
+
       <div className="page-header">
         <div>
           <h1 className="page-title">学习智脑</h1>
-          <p className="page-desc">整理笔记、管理资料、随时问答与闪卡复习</p>
+          <p className="page-desc">划词即出闪卡 · 学伴陪读资料 · 知识星图全景复盘</p>
         </div>
         <div className="tabs" data-tour="brain-tabs">
           <button className={`tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
@@ -398,10 +622,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             <FileText size={13} /> 资料库 ({files.length})
           </button>
           <button className={`tab ${tab === 'rag' ? 'active' : ''}`} onClick={() => setTab('rag')}>
-            <MessageSquare size={13} /> 资料问答
+            <MessageSquare size={13} /> 学伴陪读
           </button>
           <button className={`tab ${tab === 'flashcards' ? 'active' : ''}`} onClick={() => setTab('flashcards')}>
             <Layers size={13} /> 闪卡 {dueCount > 0 ? `(${dueCount})` : ''}
+          </button>
+          <button className={`tab ${tab === 'starmap' ? 'active' : ''}`} onClick={() => setTab('starmap')}>
+            <Sparkles size={13} /> 知识星图
           </button>
           <button className={`tab ${tab === 'diaries' ? 'active' : ''}`} onClick={() => setTab('diaries')}>
             <Calendar size={13} /> 日记
@@ -409,10 +636,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         </div>
       </div>
 
-      {/* TAB 1: Notion / Obsidian 风格笔记工坊 */}
+      {/* TAB 1: Notion / Obsidian 风格笔记工坊（支持划词出卡/问学伴） */}
       {tab === 'notes' && (
         <div style={{ display: 'grid', gridTemplateColumns: '256px 1fr', gap: 16, flex: 1, minHeight: 0 }}>
-          {/* 左侧笔记目录 */}
           <div className="card col" style={{ minHeight: 0, padding: 14, gap: 10 }}>
             <div className="row" style={{ gap: 6 }}>
               <input
@@ -474,7 +700,6 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             </div>
           </div>
 
-          {/* 右侧沉浸工作台（支持编辑 / 分栏 / 预览三模式） */}
           <div className="card col" style={{ minHeight: 0, padding: '16px 22px 14px', gap: 10 }}>
             <div className="between" style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: 10 }}>
               <input
@@ -507,7 +732,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             <input
               className="input"
               style={{ padding: '6px 10px', fontSize: 12.5, background: 'transparent', borderColor: 'var(--border-subtle)' }}
-              placeholder="自由标签（逗号或空格分隔，例如：高数 泰勒公式 易错点）"
+              placeholder="自由标签（逗号或空格分隔，例如：编程 二分查找 易错点）"
               value={noteTagsInput}
               onChange={(e) => {
                 setNoteTagsInput(e.target.value)
@@ -537,7 +762,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     borderColor: 'var(--border-subtle)',
                     padding: 16,
                   }}
-                  placeholder="开始记录想法、知识点或数学公式…"
+                  placeholder="开始记录想法、知识点、代码片段或数学公式…（在右侧预览区划词可一键生成闪卡或问学伴）"
                   value={noteContent}
                   onChange={(e) => {
                     setNoteContent(e.target.value)
@@ -556,27 +781,35 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     background: 'var(--bg-card-subtle)',
                     border: '1px solid var(--border-subtle)',
                   }}
+                  onMouseUp={(e) =>
+                    captureTextSelection(e, {
+                      sourceType: 'note',
+                      sourceId: activeNote?.id ?? null,
+                      sourceTitle: noteTitle || '当前笔记',
+                      subjectTag: (activeNote?.tags?.[0] || '编程'),
+                    })
+                  }
                 >
                   {noteContent.trim() ? (
                     <MarkdownView content={noteContent} />
                   ) : (
-                    <div className="empty-state">在这里实时预览排版效果</div>
+                    <div className="empty-state">在这里实时预览排版；鼠标划词即可生成闪卡或问学伴</div>
                   )}
                 </div>
               )}
             </div>
 
             <div className="between" style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingTop: 4 }}>
-              <span>{noteContent.length} 字 · Ctrl+S 保存</span>
+              <span>{noteContent.length} 字 · Ctrl+S 保存 · 预览区划词可一键生成闪卡</span>
               <span>{activeNote ? (noteDirty ? '有未保存修改' : '已保存') : '新笔记'}</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: 资料库 */}
+      {/* TAB 2: 资料库（支持切片划词出卡 + 引用高亮定位） */}
       {tab === 'files' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 18, flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col" style={{ minHeight: 0 }}>
             <div className="between">
               <div className="row">
@@ -609,7 +842,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
               <div style={{ fontWeight: 600, marginTop: 6 }}>
                 {uploading ? '正在上传整理…' : '拖入或点击上传学习资料'}
               </div>
-              <div className="muted">支持 PDF、Word、TXT 和图片，上传后可直接提问</div>
+              <div className="muted">支持 PDF、Word、TXT 和图片，上传后可直接划词出卡或让学伴陪读</div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -622,7 +855,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
             <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 8 }}>
               {files.length === 0 ? (
-                <div className="empty-state">暂无资料，把考研讲义或真题 PDF 拖进来吧</div>
+                <div className="empty-state">暂无资料，把技术讲义、教材或真题 PDF 拖进来吧</div>
               ) : (
                 files.map((f) => (
                   <div
@@ -675,32 +908,80 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
           <div className="card col" style={{ minHeight: 0 }}>
             <div className="card-title">
-              <span>内容预览</span>
+              <span>内容预览（划词可一键出卡 / 问学伴）</span>
               {selectedFile && <span className="badge badge-gold">{selectedFile.chunks?.length || 0} 段</span>}
             </div>
             {!selectedFile ? (
-              <div className="empty-state">选择左侧资料查看摘要与正文</div>
+              <div className="empty-state">选择左侧资料查看摘要与正文段落</div>
             ) : (
-              <div className="col" style={{ flex: 1, overflowY: 'auto' }}>
+              <div
+                className="col"
+                style={{ flex: 1, overflowY: 'auto' }}
+                onMouseUp={(e) =>
+                  captureTextSelection(e, {
+                    sourceType: 'file',
+                    sourceId: selectedFile.id,
+                    sourceTitle: selectedFile.title,
+                    subjectTag: selectedFile.subject_tag || '编程',
+                  })
+                }
+              >
                 <div className="card-subtle">
                   <strong>{selectedFile.title}</strong>
                   <div className="muted" style={{ marginTop: 4 }}>{selectedFile.summary}</div>
                 </div>
-                {(selectedFile.chunks || []).map((c) => (
-                  <div key={c.seq} className="card-subtle" style={{ fontSize: 13 }}>
-                    <div className="muted" style={{ marginBottom: 4 }}>第 {c.seq + 1} 段</div>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
-                  </div>
-                ))}
+                {(selectedFile.chunks || []).map((c) => {
+                  const isHl = highlightChunkSeq === c.seq
+                  return (
+                    <div
+                      key={c.seq}
+                      id={`brain-chunk-${selectedFile.id}-${c.seq}`}
+                      className="card-subtle"
+                      style={{
+                        fontSize: 13,
+                        borderColor: isHl ? 'var(--accent)' : undefined,
+                        background: isHl ? 'var(--accent-soft)' : undefined,
+                      }}
+                    >
+                      <div className="between" style={{ marginBottom: 4 }}>
+                        <span className="muted">第 {c.seq + 1} 段</span>
+                        {isHl && <span className="badge badge-gold">引用命中</span>}
+                      </div>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* TAB 3: 引用流式 RAG 问答 */}
+      {/* TAB 3: 学伴陪读资料问答（带引用一键定位原文） */}
       {tab === 'rag' && (
         <div className="card col" style={{ flex: 1, minHeight: 0 }}>
+          <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div className="row" style={{ gap: 10 }}>
+              <img
+                src={activeCompanion.img}
+                alt={activeCompanion.name}
+                style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover', objectPosition: 'center 15%', border: `1.5px solid ${activeCompanion.accent}` }}
+              />
+              <div>
+                <strong style={{ fontSize: 13.5 }}>{activeCompanion.name} 陪读模式</strong>
+                <div className="muted" style={{ fontSize: 11.5 }}>严格基于你的资料与笔记回答，点右侧出处可直达原文段落</div>
+              </div>
+            </div>
+            <label className="row" style={{ cursor: 'pointer', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={companionVoice}
+                onChange={(e) => setCompanionVoice(e.target.checked)}
+              />
+              使用 {activeCompanion.name} 人设口吻讲解
+            </label>
+          </div>
+
           <div className="row">
             <select
               className="select"
@@ -714,7 +995,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             </select>
             <input
               className="input"
-              placeholder="针对你的资料和笔记提问…"
+              placeholder={`向 ${activeCompanion.name} 提问你的资料与笔记…`}
               value={ragQuestion}
               onChange={(e) => setRagQuestion(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleRagAsk()}
@@ -730,7 +1011,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 330px', gap: 18, flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 18, flex: 1, minHeight: 0 }}>
             <div className="card-subtle" style={{ overflowY: 'auto', padding: 20 }}>
               {ragAnswer ? (
                 <MarkdownView content={ragAnswer} />
@@ -738,27 +1019,40 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 <div className="empty-state">
                   <MessageSquare size={26} color="var(--accent)" />
                   <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
-                    向你的私人知识库发问
+                    让 {activeCompanion.name} 陪你翻资料
                   </div>
-                  <div className="muted">我会结合你上传的资料与笔记为你解答，并标注原文出处</div>
+                  <div className="muted">结合你上传的资料与笔记精准解答，并支持点击右侧引用直达原文</div>
                 </div>
               )}
             </div>
 
             <div className="col" style={{ overflowY: 'auto' }}>
-              <strong style={{ fontSize: 13.5 }}>参考出处（{ragCitations.length}）</strong>
+              <strong style={{ fontSize: 13.5 }}>参考出处（{ragCitations.length} · 点击定位原文）</strong>
               {ragCitations.length === 0 ? (
-                <div className="muted">回答生成后将在此展示命中的原文出处</div>
+                <div className="muted">回答生成后将在此展示命中的原文片段</div>
               ) : (
                 ragCitations.map((c, idx) => (
-                  <div key={`${c.source_type}-${c.source_id}-${c.seq}-${idx}`} className="card-subtle" style={{ fontSize: 12.5 }}>
-                    <div className="row" style={{ marginBottom: 5 }}>
-                      <span className="badge badge-gold">{c.source_type === 'file' ? '资料' : '笔记'}</span>
-                      <strong>{c.title}</strong>
-                      <span className="muted">#{c.seq}</span>
+                  <button
+                    key={`${c.source_type}-${c.source_id}-${c.seq}-${idx}`}
+                    type="button"
+                    className="card-subtle"
+                    style={{
+                      fontSize: 12.5,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      width: '100%',
+                    }}
+                    onClick={() => void handleJumpToCitation(c)}
+                  >
+                    <div className="between" style={{ marginBottom: 5 }}>
+                      <div className="row" style={{ gap: 6 }}>
+                        <span className="badge badge-gold">[{idx + 1}] {c.source_type === 'file' ? '资料' : '笔记'}</span>
+                        <strong>{c.title}</strong>
+                      </div>
+                      <span className="muted" style={{ fontSize: 11 }}>直达 →</span>
                     </div>
-                    <div style={{ color: 'var(--text-secondary)' }}>{c.snippet}</div>
-                  </div>
+                    <div style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>{c.snippet}</div>
+                  </button>
                 ))
               )}
             </div>
@@ -766,20 +1060,29 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         </div>
       )}
 
-      {/* TAB 4: SM-2 实体闪卡舞台 */}
+      {/* TAB 4: SM-2 闪卡舞台（键盘极速刷卡 + 费曼主动复述） */}
       {tab === 'flashcards' && (
         <div className="card col" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-          <div className="between">
-            <div className="row">
+          <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div className="row" style={{ gap: 12 }}>
               <span className="badge badge-gold">到期复习 {dueCount} 张</span>
               <label className="row" style={{ cursor: 'pointer', fontSize: 13, color: 'var(--text-secondary)' }}>
                 <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
                 仅看到期卡片
               </label>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 13, color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={showFeynmanBox} onChange={(e) => setShowFeynmanBox(e.target.checked)} />
+                费曼复述模式
+              </label>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowCardForm((v) => !v)}>
-              <Plus size={14} /> {showCardForm ? '收起新建' : '新建闪卡'}
-            </button>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="muted row" style={{ fontSize: 11.5, gap: 4 }}>
+                <Keyboard size={13} /> Space 翻面 · 1/2/3/4 极速评分
+              </span>
+              <button className="btn btn-primary btn-sm" onClick={() => setShowCardForm((v) => !v)}>
+                <Plus size={14} /> {showCardForm ? '收起新建' : '新建闪卡'}
+              </button>
+            </div>
           </div>
 
           {showCardForm && (
@@ -817,10 +1120,10 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
               <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)' }}>
                 {dueOnly ? '今天到期的闪卡已经全部复习完毕' : '还没有创建复习闪卡'}
               </div>
-              <div className="muted">点击右上角「新建闪卡」或取消勾选「仅看到期卡片」浏览全部</div>
+              <div className="muted">可在笔记/资料里划词一键生成，或点右上角「新建闪卡」</div>
             </div>
           ) : (
-            <div className="col" style={{ alignItems: 'center', justifyContent: 'center', flex: 1, gap: 18, padding: '10px 0' }}>
+            <div className="col" style={{ alignItems: 'center', justifyContent: 'center', flex: 1, gap: 14, padding: '6px 0' }}>
               <div className="muted">
                 第 {cardIndex + 1} / {cards.length} 张 · 下次间隔 {currentCard.interval_days} 天
               </div>
@@ -830,11 +1133,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                   <div className="between">
                     <span className="badge badge-gold">{currentCard.subject_tag}</span>
                     <span className="row muted" style={{ fontSize: 12 }}>
-                      <RotateCw size={12} /> {cardFlipped ? '答案面（点击翻回）' : '问题面（点击翻转看答案）'}
+                      <RotateCw size={12} /> {cardFlipped ? '答案面（Space 翻回）' : '问题面（Space 翻转看答案）'}
                     </span>
                   </div>
 
-                  <div style={{ margin: '22px 0', fontSize: 16 }}>
+                  <div style={{ margin: '20px 0', fontSize: 16 }}>
                     <MarkdownView content={cardFlipped ? currentCard.back : currentCard.front} />
                   </div>
 
@@ -854,32 +1157,76 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 </div>
               </div>
 
+              {showFeynmanBox && !cardFlipped && (
+                <div className="card-subtle col" style={{ maxWidth: 640, width: '100%', gap: 8 }}>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    费曼复述：不看背面，先用自己的话敲出核心要点（翻面后自动核对遗漏关键词）
+                  </div>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 68 }}
+                    placeholder="用自己的话讲给学伴听…"
+                    value={feynmanDraft}
+                    onChange={(e) => setFeynmanDraft(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {feynmanEval && (
+                <div
+                  className="card-subtle col"
+                  style={{
+                    maxWidth: 640,
+                    width: '100%',
+                    gap: 6,
+                    borderColor: activeCompanion.accent,
+                    background: 'var(--accent-soft)',
+                  }}
+                >
+                  <div className="between">
+                    <strong style={{ fontSize: 13 }}>
+                      {activeCompanion.name} 的费曼验收：关键词覆盖 {feynmanEval.coveragePct}%
+                    </strong>
+                    <span className="badge badge-gold">建议评分：{feynmanEval.suggestedQuality}</span>
+                  </div>
+                  <div style={{ fontSize: 12.5 }}>{feynmanEval.verdict}</div>
+                  {feynmanEval.missedKeywords.length > 0 && (
+                    <div className="chips" style={{ gap: 5 }}>
+                      <span className="muted" style={{ fontSize: 11.5 }}>漏提要点：</span>
+                      {feynmanEval.missedKeywords.map((kw) => (
+                        <span key={kw} className="badge badge-warning" style={{ fontSize: 11 }}>{kw}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {cardFlipped ? (
                 <div className="row" style={{ gap: 10 }}>
                   {[
-                    { q: 1, label: '1 · 忘了', cls: 'btn-danger' },
-                    { q: 3, label: '3 · 吃力', cls: '' },
-                    { q: 4, label: '4 · 记得', cls: 'btn-teal' },
-                    { q: 5, label: '5 · 秒答', cls: 'btn-primary' },
+                    { keyHint: '1', q: 1, label: '忘了', cls: 'btn-danger' },
+                    { keyHint: '2', q: 3, label: '吃力', cls: '' },
+                    { keyHint: '3', q: 4, label: '记得', cls: 'btn-teal' },
+                    { keyHint: '4', q: 5, label: '秒答', cls: 'btn-primary' },
                   ].map((opt) => (
                     <button
                       key={opt.q}
                       className={`btn ${opt.cls}`}
                       onClick={() => void handleReviewCard(currentCard.id, opt.q)}
                     >
-                      {opt.label}
+                      [{opt.keyHint}] {opt.label}
                     </button>
                   ))}
                 </div>
               ) : (
                 <div className="row">
-                  <button className="btn btn-sm" disabled={cardIndex <= 0} onClick={() => { setCardIndex((i) => i - 1); setCardFlipped(false) }}>
+                  <button className="btn btn-sm" disabled={cardIndex <= 0} onClick={() => { setCardIndex((i) => i - 1); setCardFlipped(false); setFeynmanDraft('') }}>
                     上一张
                   </button>
                   <button className="btn btn-primary" onClick={() => setCardFlipped(true)}>
-                    翻转查看答案
+                    翻转查看答案（Space）
                   </button>
-                  <button className="btn btn-sm" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setCardFlipped(false) }}>
+                  <button className="btn btn-sm" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setCardFlipped(false); setFeynmanDraft('') }}>
                     下一张
                   </button>
                 </div>
@@ -889,11 +1236,236 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         </div>
       )}
 
-      {/* TAB 5: 学习日记 */}
+      {/* TAB 5: 星页知识星图（笔记 × 资料 × 闪卡 × 错题全景联动） */}
+      {tab === 'starmap' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 18, flex: 1, minHeight: 0 }}>
+          <div className="card col" style={{ minHeight: 0, padding: 14, gap: 10 }}>
+            <div className="between">
+              <div>
+                <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 16 }}>星页 · 知识星图</strong>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  星点大小=沉淀体量 · 琥珀脉动环=有待复习闪卡或错题 · 点击任意星点查看详情
+                </div>
+              </div>
+              <span className="badge badge-gold">{starMap.nodes.length} 个知识星域</span>
+            </div>
+
+            {starMap.nodes.length === 0 ? (
+              <div className="empty-state" style={{ flex: 1 }}>
+                <Sparkles size={28} color="var(--accent)" />
+                <div>星图等待点亮</div>
+                <div className="muted">写第一篇笔记、上传一份资料或收入一道错题，你的专属知识星图就会亮起</div>
+              </div>
+            ) : (
+              <div className="starmap-canvas">
+                <svg viewBox="0 0 800 440" style={{ width: '100%', height: '100%', display: 'block' }}>
+                  <defs>
+                    <radialGradient id="starmap-bg" cx="50%" cy="50%" r="65%">
+                      <stop offset="0%" stopColor="#1b2438" />
+                      <stop offset="100%" stopColor="#0c101b" />
+                    </radialGradient>
+                    <filter id="star-glow">
+                      <feGaussianBlur stdDeviation="4" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                  <rect width="800" height="440" rx="14" fill="url(#starmap-bg)" />
+
+                  {/* 背景微弱星轨 */}
+                  <ellipse cx="400" cy="220" rx="235" ry="142" fill="none" stroke="rgba(230,184,115,0.1)" strokeDasharray="4 6" />
+                  <ellipse cx="400" cy="220" rx="325" ry="178" fill="none" stroke="rgba(148,184,230,0.08)" strokeDasharray="3 8" />
+
+                  {/* 关联星轨连线 */}
+                  {starMap.edges.map((e, i) => {
+                    const a = starMap.nodes.find((n) => n.id === e.from)
+                    const b = starMap.nodes.find((n) => n.id === e.to)
+                    if (!a || !b) return null
+                    return (
+                      <line
+                        key={`${e.from}-${e.to}-${i}`}
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        stroke="rgba(230, 184, 115, 0.24)"
+                        strokeWidth={1 + e.strength * 0.4}
+                      />
+                    )
+                  })}
+
+                  {/* 星点节点 */}
+                  {starMap.nodes.map((node) => {
+                    const isSelected = selectedStar?.id === node.id
+                    const color = node.needsAttention
+                      ? '#e8a85c'
+                      : node.mastery >= 0.75
+                        ? '#5ec2b7'
+                        : '#84a5f0'
+                    return (
+                      <g
+                        key={node.id}
+                        transform={`translate(${node.x}, ${node.y})`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setSelectedStarId(node.id)}
+                      >
+                        {node.needsAttention && (
+                          <circle
+                            r={node.radius + 8}
+                            fill="none"
+                            stroke="rgba(232, 168, 92, 0.45)"
+                            strokeWidth="1.5"
+                            className="starmap-pulse"
+                          />
+                        )}
+                        {isSelected && (
+                          <circle
+                            r={node.radius + 5}
+                            fill="none"
+                            stroke="#fff3da"
+                            strokeWidth="2"
+                          />
+                        )}
+                        <circle
+                          r={node.radius}
+                          fill={color}
+                          fillOpacity={0.22}
+                          stroke={color}
+                          strokeWidth={2}
+                          filter="url(#star-glow)"
+                        />
+                        <circle r={4} fill={color} />
+                        <text
+                          y={node.radius + 17}
+                          textAnchor="middle"
+                          fill="#f3ede2"
+                          fontSize="13"
+                          fontWeight={isSelected ? '700' : '500'}
+                        >
+                          {node.label}
+                        </text>
+                        <text
+                          y={node.radius + 31}
+                          textAnchor="middle"
+                          fill="rgba(243,237,226,0.58)"
+                          fontSize="10.5"
+                        >
+                          掌握 {Math.round(node.mastery * 100)}%
+                        </text>
+                      </g>
+                    )
+                  })}
+                </svg>
+              </div>
+            )}
+          </div>
+
+          <div className="card col" style={{ minHeight: 0, overflowY: 'auto' }}>
+            <div className="card-title">
+              <span>{selectedStar ? `星域 · ${selectedStar.label}` : '星域详情'}</span>
+              {selectedStar && (
+                <span className={`badge ${selectedStar.needsAttention ? 'badge-warning' : 'badge-success'}`}>
+                  掌握度 {Math.round(selectedStar.mastery * 100)}%
+                </span>
+              )}
+            </div>
+            {!selectedStar ? (
+              <div className="empty-state">点击左侧星图节点查看联动内容</div>
+            ) : (
+              <div className="col" style={{ gap: 10 }}>
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <div className="card-subtle" style={{ padding: '8px 10px' }}>
+                    <div className="muted" style={{ fontSize: 11 }}>笔记 / 资料</div>
+                    <strong>{selectedStar.counts.notes} 篇 / {selectedStar.counts.files} 份</strong>
+                  </div>
+                  <div className="card-subtle" style={{ padding: '8px 10px' }}>
+                    <div className="muted" style={{ fontSize: 11 }}>到期闪卡 / 待攻错题</div>
+                    <strong style={{ color: selectedStar.needsAttention ? 'var(--warning)' : 'var(--teal)' }}>
+                      {selectedStar.counts.dueCards} 张 / {selectedStar.counts.wrongs} 道
+                    </strong>
+                  </div>
+                </div>
+
+                {selectedStar.noteIds.length > 0 && (
+                  <div className="col" style={{ gap: 6 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>关联笔记</div>
+                    {notes
+                      .filter((n) => selectedStar.noteIds.includes(n.id))
+                      .map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          className="card-subtle between"
+                          style={{ cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                          onClick={() => {
+                            setTab('notes')
+                            void handleSelectNote(n.id)
+                          }}
+                        >
+                          <strong style={{ fontSize: 12.5 }}>{n.title}</strong>
+                          <span className="muted" style={{ fontSize: 11 }}>打开 →</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                {selectedStar.fileIds.length > 0 && (
+                  <div className="col" style={{ gap: 6 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>关联资料</div>
+                    {files
+                      .filter((f) => selectedStar.fileIds.includes(f.id))
+                      .map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          className="card-subtle between"
+                          style={{ cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                          onClick={() => {
+                            setTab('files')
+                            void handleOpenFile(f.id)
+                          }}
+                        >
+                          <strong style={{ fontSize: 12.5 }}>{f.title}</strong>
+                          <span className="muted" style={{ fontSize: 11 }}>查看 →</span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                {selectedStar.counts.dueCards > 0 && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      setDueOnly(true)
+                      setTab('flashcards')
+                    }}
+                  >
+                    <Layers size={13} /> 立刻复习这 {selectedStar.counts.dueCards} 张到期闪卡
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: 学习日记（一键汇总今日战果 + 学伴批注） */}
       {tab === 'diaries' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '390px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col">
-            <div className="card-title">写一篇今日复盘</div>
+            <div className="between">
+              <strong style={{ fontSize: 15 }}>写一篇今日复盘</strong>
+              <button
+                className="btn btn-sm"
+                disabled={summarizingDiary}
+                onClick={() => void handleGenerateDiaryDraft()}
+              >
+                <Sparkles size={13} color="var(--accent)" />
+                {summarizingDiary ? '汇总中…' : '一键汇总今日战果'}
+              </button>
+            </div>
             <div className="row">
               <input type="date" className="input" value={diaryDate} onChange={(e) => setDiaryDate(e.target.value)} />
               <input
@@ -907,7 +1479,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             <textarea
               className="textarea"
               style={{ flex: 1, minHeight: 180 }}
-              placeholder="记下今天攻克的知识点、心得或明天最重要的 3 件事…"
+              placeholder="点击上方「一键汇总今日战果」自动拉取今日专注与知识库进度，再补两句心得…"
               value={diaryContent}
               onChange={(e) => setDiaryContent(e.target.value)}
             />
@@ -928,7 +1500,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                       <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 15 }}>{d.entry_date}</strong>
                       {d.mood && <span className="badge badge-gold">{d.mood}</span>}
                     </div>
-                    <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)' }}>{d.content}</div>
+                    <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)', lineHeight: 1.65 }}>
+                      {d.content}
+                    </div>
                   </div>
                 ))
               )}

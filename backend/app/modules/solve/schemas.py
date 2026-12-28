@@ -36,7 +36,22 @@ class SolveDetailQuerySchema(BaseSchema):
 class SessionListSchema(BaseSchema):
     """GET /solve/sessions（SLV-06）：科目 + 分页。"""
     subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
-    page = fields.Integer(load_default=1, validate=validate.Range(min=1))
+    page = fields.Integer(load_default=1, validate=validate.Range(min=1, max=10_000))
+    page_size = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+
+    @pre_load
+    def clean_empty(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        val = data.get("subject_tag")
+        if isinstance(val, str):
+            val = val.strip()
+            data["subject_tag"] = val or None
+        return data
 
 class WrongCreateSchema(BaseSchema):
     """POST /solve/wrongs（SLV-04）：session_id 必填，错因可选。"""
@@ -79,12 +94,32 @@ class WrongDeleteQuerySchema(BaseSchema):
     """DELETE /solve/wrongs/{id}（SLV-05）：无入参（二次确认由前端做）。"""
 
 class HintSchema(BaseSchema):
-    """POST /solve/hints（SLV-07）：引导式分步求解。"""
-    session_id = fields.Integer(required=True, validate=validate.Range(min=1))
-    step = fields.Integer(required=True, validate=validate.Range(min=1, max=3))
-    stuck_point = fields.String(validate=validate.Length(max=200))
+    """POST /solve/hints（SLV-07）：苏格拉底引导式分步提示（支持传 session_id 或直接传 question_text）。"""
+    session_id = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=1, max=MAX_INT64))
+    question_text = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=2000))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    step = fields.Integer(load_default=1, validate=validate.Range(min=1, max=3))
+    stuck_point = fields.String(load_default="", allow_none=True, validate=validate.Length(max=300))
+    companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=200))
+
+    @pre_load
+    def strip_inputs(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            for key in ("question_text", "stuck_point", "companion_name", "companion_style"):
+                if isinstance(data.get(key), str):
+                    val = data[key].strip()
+                    data[key] = val if val else ("" if key == "stuck_point" else None)
+        return data
+
+    @validates_schema
+    def require_session_or_question(self, data, **kwargs):
+        if not data.get("session_id") and not data.get("question_text"):
+            raise ValidationError("session_id 或 question_text 至少提供一项", "question_text")
+
 
 class VariantSchema(BaseSchema):
-    """POST /solve/variants（SLV-08）：变式题推荐（V0.5）。"""
-    wrong_id = fields.Integer(required=True, validate=validate.Range(min=1))
-    count = fields.Integer(load_default=3, validate=validate.Range(min=1, max=5))
+    """POST /solve/variants（SLV-08）：基于错题生成同考点变式验收题。"""
+    wrong_id = fields.Integer(required=True, validate=validate.Range(min=1, max=MAX_INT64))
+    count = fields.Integer(load_default=2, validate=validate.Range(min=1, max=5))
