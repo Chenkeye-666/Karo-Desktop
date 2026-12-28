@@ -127,7 +127,7 @@ export function TimerPage({
   const [busy, setBusy] = useState(false)
   const autoSettledIdRef = useRef<number | null>(null)
 
-  // Focus Study Room Studio State (DeskSill-grade experience)
+  // Focus Study Room Studio State
   const [sceneDrawerOpen, setSceneDrawerOpen] = useState(false)
   const [audioDrawerOpen, setAudioDrawerOpen] = useState(false)
   const [customWallpapers, setCustomWallpapers] = useState<CustomWallpaper[]>([])
@@ -752,7 +752,7 @@ export function TimerPage({
           </div>
         </div>
 
-        {/* 左下角液态磨砂玻璃倒计时 HUD（致敬 DeskSill 实拍构图） */}
+        {/* 左下角液态磨砂玻璃倒计时 HUD */}
         <div className="immersive-hud">
           <div className="between" style={{ marginBottom: 6 }}>
             <div className="row" style={{ gap: 7, fontSize: 12.5, opacity: 0.9 }}>

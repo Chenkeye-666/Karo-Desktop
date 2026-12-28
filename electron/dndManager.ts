@@ -1,6 +1,6 @@
 /**
  * Windows Core Audio / WASAPI 进程级专注勿扰管理器。
- * 参考 MIT 开源项目 DeskSill 的 WASAPI Worker 实现，静音微信/QQ/飞书/浏览器与系统提示音，
+ * 通过常驻 PowerShell + 内联 C# WASAPI Worker 静音微信/QQ/飞书/浏览器与系统提示音，
  * 绝不静音 Karo Desktop 自身播放的轻音乐与自然白噪音；退出或异常崩溃重启自动恢复音量。
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
