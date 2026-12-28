@@ -49,7 +49,11 @@ import type {
   TwinProfile,
   TwinQuickScene,
 } from '../types/api'
-import { type CompanionMotionState, hasAnyMotionVideo } from '../utils/companionMotion'
+import {
+  type CompanionMotionState,
+  hasAnyMotionVideo,
+  resolvePreviewDurationMs,
+} from '../utils/companionMotion'
 
 interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
@@ -295,9 +299,10 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       return
     }
     setPreviewStateOverride(state)
+    const previewMs = resolvePreviewDurationMs(activeMediaSlots?.[state]?.durationMs)
     previewTimerRef.current = setTimeout(() => {
       setPreviewStateOverride(null)
-    }, 5500)
+    }, previewMs)
   }
 
   function handleSaveCallName(nextName: string) {

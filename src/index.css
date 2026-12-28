@@ -2267,13 +2267,22 @@ input[type='range'] {
   object-fit: cover;
   object-position: center 12%;
   display: block;
+  z-index: 0;
   opacity: 0;
-  transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: none;
   pointer-events: none;
 }
 
-.companion-stage-layer.visible {
+.companion-stage-layer.outgoing {
+  z-index: 1;
   opacity: 1;
+  transition: none;
+}
+
+.companion-stage-layer.visible {
+  z-index: 2;
+  opacity: 1;
+  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .motion-slot-thumb {

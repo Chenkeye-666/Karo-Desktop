@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanionMediaSlots } from '../../electron/media'
-import { clampPlaybackRate, hasAnyMotionVideo, resolveCompanionMotion } from '../utils/companionMotion'
+import {
+  clampPlaybackRate,
+  hasAnyMotionVideo,
+  resolveCompanionMotion,
+  resolveGifOneShotTimeoutMs,
+  resolvePreviewDurationMs,
+} from '../utils/companionMotion'
 
 const makeSlot = (name: string, kind: 'video' | 'image' = 'video') => ({
   url: `karo-media://companions/${name}`,
@@ -102,5 +108,14 @@ describe('L2 companion motion state resolution', () => {
       loop: false,
       durationMs: 2400,
     })
+  })
+
+  it('computes exact GIF one-shot timeout and integer-loop preview durations', () => {
+    expect(resolveGifOneShotTimeoutMs(3000)).toBe(2880)
+    expect(resolveGifOneShotTimeoutMs(null)).toBe(3380)
+    expect(resolveGifOneShotTimeoutMs(400)).toBe(320)
+    expect(resolvePreviewDurationMs(3000)).toBe(6000)
+    expect(resolvePreviewDurationMs(5000)).toBe(5000)
+    expect(resolvePreviewDurationMs(undefined)).toBe(5500)
   })
 })

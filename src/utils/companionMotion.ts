@@ -173,3 +173,30 @@ export function hasAnyMotionVideo(slots: CompanionMediaSlots | undefined): boole
   if (!slots) return false
   return Boolean(slots.idle || slots.thinking || slots.poke || slots.happy)
 }
+
+/**
+ * 计算单次 GIF（如 poke）自动回切的精准毫秒数：
+ * 在完整播完最后一帧前留出约 120ms 提前触发 A/B 交叉淡出，既保证全部帧播放完整，
+ * 又避免 GIF 无限循环头在淡出期间重新播进第二轮。
+ */
+export function resolveGifOneShotTimeoutMs(
+  durationMs: number | null | undefined,
+  crossfadeLeadMs = 120
+): number {
+  const base = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+    ? durationMs
+    : 3500
+  const safeLead = Math.max(0, Math.min(crossfadeLeadMs, Math.floor(base * 0.2)))
+  return Math.max(200, base - safeLead)
+}
+
+/**
+ * 工作台预览 thinking/happy 时的持续时长：
+ * 若为带精确帧时长的 GIF，按整数轮（<4.5s 播 2 轮，否则 1 轮）计算，避免半轮拦腰截断。
+ */
+export function resolvePreviewDurationMs(durationMs: number | null | undefined): number {
+  if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0) {
+    return durationMs < 4500 ? durationMs * 2 : durationMs
+  }
+  return 5500
+}
