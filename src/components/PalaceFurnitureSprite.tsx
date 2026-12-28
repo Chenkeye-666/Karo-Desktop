@@ -118,8 +118,8 @@ export function PalaceFurnitureSprite({
 
     switch (item.item_type) {
       case 'bookshelf': {
-        // 2.5D 立体三层胡桃木书架：靠左墙朝右下 (flipX = -1)，否则朝左下
-        const flip = wallSide === 'left-wall' ? -1 : 1
+        // 2.5D 立体三层胡桃木书架：原始几何正面向右下（贴左墙），贴右墙时水平翻转朝左下
+        const flip = wallSide === 'right-wall' ? -1 : 1
         // 将柜内最多 12 本真书分配到 3 层（每层 4 本），实时渲染彩色精装书脊！
         const renderTierBooks = (tierIdx: number, baseY: number) => {
           const tierBooks = books.slice(tierIdx * 4, tierIdx * 4 + 4)
@@ -240,8 +240,8 @@ export function PalaceFurnitureSprite({
       }
 
       case 'desk': {
-        // 2.5D 立体实木书桌 + 桌面上摊开的真书与茶杯
-        const flip = wallSide === 'left-wall' ? -1 : 1
+        // 2.5D 立体实木书桌 + 桌面上摊开的真书与茶杯：贴左墙朝右下，贴右墙翻转朝左下
+        const flip = wallSide === 'right-wall' ? -1 : 1
         return (
           <g transform={`scale(${flip}, 1)`}>
             <polygon points="0,16 32,0 0,-16 -32,0" fill="rgba(0,0,0,0.34)" />
@@ -302,28 +302,29 @@ export function PalaceFurnitureSprite({
       }
 
       case 'frame': {
-        // 靠墙时自动沿墙面 30° 挂在墙上；放地板中央则自动立在木质画架上！
+        // 靠墙时沿对应墙面精确等距角度（右墙 \ 斜率，左墙 / 斜率）紧贴挂在墙上；放中庭则立在木质画架上！
         if (wallSide === 'right-wall') {
           return (
-            <g transform="translate(8, -56)">
-              <polygon points="-16,8 16,-8 16,-40 -16,-24" fill="rgba(0,0,0,0.28)" transform="translate(2, 3)" />
-              <polygon points="-16,8 16,-8 16,-40 -16,-24" fill="#b78846" stroke="#6d4c20" strokeWidth="1.2" />
-              <polygon points="-13,4 13,-9 13,-35 -13,-22" fill="#1e2d4a" />
+            <g transform="translate(15, -54)">
+              <polygon points="-16,-8 16,8 16,-24 -16,-40" fill="rgba(0,0,0,0.28)" transform="translate(-2, 3)" />
+              <polygon points="-16,-8 16,8 16,-24 -16,-40" fill="#b78846" stroke="#6d4c20" strokeWidth="1.2" />
+              <polygon points="-13,-9 13,4 13,-22 -13,-35" fill="#233252" />
               {/* 画内星空与弦月 */}
-              <circle cx="4" cy="-21" r="4.5" fill="#f6d58e" />
-              <circle cx="6" cy="-22.5" r="4" fill="#1e2d4a" />
-              <polygon points="-11,2 -2,-11 6,-3 12,-14 12,-9 -11,3" fill="#3a5278" opacity="0.85" />
+              <circle cx="-3" cy="-21" r="4.5" fill="#f6d58e" />
+              <circle cx="-1" cy="-22.5" r="4" fill="#233252" />
+              <polygon points="-11,-9 -3,-16 5,-5 12,-12 12,3 -11,-8" fill="#415a80" opacity="0.85" />
             </g>
           )
         }
         if (wallSide === 'left-wall') {
           return (
-            <g transform="translate(-8, -56)">
-              <polygon points="-16,-8 16,8 16,-24 -16,-40" fill="rgba(0,0,0,0.28)" transform="translate(-2, 3)" />
-              <polygon points="-16,-8 16,8 16,-24 -16,-40" fill="#b78846" stroke="#6d4c20" strokeWidth="1.2" />
-              <polygon points="-13,-9 13,4 13,-22 -13,-35" fill="#233252" />
-              <circle cx="-3" cy="-21" r="4.5" fill="#f6d58e" />
-              <polygon points="-11,-9 -3,-16 5,-5 12,-12 12,3 -11,-8" fill="#415a80" opacity="0.85" />
+            <g transform="translate(-15, -54)">
+              <polygon points="-16,8 16,-8 16,-40 -16,-24" fill="rgba(0,0,0,0.28)" transform="translate(2, 3)" />
+              <polygon points="-16,8 16,-8 16,-40 -16,-24" fill="#b78846" stroke="#6d4c20" strokeWidth="1.2" />
+              <polygon points="-13,4 13,-9 13,-35 -13,-22" fill="#1e2d4a" />
+              <circle cx="4" cy="-21" r="4.5" fill="#f6d58e" />
+              <circle cx="6" cy="-22.5" r="4" fill="#1e2d4a" />
+              <polygon points="-11,2 -2,-11 6,-3 12,-14 12,-9 -11,3" fill="#3a5278" opacity="0.85" />
             </g>
           )
         }

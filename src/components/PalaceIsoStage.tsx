@@ -1368,7 +1368,7 @@ export function PalaceIsoStage({
               .map((fr) => {
                 const pt = isoToScreen(fr.grid_x, fr.grid_y)
                 const wallSide = detectWallPlacement(fr.grid_x, fr.grid_y)
-                const dx = wallSide === 'right-wall' ? 8 : -8
+                const dx = wallSide === 'right-wall' ? 15 : -15
                 return (
                   <g key={`plumb-${fr.id}`}>
                     <line
@@ -1431,9 +1431,9 @@ export function PalaceIsoStage({
               />
               <g transform="translate(0, -72)">
                 <rect
-                  x="-54"
+                  x="-76"
                   y="-14"
-                  width="108"
+                  width="152"
                   height="20"
                   rx="10"
                   fill="rgba(16, 20, 32, 0.84)"
