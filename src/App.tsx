@@ -48,8 +48,7 @@ export function App() {
   const [guideOpen, setGuideOpen] = useState(false)
   const [twinTheater, setTwinTheater] = useState(false)
 
-  const isWallpaperSurface = nav === 'timer' || (nav === 'twin' && twinTheater)
-  const isDarkSurface = settings.theme === 'dark' || isWallpaperSurface
+  const isDarkSurface = settings.theme === 'dark' || (nav === 'twin' && twinTheater)
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -208,9 +207,7 @@ export function App() {
   return (
     <div className="app-shell">
       {!immersive && <div className="window-drag-strip" aria-hidden="true" />}
-      {!immersive && (
-        <WindowControls isDarkSurface={isDarkSurface} isWallpaperSurface={isWallpaperSurface} />
-      )}
+      {!immersive && <WindowControls isDarkSurface={isDarkSurface} />}
       {!immersive && (
         <Sidebar
           active={nav}
