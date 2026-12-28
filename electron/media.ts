@@ -36,12 +36,16 @@ export type CompanionMediaMap = Record<string, CompanionMediaSlots>
 
 const COMPANION_AVATAR_ALIASES: Record<string, string> = {
   a1: 'a1',
+  shimeng: 'a1',
   rin: 'a1',
   a2: 'a2',
+  yemeng: 'a2',
   yuzuki: 'a2',
   a3: 'a3',
+  scarlett: 'a3',
   mio: 'a3',
   a4: 'a4',
+  yumi: 'a4',
   hizuki: 'a4',
   custom: 'custom',
   oc: 'custom',
@@ -50,7 +54,7 @@ const COMPANION_AVATAR_ALIASES: Record<string, string> = {
 const COMPANION_ID_RE = /^(a1|a2|a3|a4|custom|oc_[a-z0-9]{1,20})$/
 const VALID_COMPANION_SLOTS = new Set<CompanionSlot>(['poster', 'idle', 'thinking', 'poke', 'happy'])
 const COMPANION_FILE_RE =
-  /^(a1|a2|a3|a4|rin|yuzuki|mio|hizuki|custom|oc|oc_[a-z0-9]{1,20})-(poster|idle|thinking|poke|happy)(?:-[a-z0-9]+)?\.(mp4|webm|gif|png|jpg|jpeg|webp)$/i
+  /^(a1|a2|a3|a4|shimeng|yemeng|scarlett|yumi|rin|yuzuki|mio|hizuki|custom|oc|oc_[a-z0-9]{1,20})-(poster|idle|thinking|poke|happy)(?:-[a-z0-9]+)?\.(mp4|webm|gif|png|jpg|jpeg|webp)$/i
 
 function isValidCompanionId(id: string): boolean {
   return COMPANION_ID_RE.test(id)
