@@ -32,7 +32,6 @@ import type {
   WrongQuestion,
 } from '../types/api'
 import {
-  buildDailyDiaryDraft,
   buildFlashcardDraftFromSelection,
   buildKnowledgeStarMap,
   evaluateFeynmanRecall,
@@ -119,6 +118,15 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [cardFlipped, setCardFlipped] = useState(false)
   const [feynmanDraft, setFeynmanDraft] = useState('')
   const [showFeynmanBox, setShowFeynmanBox] = useState(false)
+  const [draftingCardAi, setDraftingCardAi] = useState(false)
+  const [feynmanAiBusy, setFeynmanAiBusy] = useState(false)
+  const [feynmanAiResult, setFeynmanAiResult] = useState<{
+    score: number
+    suggested_quality: 1 | 3 | 4 | 5
+    missed_points: string[]
+    feedback: string
+    ai_powered: boolean
+  } | null>(null)
 
   // StarMap wrongs linkage
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
@@ -166,6 +174,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
     setCardFlipped(false)
     setFeynmanDraft('')
+    setFeynmanAiResult(null)
   }, [dueOnly])
 
   const loadDiaries = useCallback(async () => {
@@ -244,18 +253,40 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     })
   }
 
-  function handleSelectionToCard() {
+  async function handleSelectionToCard() {
     if (!selPop) return
-    const draft = buildFlashcardDraftFromSelection(selPop.text, selPop.sourceTitle)
-    setCardFront(draft.front)
-    setCardBack(draft.back)
-    setCardSubject(SUBJECTS.includes(selPop.subjectTag as (typeof SUBJECTS)[number]) ? selPop.subjectTag : '编程')
-    setCardSourceType(selPop.sourceType)
-    setCardSourceId(selPop.sourceId)
+    const snapshot = selPop
+    const localDraft = buildFlashcardDraftFromSelection(snapshot.text, snapshot.sourceTitle)
+    const subj = SUBJECTS.includes(snapshot.subjectTag as (typeof SUBJECTS)[number]) ? snapshot.subjectTag : '编程'
+    setCardFront(localDraft.front)
+    setCardBack(localDraft.back)
+    setCardSubject(subj)
+    setCardSourceType(snapshot.sourceType)
+    setCardSourceId(snapshot.sourceId)
     setShowCardForm(true)
     setSelPop(null)
     setTab('flashcards')
-    onToast('已提取选中片段为闪卡草稿，核对后点保存即可入队', 'info')
+    setDraftingCardAi(true)
+    try {
+      const res = await api.brainAiAssist({
+        mode: 'flashcard_draft',
+        text: snapshot.text,
+        source_title: snapshot.sourceTitle,
+        subject_tag: subj,
+      })
+      if (res.front) setCardFront(res.front)
+      if (res.back) setCardBack(res.back)
+      onToast(
+        res.ai_powered
+          ? 'AI 已将选中段落提炼为精准问答闪卡，核对后保存即可入队'
+          : '已生成闪卡草稿（在设置配置 API 密钥后将由 AI 自动提炼精准问答）',
+        'success'
+      )
+    } catch {
+      onToast('已使用本地提取填充闪卡草稿', 'info')
+    } finally {
+      setDraftingCardAi(false)
+    }
   }
 
   function handleSelectionAskCompanion() {
@@ -499,6 +530,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
       const updated = await api.reviewFlashcard(id, quality)
       setCardFlipped(false)
       setFeynmanDraft('')
+      setFeynmanAiResult(null)
       onToast(`已记录，${updated.interval_days} 天后再次复习`, 'success')
       await loadFlashcards()
     } catch (err) {
@@ -556,20 +588,52 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     return starMap.nodes.find((n) => n.id === selectedStarId) || starMap.nodes[0]
   }, [starMap.nodes, selectedStarId])
 
+  async function handleFeynmanAiReview() {
+    if (!currentCard || !feynmanDraft.trim() || feynmanAiBusy) return
+    setFeynmanAiBusy(true)
+    try {
+      const res = await api.brainAiAssist({
+        mode: 'feynman_eval',
+        front: currentCard.front,
+        back: currentCard.back,
+        attempt: feynmanDraft.trim(),
+        companion_name: activeCompanion.name,
+        companion_style: `${activeCompanion.roleTitle}；${activeCompanion.archetype}`,
+      })
+      setFeynmanAiResult({
+        score: res.score ?? 75,
+        suggested_quality: res.suggested_quality ?? 4,
+        missed_points: res.missed_points || [],
+        feedback: res.feedback || '',
+        ai_powered: Boolean(res.ai_powered),
+      })
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'AI 点评失败', 'error')
+    } finally {
+      setFeynmanAiBusy(false)
+    }
+  }
+
   async function handleGenerateDiaryDraft() {
     setSummarizingDiary(true)
     try {
-      const stats = await api.getTimerStats('week').catch(() => null)
-      const draft = buildDailyDiaryDraft({
-        todayFocusMin: Math.floor((stats?.today_duration_sec || 0) / 60),
-        streak: stats?.streak || 0,
-        noteCount: notes.length,
-        dueCards: dueCount,
-        unmasteredWrongs: wrongs.filter((w) => w.review_status !== 'mastered').length,
-        companion: activeCompanion,
+      const res = await api.brainAiAssist({
+        mode: 'diary_summary',
+        companion_name: activeCompanion.name,
+        companion_style: `${activeCompanion.roleTitle}；${activeCompanion.archetype}`,
       })
-      setDiaryContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${draft}` : draft))
-      onToast(`已汇总今日学习战果，并附带 ${activeCompanion.name} 的批注`, 'success')
+      if (res.suggested_mood) setDiaryMood(res.suggested_mood)
+      if (res.content) {
+        setDiaryContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.content}` : res.content!))
+      }
+      onToast(
+        res.ai_powered
+          ? `${activeCompanion.name} 已结合你今天的真实记录完成 AI 复盘总结`
+          : `已汇总今日战果（在设置填入 API 密钥后将由 AI 深度撰写复盘）`,
+        'success'
+      )
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '生成复盘失败', 'error')
     } finally {
       setSummarizingDiary(false)
     }
@@ -1088,7 +1152,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
           {showCardForm && (
             <div className="card-subtle col" style={{ maxWidth: 680, width: '100%', margin: '0 auto' }}>
               <div className="between">
-                <strong>新增复习闪卡</strong>
+                <strong>{draftingCardAi ? 'AI 正在提炼高质量问答闪卡…' : '新增复习闪卡'}</strong>
                 <select className="select" style={{ width: 120 }} value={cardSubject} onChange={(e) => setCardSubject(e.target.value)}>
                   {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
@@ -1172,28 +1236,45 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 </div>
               )}
 
-              {feynmanEval && (
+              {(feynmanAiResult || feynmanEval) && (
                 <div
                   className="card-subtle col"
                   style={{
                     maxWidth: 640,
                     width: '100%',
-                    gap: 6,
+                    gap: 8,
                     borderColor: activeCompanion.accent,
                     background: 'var(--accent-soft)',
                   }}
                 >
-                  <div className="between">
+                  <div className="between" style={{ flexWrap: 'wrap', gap: 6 }}>
                     <strong style={{ fontSize: 13 }}>
-                      {activeCompanion.name} 的费曼验收：关键词覆盖 {feynmanEval.coveragePct}%
+                      {feynmanAiResult
+                        ? `${activeCompanion.name} · AI 语义理解度 ${feynmanAiResult.score}%`
+                        : `${activeCompanion.name} · 关键词速览 ${feynmanEval?.coveragePct ?? 0}%`}
                     </strong>
-                    <span className="badge badge-gold">建议评分：{feynmanEval.suggestedQuality}</span>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="badge badge-gold">
+                        建议评分：{feynmanAiResult ? feynmanAiResult.suggested_quality : feynmanEval?.suggestedQuality}
+                      </span>
+                      {!feynmanAiResult && (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          disabled={feynmanAiBusy}
+                          onClick={() => void handleFeynmanAiReview()}
+                        >
+                          <Sparkles size={12} /> {feynmanAiBusy ? 'AI 点评中…' : 'AI 语义深度点评'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12.5 }}>{feynmanEval.verdict}</div>
-                  {feynmanEval.missedKeywords.length > 0 && (
+                  <div style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+                    {feynmanAiResult ? feynmanAiResult.feedback : feynmanEval?.verdict}
+                  </div>
+                  {(feynmanAiResult ? feynmanAiResult.missed_points : feynmanEval?.missedKeywords || []).length > 0 && (
                     <div className="chips" style={{ gap: 5 }}>
-                      <span className="muted" style={{ fontSize: 11.5 }}>漏提要点：</span>
-                      {feynmanEval.missedKeywords.map((kw) => (
+                      <span className="muted" style={{ fontSize: 11.5 }}>建议补强：</span>
+                      {(feynmanAiResult ? feynmanAiResult.missed_points : feynmanEval?.missedKeywords || []).map((kw) => (
                         <span key={kw} className="badge badge-warning" style={{ fontSize: 11 }}>{kw}</span>
                       ))}
                     </div>
@@ -1220,13 +1301,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 </div>
               ) : (
                 <div className="row">
-                  <button className="btn btn-sm" disabled={cardIndex <= 0} onClick={() => { setCardIndex((i) => i - 1); setCardFlipped(false); setFeynmanDraft('') }}>
+                  <button className="btn btn-sm" disabled={cardIndex <= 0} onClick={() => { setCardIndex((i) => i - 1); setCardFlipped(false); setFeynmanDraft(''); setFeynmanAiResult(null) }}>
                     上一张
                   </button>
                   <button className="btn btn-primary" onClick={() => setCardFlipped(true)}>
                     翻转查看答案（Space）
                   </button>
-                  <button className="btn btn-sm" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setCardFlipped(false); setFeynmanDraft('') }}>
+                  <button className="btn btn-sm" disabled={cardIndex >= cards.length - 1} onClick={() => { setCardIndex((i) => i + 1); setCardFlipped(false); setFeynmanDraft(''); setFeynmanAiResult(null) }}>
                     下一张
                   </button>
                 </div>
@@ -1463,7 +1544,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 onClick={() => void handleGenerateDiaryDraft()}
               >
                 <Sparkles size={13} color="var(--accent)" />
-                {summarizingDiary ? '汇总中…' : '一键汇总今日战果'}
+                {summarizingDiary ? 'AI 总结中…' : 'AI 一键总结今日战果'}
               </button>
             </div>
             <div className="row">

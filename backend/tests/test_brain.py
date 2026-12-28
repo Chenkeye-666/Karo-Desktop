@@ -1003,3 +1003,77 @@ def test_brn04_rag_chat_citations_scope_no_hit_isolation_and_injection(app, clie
         {"type": "delta", "text": "前半段回答"},
         {"error": {"code": STREAM_INTERRUPTED_CODE, "message": "生成中断，请重试"}},
     ]
+
+
+def test_brn09_ai_assist_diary_feynman_and_flashcard_draft(app, client, monkeypatch):
+    """BRN-09：智脑 AI 辅助（今日复盘总结 / 费曼语义点评 / 划词提炼闪卡）+ 入参校验 422。"""
+    tok = _login_user(client, "13610000019")["access_token"]
+    client.post(
+        "/api/v1/brain/notes",
+        json={"title": "二分查找边界总结", "content_md": "闭区间写法 while left <= right，防 mid 溢出。"},
+        headers=auth(tok),
+    )
+
+    # 1. diary_summary：读取本人真实学习数据并生成复盘与推荐心情
+    r_diary = client.post(
+        "/api/v1/brain/ai-assist",
+        json={"mode": "diary_summary", "companion_name": "柳木诗梦", "companion_style": "温柔软萌"},
+        headers=auth(tok),
+    )
+    assert r_diary.status_code == 200
+    d_diary = r_diary.get_json()["data"]
+    assert d_diary["mode"] == "diary_summary"
+    assert d_diary["suggested_mood"]
+    assert "柳木诗梦" in d_diary["content"]
+    assert d_diary["ai_powered"] is False
+
+    # 2. feynman_eval：解析理解度/建议评分/遗漏点/学伴点评
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda *a, **k: (
+            "【理解度】\n88\n【建议评分】\n5\n【漏掉或偏差点】\n无\n"
+            "【学伴点评】\n讲得非常透彻，完全抓住了有序性与防溢出核心！"
+        ),
+    )
+    r_feyn = client.post(
+        "/api/v1/brain/ai-assist",
+        json={
+            "mode": "feynman_eval",
+            "front": "二分查找的核心前提与复杂度？",
+            "back": "数组有序，时间复杂度 O(log n)，注意防溢出。",
+            "attempt": "元素必须单调有序，每次折半所以是 O(log n)，写 mid 时用 left+(right-left)//2 防溢出。",
+            "companion_name": "鸿纱由美",
+        },
+        headers=auth(tok),
+    )
+    assert r_feyn.status_code == 200
+    d_feyn = r_feyn.get_json()["data"]
+    assert d_feyn["score"] == 88 and d_feyn["suggested_quality"] == 5
+    assert d_feyn["missed_points"] == [] and "透彻" in d_feyn["feedback"]
+
+    # 3. flashcard_draft：将划选段落提炼为精准正背面
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda *a, **k: "【正面问题】\nCAP 定理的三个属性中最多同时满足哪几项？\n【背面答案】\n最多同时满足 2 项（C/A/P）。",
+    )
+    r_card = client.post(
+        "/api/v1/brain/ai-assist",
+        json={
+            "mode": "flashcard_draft",
+            "text": "分布式系统中一致性 C、可用性 A 与分区容错性 P 三者不可兼得。",
+            "source_title": "分布式笔记",
+            "subject_tag": "编程",
+        },
+        headers=auth(tok),
+    )
+    assert r_card.status_code == 200
+    d_card = r_card.get_json()["data"]
+    assert "CAP" in d_card["front"] and "2 项" in d_card["back"]
+
+    # 4. 入参校验 422
+    assert client.post("/api/v1/brain/ai-assist", json={"mode": "unknown"}, headers=auth(tok)).status_code == 422
+    assert client.post("/api/v1/brain/ai-assist", json={"mode": "flashcard_draft"}, headers=auth(tok)).status_code == 422
+    assert client.post("/api/v1/brain/ai-assist", json={"mode": "feynman_eval", "back": "ans"}, headers=auth(tok)).status_code == 422
+

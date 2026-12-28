@@ -71,6 +71,7 @@
 - BRN-08 GET /brain/flashcards — 闪卡列表与今日待复习队列（Sprint V0.3 / 规格书 §4 BRN-08）
 - BRN-08 POST /brain/flashcards/{id}/review — 提交 SM-2 闪卡复习评分（Sprint V0.3 / 规格书 §4 BRN-08）
 - BRN-08 DELETE /brain/flashcards/{id} — 删除复习闪卡（Sprint V0.3 / 规格书 §4 BRN-08）
+- BRN-09 POST /brain/ai-assist — 智脑 AI 辅助（今日复盘总结 / 费曼语义点评 / 划词提炼闪卡）（Sprint V0.3 / 规格书 §4 BRN-09）
 
 ## solve AI解题室（10 · C · W3-W4）
 - SLV-01 POST /solve/ocr — 拍照 OCR 识题（Sprint W3 / 规格书 §5 SLV-01）

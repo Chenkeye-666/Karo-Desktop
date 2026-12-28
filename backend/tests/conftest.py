@@ -67,6 +67,7 @@ ENDPOINTS = [
     ("brain", "GET", "/api/v1/brain/flashcards", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
     ("brain", "POST", "/api/v1/brain/flashcards/<int:card_id>/review", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
     ("brain", "DELETE", "/api/v1/brain/flashcards/<int:card_id>", "BRN-08", "B", "V0.3", "§4 BRN-08", False, "done"),
+    ("brain", "POST", "/api/v1/brain/ai-assist", "BRN-09", "B", "V0.3", "§4 BRN-09", False, "done"),
     ("solve", "POST", "/api/v1/solve/ocr", "SLV-01", "C", "W3", "§5 SLV-01", False, "done"),
     ("solve", "POST", "/api/v1/solve/sessions", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),
     ("solve", "GET", "/api/v1/solve/sessions/<int:session_id>", "SLV-03", "C", "W3", "§5 SLV-03", False, "done"),

@@ -8,6 +8,7 @@ from app.common.response import success
 from app.common.streaming import stream_ndjson
 from app.modules.brain import service
 from app.modules.brain.schemas import (
+    AiAssistSchema,
     ChatSchema,
     DiaryCreateSchema,
     DiaryListSchema,
@@ -130,3 +131,10 @@ def review_flashcard(card_id):
 @auth_required
 def delete_flashcard(card_id):
     return success(service.delete_flashcard(g.user_id, card_id))
+
+
+@bp.post("/ai-assist")
+@auth_required
+def ai_assist():
+    payload = AiAssistSchema().load(get_json_object())
+    return success(service.ai_assist(g.user_id, payload, g.client_tz))

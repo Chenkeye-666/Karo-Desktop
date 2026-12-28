@@ -301,3 +301,41 @@ class FlashcardReviewSchema(BaseSchema):
     """POST /brain/flashcards/{id}/review（BRN-08，V0.3 骨架）：SM-2 复习评分（0..5 严格整数）。"""
 
     quality = fields.Integer(required=True, strict=True, validate=validate.Range(min=0, max=5))
+
+
+class AiAssistSchema(BaseSchema):
+    """POST /brain/ai-assist（BRN-09）：统一 AI 智脑辅助（今日复盘总结 / 费曼语义点评 / 划词提炼闪卡）。"""
+
+    mode = fields.String(
+        required=True,
+        validate=validate.OneOf(["diary_summary", "feynman_eval", "flashcard_draft"]),
+    )
+    companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=200))
+    # flashcard_draft 入参
+    text = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=2000))
+    source_title = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=128))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    # feynman_eval 入参
+    front = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=500))
+    back = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=5000))
+    attempt = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=2000))
+
+    @pre_load
+    def strip_strings(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            for key in ("companion_name", "companion_style", "text", "source_title", "subject_tag", "front", "back", "attempt"):
+                if isinstance(data.get(key), str):
+                    val = data[key].strip()
+                    data[key] = val or None
+        return data
+
+    @validates_schema
+    def validate_mode_fields(self, data, **kwargs):
+        mode = data.get("mode")
+        if mode == "flashcard_draft" and not data.get("text"):
+            raise ValidationError({"text": ["flashcard_draft 模式必须提供选中文本 text"]})
+        if mode == "feynman_eval":
+            if not data.get("back") or not data.get("attempt"):
+                raise ValidationError({"attempt": ["feynman_eval 模式必须提供标准答案 back 与复述内容 attempt"]})

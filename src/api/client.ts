@@ -629,6 +629,30 @@ class KaroApiClient {
   deleteFlashcard(id: number) {
     return this.requestRaw<Record<string, never>>('DELETE', `/brain/flashcards/${id}`)
   }
+  brainAiAssist(payload: {
+    mode: 'diary_summary' | 'feynman_eval' | 'flashcard_draft'
+    companion_name?: string
+    companion_style?: string
+    text?: string
+    source_title?: string
+    subject_tag?: string
+    front?: string
+    back?: string
+    attempt?: string
+  }) {
+    return this.requestRaw<{
+      mode: string
+      ai_powered: boolean
+      suggested_mood?: string
+      content?: string
+      score?: number
+      suggested_quality?: 1 | 3 | 4 | 5
+      missed_points?: string[]
+      feedback?: string
+      front?: string
+      back?: string
+    }>('POST', '/brain/ai-assist', { body: payload })
+  }
 
   // ==================== Solve ====================
   solveOcr(file: File, subjectTag?: string) {
