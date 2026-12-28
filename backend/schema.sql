@@ -123,9 +123,23 @@ CREATE TABLE IF NOT EXISTS twin_profile (
   CONSTRAINT fk_twin_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴配置';
 
+CREATE TABLE IF NOT EXISTS twin_bond (
+  id                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id               BIGINT UNSIGNED NOT NULL,
+  avatar_id             VARCHAR(32) NOT NULL DEFAULT 'a1',
+  intimacy              INT NOT NULL DEFAULT 0,
+  last_daily_login_date VARCHAR(10) NOT NULL DEFAULT '' COMMENT '该学伴最近一次 daily_login 计分客户端自然日 YYYY-MM-DD',
+  created_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_twin_bond_user_avatar (user_id, avatar_id),
+  CONSTRAINT fk_twin_bond_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴独立羁绊与亲密度';
+
 CREATE TABLE IF NOT EXISTS twin_message (
   id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id    BIGINT UNSIGNED NOT NULL,
+  avatar_id  VARCHAR(32) NOT NULL DEFAULT 'a1',
   role       VARCHAR(16) NOT NULL COMMENT 'user/assistant',
   content    TEXT NOT NULL,
   emotion    VARCHAR(16) NOT NULL DEFAULT '',
@@ -133,6 +147,7 @@ CREATE TABLE IF NOT EXISTS twin_message (
   PRIMARY KEY (id),
   KEY idx_msg_user_time (user_id, created_at),
   KEY idx_msg_user_id (user_id, id),
+  KEY idx_msg_user_avatar_id (user_id, avatar_id, id),
   CONSTRAINT fk_msg_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴消息';
 

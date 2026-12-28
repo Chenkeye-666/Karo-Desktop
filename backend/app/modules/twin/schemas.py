@@ -3,6 +3,7 @@
 from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
 
 MAX_INT64 = (1 << 63) - 1
+AVATAR_ID_REGEX = r"^(a1|a2|a3|a4|custom|oc_[a-z0-9]{1,20})$"
 
 
 class BaseSchema(Schema):
@@ -15,7 +16,7 @@ class TwinConfigSchema(BaseSchema):
 
     avatar_id = fields.String(
         required=True,
-        validate=validate.Regexp(r"^(a1|a2|a3|a4|custom|oc_[a-z0-9]{1,20})$"),
+        validate=validate.Regexp(AVATAR_ID_REGEX),
     )
 
 
@@ -24,10 +25,11 @@ class TwinProfileQuerySchema(BaseSchema):
 
 
 class MessageListQuerySchema(BaseSchema):
-    """GET /twin/messages（TWN-08）：before_id/limit 可选。"""
+    """GET /twin/messages（TWN-08）：before_id/limit/avatar_id 可选。"""
 
     before_id = fields.Integer(validate=validate.Range(min=1, max=MAX_INT64))
     limit = fields.Integer(load_default=20, validate=validate.Range(min=1, max=50))
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
 
 
 class CustomPersonaSchema(BaseSchema):
@@ -43,6 +45,7 @@ class TwinMessageSchema(BaseSchema):
     """POST /twin/messages（TWN-03）：content 去除首尾空白后必填 1-500 字。"""
 
     content = fields.String(required=True, validate=validate.Length(min=1, max=500))
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
     user_call_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
     quick_scene = fields.String(
         load_default=None,
@@ -82,9 +85,10 @@ class ProactiveQuerySchema(BaseSchema):
 
 
 class IntimacySchema(BaseSchema):
-    """POST /twin/intimacy（TWN-07）：event_type 必填。"""
+    """POST /twin/intimacy（TWN-07）：event_type 必填，avatar_id 可选（默认当前选中角色）。"""
 
     event_type = fields.String(required=True, validate=validate.OneOf(["chat", "proactive_click", "daily_login"]))
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
 
 
 class MoodQuerySchema(BaseSchema):

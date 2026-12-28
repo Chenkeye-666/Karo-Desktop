@@ -11,7 +11,7 @@ from app.modules.account import repository as acc_repo
 from app.modules.account.models import UserAccount
 from app.modules.twin import repository as twin_repo
 from app.modules.twin import service as twin_service
-from app.modules.twin.models import NotificationLog, TwinMemory, TwinMessage, TwinProfile
+from app.modules.twin.models import NotificationLog, TwinBond, TwinMemory, TwinMessage, TwinProfile
 from conftest import TZ_HEADER, auth
 
 
@@ -52,14 +52,20 @@ def test_default_profile_and_select_avatar_upsert_preserves_intimacy(app, client
     sel1 = client.post("/api/v1/twin/config", json={"avatar_id": "a2"}, headers=auth(tok))
     assert sel1.status_code == 200 and sel1.get_json()["data"]["avatar_id"] == "a2"
 
-    # 先增加亲密度，再切换形象：intimacy 必须保留且 twin_profile 仅 1 行
+    # 先给 a2 增加亲密度，再切换至 a3：各学伴独立培养羁绊，a3 从 0 开始；切回 a2 时 a2 羁绊完整保留，且 twin_profile 仅 1 行
     inc = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login"}, headers=auth(tok))
     assert inc.status_code == 200 and inc.get_json()["data"]["intimacy"] == 3
 
     sel2 = client.post("/api/v1/twin/config", json={"avatar_id": "a3"}, headers=auth(tok))
     assert sel2.status_code == 200
     d2 = sel2.get_json()["data"]
-    assert d2["avatar_id"] == "a3" and d2["intimacy"] == 3
+    assert d2["avatar_id"] == "a3" and d2["intimacy"] == 0
+    assert d2["bonds"]["a2"]["intimacy"] == 3
+
+    sel3 = client.post("/api/v1/twin/config", json={"avatar_id": "a2"}, headers=auth(tok))
+    assert sel3.status_code == 200
+    d3 = sel3.get_json()["data"]
+    assert d3["avatar_id"] == "a2" and d3["intimacy"] == 3
 
     with app.app_context():
         assert db.session.query(TwinProfile).count() == 1
@@ -557,8 +563,8 @@ def test_twn07_daily_login_intimacy_idempotent_timezone_and_next_day(app, client
 
     # 5. 进入次日（将记录日期回拨至过去一天）→ daily_login 恢复 +3
     with app.app_context():
-        prof = db.session.query(TwinProfile).filter_by(user_id=uid).one()
-        prof.last_daily_login_date = "2020-01-01"
+        bond = db.session.query(TwinBond).filter_by(user_id=uid, avatar_id="a1").one()
+        bond.last_daily_login_date = "2020-01-01"
         db.session.commit()
     r_next = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login"}, headers=auth(tok)).get_json()["data"]
     assert r_next["delta"] == 3 and r_next["intimacy"] == 8
@@ -652,4 +658,79 @@ def test_anime_personas_custom_oc_and_quick_scene(client):
     assert r_oc2_msg.status_code == 200
     oc2_reply = _parse_ndjson(r_oc2_msg)[-1]["data"]["message"]["content"]
     assert "小陈" in oc2_reply and "海豹也陪着你哦" in oc2_reply
+
+
+def test_per_companion_chat_isolation_shared_memory_and_independent_bonds(app, client, monkeypatch):
+    """短期对话按 avatar_id 隔离不串味，长期学习记忆全学伴共享，羁绊按学伴独立培养。"""
+    tok = _login_user(client, "13910000015")["access_token"]
+
+    captured_calls = []
+    real_stream_chat = ai_client.stream_chat
+
+    def _spy_stream_chat(messages, **kwargs):
+        captured_calls.append({"messages": list(messages), "mock_reply": kwargs.get("mock_reply")})
+        return real_stream_chat(messages, **kwargs)
+
+    monkeypatch.setattr(ai_client, "stream_chat", _spy_stream_chat)
+
+    # 1. 在 a1（柳木诗梦）聊天：说出学习目标与薄弱点，并给 a1 累积羁绊
+    r_a1 = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "我今年考研目标是上岸名校，高数泰勒展开老做错"},
+        headers=auth(tok),
+    )
+    assert r_a1.status_code == 200
+    ev_a1 = _parse_ndjson(r_a1)
+    assert ev_a1[-1]["data"]["user_message"]["avatar_id"] == "a1"
+    assert ev_a1[-1]["data"]["message"]["avatar_id"] == "a1"
+
+    inc_a1_login = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login", "avatar_id": "a1"}, headers=auth(tok)).get_json()["data"]
+    inc_a1_chat = client.post("/api/v1/twin/intimacy", json={"event_type": "chat", "avatar_id": "a1"}, headers=auth(tok)).get_json()["data"]
+    assert inc_a1_login["delta"] == 3 and inc_a1_chat["intimacy"] == 5
+
+    # 2. 切到 a3（斯卡蕾特）：独立聊天室为空，独立羁绊从 0 开始，a1 羁绊仍保留 5
+    sel_a3 = client.post("/api/v1/twin/config", json={"avatar_id": "a3"}, headers=auth(tok)).get_json()["data"]
+    assert sel_a3["avatar_id"] == "a3"
+    assert sel_a3["intimacy"] == 0
+    assert sel_a3["bonds"]["a1"]["intimacy"] == 5
+
+    hist_a3_before = client.get("/api/v1/twin/messages", headers=auth(tok)).get_json()["data"]
+    assert hist_a3_before["items"] == []
+
+    # 3. 在 a3 提问高数泰勒展开：
+    #    - LLM 历史对话中绝不包含 a1 的发言（短期上下文隔离不串味）
+    #    - LLM system prompt 的 <memory> 中成功召回在 a1 聊过的「泰勒展开」薄弱点（长期记忆跨角色共享）
+    captured_calls.clear()
+    r_a3 = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "帮我复习一下高数泰勒展开"},
+        headers=auth(tok),
+    )
+    assert r_a3.status_code == 200
+    ev_a3 = _parse_ndjson(r_a3)
+    assert ev_a3[-1]["data"]["message"]["avatar_id"] == "a3"
+
+    assert len(captured_calls) == 1
+    sent_msgs = captured_calls[0]["messages"]
+    # 仅有 system + 当前 user 两条，绝无 a1 的历史 assistant/user 发言
+    assert [m["role"] for m in sent_msgs] == ["system", "user"]
+    assert "泰勒展开" in sent_msgs[0]["content"]
+    assert "斯卡蕾特" in sent_msgs[0]["content"]
+
+    # 4. a3 独立领取当日 daily_login (+3)，不影响 a1 的 5 分；按 avatar_id 查各自历史互不串台
+    inc_a3_login = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login", "avatar_id": "a3"}, headers=auth(tok)).get_json()["data"]
+    assert inc_a3_login["delta"] == 3 and inc_a3_login["intimacy"] == 3
+    # a1 同一天不能重复领 daily_login
+    inc_a1_dup = client.post("/api/v1/twin/intimacy", json={"event_type": "daily_login", "avatar_id": "a1"}, headers=auth(tok)).get_json()["data"]
+    assert inc_a1_dup["delta"] == 0 and inc_a1_dup["intimacy"] == 5
+
+    hist_a1 = client.get("/api/v1/twin/messages?avatar_id=a1", headers=auth(tok)).get_json()["data"]["items"]
+    hist_a3 = client.get("/api/v1/twin/messages?avatar_id=a3", headers=auth(tok)).get_json()["data"]["items"]
+    assert len(hist_a1) == 2 and all(m["avatar_id"] == "a1" for m in hist_a1)
+    assert len(hist_a3) == 2 and all(m["avatar_id"] == "a3" for m in hist_a3)
+
+    # 非法 avatar_id 参数返回 422
+    assert client.get("/api/v1/twin/messages?avatar_id=bad_id", headers=auth(tok)).status_code == 422
+    assert client.post("/api/v1/twin/intimacy", json={"event_type": "chat", "avatar_id": "bad_id"}, headers=auth(tok)).status_code == 422
+
 

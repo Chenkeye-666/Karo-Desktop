@@ -250,12 +250,25 @@ def _derive_persona_from_portrait(portrait: dict, avatar_id: str) -> dict:
     }
 
 
-def _serialize_profile(profile, portrait: dict) -> dict:
+def _serialize_bonds_map(bonds) -> dict:
+    result: dict[str, dict] = {}
+    for b in bonds or []:
+        score = int(b.intimacy or 0)
+        lvl, title = compute_level(score)
+        result[b.avatar_id] = {
+            "intimacy": score,
+            "level": lvl,
+            "level_title": title,
+        }
+    return result
+
+
+def _serialize_profile(profile, portrait: dict, *, bond=None, all_bonds=None) -> dict:
     avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
     if not is_valid_avatar_id(avatar_id):
         avatar_id = DEFAULT_AVATAR_ID
     preset = _get_preset(avatar_id)
-    intimacy = int(profile.intimacy) if profile is not None else 0
+    intimacy = int(bond.intimacy or 0) if bond is not None else 0
     level, level_title = compute_level(intimacy)
     derived = _derive_persona_from_portrait(portrait, avatar_id)
     raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
@@ -271,7 +284,26 @@ def _serialize_profile(profile, portrait: dict) -> dict:
         "personality": derived["personality"],
         "weakness": derived["weakness"],
         "catchphrases": list((profile.catchphrases if profile is not None else None) or derived["catchphrases"]),
+        "bonds": _serialize_bonds_map(all_bonds),
     }
+
+
+def _get_or_create_bond(user_id: int, avatar_id: str):
+    """确保 (user_id, avatar_id) 独立羁绊行存在（已存在时零写库，并发首建走 savepoint 回退）。"""
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    if bond is not None:
+        return bond
+    try:
+        with db.session.begin_nested():
+            return repository.create_twin_bond(user_id, avatar_id, intimacy=0, last_daily_login_date="")
+    except IntegrityError:
+        bond = repository.get_twin_bond(user_id, avatar_id, for_update=True)
+        if bond is None:
+            db.session.rollback()
+            bond = repository.get_twin_bond(user_id, avatar_id)
+        if bond is None:
+            raise
+        return bond
 
 
 def _apply_profile_fields(profile, derived: dict, avatar_id: str | None, target_avatar: str):
@@ -319,26 +351,38 @@ def _get_or_create_profile(user_id: int, portrait: dict, *, avatar_id: str | Non
 
 
 def select_avatar(user_id: int, payload: dict) -> dict:
-    """TWN-02：形象选择 upsert（覆盖 avatar_id，保留 intimacy 与 emotion）。"""
+    """TWN-02：形象选择 upsert（切换当前激活学伴，各学伴独立羁绊与聊天室彼此保留）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     avatar_id = payload["avatar_id"]
     profile = _get_or_create_profile(user_id, portrait, avatar_id=avatar_id)
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    profile.intimacy = int(bond.intimacy or 0) if bond is not None else 0
     db.session.commit()
-    return _serialize_profile(profile, portrait)
+    all_bonds = repository.list_twin_bonds(user_id)
+    return _serialize_profile(profile, portrait, bond=bond, all_bonds=all_bonds)
 
 
 def get_profile(user_id: int) -> dict:
-    """TWN-07 + TWN-01：读取学伴资料与亲密度；未选形象时返回默认 avatar_id='a1'、intimacy=0。"""
+    """TWN-07 + TWN-01：读取当前学伴资料、独立亲密度与全部学伴羁绊概览。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     profile = repository.get_twin_profile(user_id)
-    return _serialize_profile(profile, portrait)
+    avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
+    if not is_valid_avatar_id(avatar_id):
+        avatar_id = DEFAULT_AVATAR_ID
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    all_bonds = repository.list_twin_bonds(user_id)
+    return _serialize_profile(profile, portrait, bond=bond, all_bonds=all_bonds)
 
 
 def list_messages(user_id: int, params: dict) -> dict:
-    """TWN-08：按 id 倒序游标分页返回历史对话。"""
+    """TWN-08：按 id 倒序游标分页返回指定学伴（默认当前激活学伴）的独立历史对话。"""
     account_service.ensure_active_user(user_id)
+    profile = repository.get_twin_profile(user_id)
+    raw_avatar = params.get("avatar_id") or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    target_avatar = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
     items, next_before_id = repository.list_twin_messages(
         user_id,
+        avatar_id=target_avatar,
         before_id=params.get("before_id"),
         limit=params["limit"],
     )
@@ -593,14 +637,17 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
     content = payload["content"]
 
     existing_profile = repository.get_twin_profile(user_id)
-    avatar_id = existing_profile.avatar_id if existing_profile is not None else DEFAULT_AVATAR_ID
-    if not is_valid_avatar_id(avatar_id):
-        avatar_id = DEFAULT_AVATAR_ID
-    intimacy_score = int(existing_profile.intimacy) if existing_profile is not None else 0
+    raw_avatar = payload.get("avatar_id") or (
+        existing_profile.avatar_id if existing_profile is not None else DEFAULT_AVATAR_ID
+    )
+    avatar_id = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    intimacy_score = int(bond.intimacy or 0) if bond is not None else 0
     intimacy_level, _ = compute_level(intimacy_score)
 
     emotion, tone_guidance = detect_emotion(content)
-    history_rows = repository.get_recent_twin_messages(user_id, limit=20)
+    # 短期上下文严格按 avatar_id 隔离，杜绝不同学伴语气串味；长期记忆与学习状态保持全学伴共享
+    history_rows = repository.get_recent_twin_messages(user_id, avatar_id=avatar_id, limit=20)
     history_items = [{"role": row.role, "content": row.content} for row in history_rows]
     study_snapshot = _collect_study_snapshot(user_id, client_tz)
 
@@ -676,6 +723,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             profile.updated_at = assistant_ts
             user_msg, assistant_msg = repository.add_twin_message_pair(
                 user_id,
+                avatar_id=avatar_id,
                 user_content=content,
                 assistant_content=full_reply,
                 emotion=emotion,
@@ -739,27 +787,40 @@ def _ensure_profile_row(user_id: int, portrait: dict):
 
 
 def add_intimacy(user_id: int, payload: dict, client_tz=None) -> dict:
-    """TWN-07：亲密度事件上报（SQL 原子累加防并发丢失更新；daily_login 按客户端自然日幂等且重复调用零写库）。"""
+    """TWN-07：按学伴独立累积亲密度（SQL 原子累加防并发丢失更新；daily_login 按学伴+客户端自然日幂等且重复调用零写库）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     event_type = payload["event_type"]
     points = INTIMACY_EVENT_POINTS[event_type]
 
     profile = _ensure_profile_row(user_id, portrait)
+    raw_avatar = payload.get("avatar_id") or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    target_avatar = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+    bond = _get_or_create_bond(user_id, target_avatar)
     now = utcnow_naive()
+
     if event_type == "daily_login":
         local_date, _, _ = _local_today_bounds(client_tz)
-        claimed = repository.claim_daily_login_intimacy(user_id, local_date, points, now=now)
+        claimed = repository.claim_daily_login_bond_intimacy(user_id, target_avatar, local_date, points, now=now)
         effective_delta = points if claimed else 0
     else:
-        repository.increment_intimacy(user_id, points, now=now)
+        repository.increment_bond_intimacy(user_id, target_avatar, points, now=now)
         effective_delta = points
+
+    db.session.flush()
+    db.session.expire(bond)
+    bond = repository.get_twin_bond(user_id, target_avatar)
+    intimacy = int(bond.intimacy or 0) if bond is not None else effective_delta
+
+    if effective_delta > 0 and profile is not None and profile.avatar_id == target_avatar:
+        profile.intimacy = intimacy
+        if event_type == "daily_login":
+            profile.last_daily_login_date = bond.last_daily_login_date if bond is not None else profile.last_daily_login_date
+        profile.updated_at = now
     db.session.commit()
 
-    db.session.expire(profile)
-    profile = repository.get_twin_profile(user_id)
-    intimacy = int(profile.intimacy) if profile is not None else effective_delta
     level, level_title = compute_level(intimacy)
     return {
+        "avatar_id": target_avatar,
         "intimacy": intimacy,
         "level": level,
         "level_title": level_title,
@@ -1023,6 +1084,7 @@ def get_mood(user_id: int, client_tz=None) -> dict:
 def export_user_data(user_id: int) -> dict:
     """供 account ACC-08 只读导出本人学伴数据（纯 dict，绝不触发建档或写库）。"""
     profile = repository.get_twin_profile(user_id)
+    bonds = repository.list_twin_bonds(user_id)
     messages, next_before_id = repository.list_twin_messages(user_id, limit=500)
     memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
     notifications = repository.list_proactive_messages(user_id, limit=200)
@@ -1037,6 +1099,7 @@ def export_user_data(user_id: int) -> dict:
             if profile is not None
             else None
         ),
+        "bonds": _serialize_bonds_map(bonds),
         "messages": [m.to_dict() for m in messages],
         "memories": [m.to_dict() for m in memories],
         "notifications": [n.to_dict() for n in notifications],

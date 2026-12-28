@@ -130,6 +130,12 @@ export interface CustomPersonaPayload {
   catchphrase?: string
 }
 
+export interface TwinBondSummary {
+  intimacy: number
+  level: number
+  level_title: string
+}
+
 export interface TwinProfile {
   avatar_id: TwinAvatarId
   avatar_label?: string
@@ -140,6 +146,7 @@ export interface TwinProfile {
   personality?: string[]
   weakness?: string[]
   catchphrases?: string[]
+  bonds?: Record<string, TwinBondSummary>
 }
 
 export interface TwinMood {
@@ -154,6 +161,7 @@ export interface TwinMood {
 
 export interface TwinMessage {
   id: number
+  avatar_id?: TwinAvatarId
   role: 'user' | 'assistant'
   content: string
   emotion?: string | null

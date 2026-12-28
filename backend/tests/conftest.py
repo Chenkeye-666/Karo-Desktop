@@ -114,7 +114,7 @@ MYSQL_WIPE_TABLES = (
     "los_event", "los_profile",
     "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
-    "notification_log", "twin_memory", "twin_message", "twin_profile",
+    "notification_log", "twin_memory", "twin_message", "twin_bond", "twin_profile",
     "user_oauth", "user_device", "user_profile", "user_account", "wrong_question",
 )
 
@@ -188,6 +188,7 @@ def other_user(app):
                 "notification_log",
                 "twin_memory",
                 "twin_message",
+                "twin_bond",
                 "twin_profile",
                 "user_oauth",
                 "user_device",

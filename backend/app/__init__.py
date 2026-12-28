@@ -170,6 +170,38 @@ def create_app(config_object=Config):
     if app.config.get("CREATE_ALL", True):
         with app.app_context():
             db.create_all()
+            _ensure_sqlite_twin_upgrades()
 
     app.wsgi_app = _with_wechat_patch_override(app.wsgi_app)
     return app
+
+
+def _ensure_sqlite_twin_upgrades():
+    """本地 SQLite 幂等平滑升级：为旧版 twin_message 补 avatar_id 列，并将既有 twin_profile.intimacy 回填至 twin_bond。"""
+    if db.engine.dialect.name != "sqlite":
+        return
+    from sqlalchemy import text
+
+    with db.engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(twin_message)")).fetchall()}
+        if cols and "avatar_id" not in cols:
+            conn.execute(text("ALTER TABLE twin_message ADD COLUMN avatar_id VARCHAR(32) NOT NULL DEFAULT 'a1'"))
+        if cols:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS idx_msg_user_avatar_id "
+                    "ON twin_message (user_id, avatar_id, id)"
+                )
+            )
+        bond_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(twin_bond)")).fetchall()}
+        prof_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(twin_profile)")).fetchall()}
+        if bond_cols and prof_cols:
+            conn.execute(
+                text(
+                    "INSERT OR IGNORE INTO twin_bond "
+                    "(user_id, avatar_id, intimacy, last_daily_login_date, created_at, updated_at) "
+                    "SELECT user_id, avatar_id, intimacy, last_daily_login_date, created_at, updated_at "
+                    "FROM twin_profile "
+                    "WHERE intimacy > 0 OR last_daily_login_date != ''"
+                )
+            )

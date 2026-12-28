@@ -6,7 +6,7 @@ from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
-from app.modules.twin.models import NotificationLog, TwinMemory, TwinMessage, TwinProfile, utcnow_naive
+from app.modules.twin.models import NotificationLog, TwinBond, TwinMemory, TwinMessage, TwinProfile, utcnow_naive
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +96,83 @@ def get_latest_user_message_emotion_between(user_id, start_utc, end_utc):
     ).scalar_one_or_none()
 
 
-def list_twin_messages(user_id, *, before_id=None, limit=20):
-    """按 id 倒序游标分页查询 twin_message，多查 1 条判断是否存在下一页。（TWN-08）"""
+def get_twin_bond(user_id, avatar_id, *, for_update=False):
+    """按 (user_id, avatar_id) 查指定学伴的独立羁绊记录。"""
+    stmt = db.select(TwinBond).where(
+        TwinBond.user_id == user_id,
+        TwinBond.avatar_id == avatar_id,
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return db.session.execute(stmt).scalar_one_or_none()
+
+
+def list_twin_bonds(user_id):
+    """列出用户全部学伴的独立羁绊记录。"""
+    return (
+        db.session.execute(
+            db.select(TwinBond)
+            .where(TwinBond.user_id == user_id)
+            .order_by(TwinBond.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+
+
+def create_twin_bond(user_id, avatar_id, *, intimacy=0, last_daily_login_date="", now=None):
+    """创建单个学伴独立羁绊记录并 flush（不 commit）。"""
+    ts = now or utcnow_naive()
+    bond = TwinBond(
+        user_id=user_id,
+        avatar_id=avatar_id,
+        intimacy=int(intimacy or 0),
+        last_daily_login_date=last_daily_login_date or "",
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.session.add(bond)
+    db.session.flush()
+    return bond
+
+
+def increment_bond_intimacy(user_id, avatar_id, delta, now=None):
+    """原子累加指定学伴的独立亲密度（只增不减，不 commit）。"""
+    ts = now or utcnow_naive()
+    base = case((TwinBond.intimacy < 0, 0), else_=TwinBond.intimacy)
+    res = db.session.execute(
+        db.update(TwinBond)
+        .where(TwinBond.user_id == user_id, TwinBond.avatar_id == avatar_id)
+        .values(intimacy=base + int(delta), updated_at=ts)
+    )
+    return res.rowcount
+
+
+def claim_daily_login_bond_intimacy(user_id, avatar_id, local_date, delta, now=None):
+    """按客户端自然日单调递增原子抢占指定学伴的 daily_login 亲密度（不 commit）。"""
+    ts = now or utcnow_naive()
+    base = case((TwinBond.intimacy < 0, 0), else_=TwinBond.intimacy)
+    res = db.session.execute(
+        db.update(TwinBond)
+        .where(
+            TwinBond.user_id == user_id,
+            TwinBond.avatar_id == avatar_id,
+            TwinBond.last_daily_login_date < local_date,
+        )
+        .values(
+            intimacy=base + int(delta),
+            last_daily_login_date=local_date,
+            updated_at=ts,
+        )
+    )
+    return res.rowcount == 1
+
+
+def list_twin_messages(user_id, *, avatar_id=None, before_id=None, limit=20):
+    """按 id 倒序游标分页查询 twin_message（按 avatar_id 隔离聊天室；avatar_id=None 时查全量导出）。（TWN-08）"""
     stmt = db.select(TwinMessage).where(TwinMessage.user_id == user_id)
+    if avatar_id is not None:
+        stmt = stmt.where(TwinMessage.avatar_id == avatar_id)
     if before_id is not None:
         stmt = stmt.where(TwinMessage.id < before_id)
     stmt = stmt.order_by(TwinMessage.id.desc()).limit(limit + 1)
@@ -109,14 +183,12 @@ def list_twin_messages(user_id, *, before_id=None, limit=20):
     return items, next_before_id
 
 
-def get_recent_twin_messages(user_id, limit=20):
-    """读取最近 N 条消息（默认近 10 轮 = 20 条），按 id 升序返回供组装对话上下文。（TWN-03）"""
-    stmt = (
-        db.select(TwinMessage)
-        .where(TwinMessage.user_id == user_id)
-        .order_by(TwinMessage.id.desc())
-        .limit(limit)
-    )
+def get_recent_twin_messages(user_id, *, avatar_id=None, limit=20):
+    """读取最近 N 条消息（默认近 10 轮 = 20 条，按 avatar_id 隔离避免跨角色串味），按 id 升序返回。（TWN-03）"""
+    stmt = db.select(TwinMessage).where(TwinMessage.user_id == user_id)
+    if avatar_id is not None:
+        stmt = stmt.where(TwinMessage.avatar_id == avatar_id)
+    stmt = stmt.order_by(TwinMessage.id.desc()).limit(limit)
     rows = db.session.execute(stmt).scalars().all()
     rows.reverse()
     return rows
@@ -125,6 +197,7 @@ def get_recent_twin_messages(user_id, limit=20):
 def add_twin_message_pair(
     user_id,
     *,
+    avatar_id="a1",
     user_content,
     assistant_content,
     emotion="",
@@ -139,6 +212,7 @@ def add_twin_message_pair(
 
     user_msg = TwinMessage(
         user_id=user_id,
+        avatar_id=avatar_id,
         role="user",
         content=user_content,
         emotion=emotion,
@@ -149,6 +223,7 @@ def add_twin_message_pair(
 
     assistant_msg = TwinMessage(
         user_id=user_id,
+        avatar_id=avatar_id,
         role="assistant",
         content=assistant_content,
         emotion=emotion,

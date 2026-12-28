@@ -33,15 +33,32 @@ class TwinProfile(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
 
 
+class TwinBond(db.Model):
+    __tablename__ = "twin_bond"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "avatar_id", name="uk_twin_bond_user_avatar"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
+    intimacy = db.Column(db.Integer, nullable=False, default=0)
+    last_daily_login_date = db.Column(db.String(10), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+
 class TwinMessage(db.Model):
     __tablename__ = "twin_message"
     __table_args__ = (
         db.Index("idx_msg_user_time", "user_id", "created_at"),
         db.Index("idx_msg_user_id", "user_id", "id"),
+        db.Index("idx_msg_user_avatar_id", "user_id", "avatar_id", "id"),
     )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
     role = db.Column(db.String(16), nullable=False)
     content = db.Column(db.Text, nullable=False)
     emotion = db.Column(db.String(16), nullable=False, default="")
@@ -50,6 +67,7 @@ class TwinMessage(db.Model):
     def to_dict(self):
         return {
             "id": self.id,
+            "avatar_id": self.avatar_id,
             "role": self.role,
             "content": self.content,
             "created_at": iso_utc(self.created_at),

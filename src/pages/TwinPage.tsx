@@ -120,6 +120,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   const [streamDraft, setStreamDraft] = useState('')
   const abortRef = useRef<AbortController | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
+  const switchSeqRef = useRef(0)
 
   const [memTab, setMemTab] = useState<'list' | 'search'>('list')
   const [memories, setMemories] = useState<TwinMemoryItem[]>([])
@@ -192,6 +193,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       setProactive(filterCleanProactive(proRes.items || []))
       setMemories(memRes.items || [])
       setPersonalizedEnabled(memRes.personalized_enabled)
+
+      // 为当前激活学伴登记今日首次问候羁绊（每角色每日幂等一次），若有加分立即刷新展示
+      const loginRes = await api.reportIntimacy('daily_login', prof.avatar_id).catch(() => null)
+      if (loginRes && (loginRes.delta ?? 0) > 0) {
+        const refreshed = await api.getTwinProfile().catch(() => null)
+        if (refreshed) setProfile(refreshed)
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '加载学伴数据失败', 'error')
     }
@@ -200,7 +208,6 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   useEffect(() => {
     void loadAll()
     void loadStudySnapshot()
-    void api.reportIntimacy('daily_login').catch(() => undefined)
     if (window.karoDesktop) {
       void window.karoDesktop.listCompanionMedia().then(setMediaMap).catch(() => undefined)
     }
@@ -234,14 +241,31 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   }
 
   async function handleSwitchAvatar(id: TwinAvatarId) {
+    if (streaming) {
+      onToast('请等待当前回复完成或先点击停止', 'info')
+      return
+    }
+    const seq = ++switchSeqRef.current
     try {
-      const updated = await api.setTwinAvatar(id)
+      const [updated, msgRes] = await Promise.all([
+        api.setTwinAvatar(id),
+        api.getTwinMessages(undefined, 30, id),
+      ])
+      if (switchSeqRef.current !== seq) return
       setProfile(updated)
+      setMessages([...(msgRes.items || [])].reverse())
+      setNextBeforeId(msgRes.next_before_id)
       setPokeBubble(null)
       setPokeMotionActive(false)
       setPreviewStateOverride(null)
       const nextChar = resolveCompanion(id, customOcs)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
+
+      const loginRes = await api.reportIntimacy('daily_login', id).catch(() => null)
+      if (switchSeqRef.current === seq && loginRes && (loginRes.delta ?? 0) > 0) {
+        const refreshed = await api.getTwinProfile().catch(() => null)
+        if (switchSeqRef.current === seq && refreshed) setProfile(refreshed)
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '切换失败', 'error')
     }
@@ -335,8 +359,9 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
 
   async function handleLoadMore() {
     if (!nextBeforeId) return
+    const targetAvatarId = currentAvatarId
     try {
-      const older = await api.getTwinMessages(nextBeforeId, 30)
+      const older = await api.getTwinMessages(nextBeforeId, 30, targetAvatarId)
       setMessages((prev) => [...[...(older.items || [])].reverse(), ...prev])
       setNextBeforeId(older.next_before_id)
     } catch (err) {
@@ -348,6 +373,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
     const content = (textOverride ?? input).trim()
     if (!content || streaming) return
 
+    const targetAvatarId = currentAvatarId
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setStreaming(true)
@@ -356,6 +382,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
 
     const optimisticUser: TwinMessage = {
       id: -Date.now(),
+      avatar_id: targetAvatarId,
       role: 'user',
       content,
       created_at: new Date().toISOString(),
@@ -374,6 +401,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
           },
         },
         {
+          avatar_id: targetAvatarId,
           user_call_name: activeCallName,
           quick_scene: quickScene,
           ...(activeCustomOc
@@ -388,7 +416,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       ])
       setStreamDraft('')
 
-      await api.reportIntimacy('chat').catch(() => undefined)
+      await api.reportIntimacy('chat', targetAvatarId).catch(() => undefined)
       const [prof, moodRes, memRes] = await Promise.all([
         api.getTwinProfile(),
         api.getTwinMood(),
@@ -846,12 +874,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
               <div className="row" style={{ gap: 7, overflowX: 'auto', paddingBottom: 2, flex: 1 }}>
                 {rosterItems.map((item) => {
                   const isCurrent = currentAvatarId === item.id
+                  const bondLv = profile?.bonds?.[item.id]?.level ?? 1
                   return (
                     <button
                       key={item.id}
                       className={`avatar-thumb ${isCurrent ? 'active' : ''}`}
                       style={{ flexShrink: 0, ...(isCurrent ? { borderColor: activeChar.accent } : {}) }}
-                      title={`${item.name} · ${item.sub}`}
+                      title={`${item.name} · Lv.${bondLv} · ${item.sub}`}
                       onClick={() => void handleSwitchAvatar(item.id)}
                     >
                       {item.img ? (

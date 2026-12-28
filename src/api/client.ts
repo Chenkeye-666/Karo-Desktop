@@ -471,15 +471,16 @@ class KaroApiClient {
   getTwinMood() {
     return this.requestRaw<TwinMood>('GET', '/twin/mood')
   }
-  getTwinMessages(beforeId?: number, limit = 30) {
+  getTwinMessages(beforeId?: number, limit = 30, avatarId?: TwinAvatarId) {
     return this.requestRaw<{ items: TwinMessage[]; next_before_id: number | null }>('GET', '/twin/messages', {
-      query: { before_id: beforeId, limit },
+      query: { before_id: beforeId, limit, avatar_id: avatarId },
     })
   }
   sendTwinMessageStream(
     content: string,
     handlers: StreamHandlers<{ user_message: TwinMessage; message: TwinMessage }>,
     options?: {
+      avatar_id?: TwinAvatarId
       user_call_name?: string
       quick_scene?: TwinQuickScene
       custom_persona?: CustomPersonaPayload
@@ -489,6 +490,7 @@ class KaroApiClient {
       '/twin/messages',
       {
         content,
+        ...(options?.avatar_id ? { avatar_id: options.avatar_id } : {}),
         ...(options?.user_call_name ? { user_call_name: options.user_call_name } : {}),
         ...(options?.quick_scene ? { quick_scene: options.quick_scene } : {}),
         ...(options?.custom_persona ? { custom_persona: options.custom_persona } : {}),
@@ -496,9 +498,9 @@ class KaroApiClient {
       handlers
     )
   }
-  reportIntimacy(eventType: 'chat' | 'proactive_click' | 'daily_login') {
-    return this.requestRaw<{ intimacy: number; delta?: number; level?: number }>('POST', '/twin/intimacy', {
-      body: { event_type: eventType },
+  reportIntimacy(eventType: 'chat' | 'proactive_click' | 'daily_login', avatarId?: TwinAvatarId) {
+    return this.requestRaw<{ avatar_id?: TwinAvatarId; intimacy: number; delta?: number; level?: number }>('POST', '/twin/intimacy', {
+      body: { event_type: eventType, ...(avatarId ? { avatar_id: avatarId } : {}) },
     })
   }
   getTwinProactive() {
