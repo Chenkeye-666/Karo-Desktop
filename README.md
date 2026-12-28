@@ -1,4 +1,4 @@
-# 星栖 · Noctil
+# 星页
 
 独立运行的个人 Windows 桌面学习空间（**Electron 35 + React 19 + TypeScript + Vite 6**），内置独立本地服务与 SQLite 数据存储。数据完全保存在本机，开箱即用。
 

@@ -156,7 +156,7 @@ export function SettingsPage({
     try {
       const res = await api.createDataExport()
       const jsonText = JSON.stringify(res.export_data, null, 2)
-      const filename = `noctil-export-${new Date().toISOString().slice(0, 10)}.json`
+      const filename = `xingye-export-${new Date().toISOString().slice(0, 10)}.json`
       if (window.karoDesktop) {
         const savedPath = await window.karoDesktop.saveJsonFile(filename, jsonText)
         onToast(`学习数据已导出至：${savedPath}`, 'success')

@@ -172,18 +172,18 @@ function getAppUrl(hash = ''): string {
 }
 
 function getAppIconPath(): string {
-  const icoPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.ico')
-  const pngPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.png')
+  const icoPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.ico')
+  const pngPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.png')
   if (process.platform === 'win32' && fs.existsSync(icoPath)) return icoPath
   return pngPath
 }
 
 function buildTrayIcon(): Electron.NativeImage {
-  const trayPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-tray.png')
+  const trayPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-tray.png')
   if (fs.existsSync(trayPng)) {
     return nativeImage.createFromPath(trayPng).resize({ width: 16, height: 16, quality: 'best' })
   }
-  const fallbackPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'noctil-icon.png')
+  const fallbackPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.png')
   if (fs.existsSync(fallbackPng)) {
     return nativeImage.createFromPath(fallbackPng).resize({ width: 16, height: 16, quality: 'best' })
   }
@@ -251,7 +251,7 @@ function createFloatingWindow(): BrowserWindow {
     fullscreenable: false,
     transparent: false,
     backgroundColor: '#131722',
-    title: '星栖 · 专注悬浮窗',
+    title: '星页 · 专注悬浮窗',
     icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -295,17 +295,17 @@ function refreshTrayMenu(): void {
   if (!tray) return
   const tip =
     lastTimerState.status === 'ongoing'
-      ? `星栖 Noctil · ${lastTimerState.subject} ${lastTimerState.displayTime}`
+      ? `星页 · ${lastTimerState.subject} ${lastTimerState.displayTime}`
       : lastTimerState.status === 'paused'
-        ? `星栖 Noctil · 已暂停 ${lastTimerState.displayTime}`
-        : '星栖 · Noctil'
+        ? `星页 · 已暂停 ${lastTimerState.displayTime}`
+        : '星页'
   tray.setToolTip(tip)
 
   const floatOpen = Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
   const dndOn = Boolean(dndManager?.getStatus().enabled)
 
   const menu = Menu.buildFromTemplate([
-    { label: '打开 星栖 · Noctil', click: () => focusMainWindow() },
+    { label: '打开星页', click: () => focusMainWindow() },
     { type: 'separator' },
     {
       label: lastTimerState.status === 'ongoing' ? `暂停专注 (${lastTimerState.displayTime})` : '开始 / 继续专注',
@@ -330,7 +330,7 @@ function refreshTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '完全退出星栖',
+      label: '完全退出星页',
       click: () => {
         isQuitting = true
         app.quit()
@@ -355,7 +355,7 @@ async function createWindow() {
     height: 880,
     minWidth: 1080,
     minHeight: 700,
-    title: '星栖 · Noctil',
+    title: '星页',
     icon: getAppIconPath(),
     backgroundColor: settings.theme === 'light' ? '#f5f1e8' : '#0d1017',
     autoHideMenuBar: true,
@@ -509,7 +509,7 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     if (process.platform === 'win32') {
-      app.setAppUserModelId('com.noctil.study')
+      app.setAppUserModelId('com.xingye.study')
     }
     const userDataDir = app.getPath('userData')
     registerMediaProtocol(PROJECT_ROOT, userDataDir)
