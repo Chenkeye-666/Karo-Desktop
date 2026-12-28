@@ -9,6 +9,7 @@ interface CompanionMediaStageProps {
   posterUrl: string
   alt: string
   slots?: CompanionMediaSlots
+  rates?: Partial<Record<CompanionMotionState, number>>
   motionState: CompanionMotionState
   active: boolean
   replayToken?: number
@@ -26,14 +27,15 @@ export function CompanionMediaStage({
   posterUrl,
   alt,
   slots,
+  rates,
   motionState,
   active,
   replayToken = 0,
   onOneShotComplete,
 }: CompanionMediaStageProps) {
   const resolved = useMemo(
-    () => resolveCompanionMotion(slots, motionState),
-    [slots, motionState]
+    () => resolveCompanionMotion(slots, motionState, rates),
+    [slots, motionState, rates]
   )
 
   const video0Ref = useRef<HTMLVideoElement | null>(null)
@@ -54,6 +56,8 @@ export function CompanionMediaStage({
   const shouldPlay = active && pageVisible
   const shouldPlayRef = useRef(shouldPlay)
   shouldPlayRef.current = shouldPlay
+  const playbackRateRef = useRef(resolved.playbackRate)
+  playbackRateRef.current = resolved.playbackRate
 
   useEffect(() => {
     const onVis = () => setPageVisible(!document.hidden)
@@ -62,6 +66,13 @@ export function CompanionMediaStage({
   }, [])
 
   const getVideoEl = (slot: 0 | 1) => (slot === 0 ? video0Ref.current : video1Ref.current)
+
+  // 实时同步播放倍速（不中断播放、不闪屏）
+  useEffect(() => {
+    const rate = resolved.playbackRate
+    if (video0Ref.current) video0Ref.current.playbackRate = rate
+    if (video1Ref.current) video1Ref.current.playbackRate = rate
+  }, [resolved.playbackRate])
 
   // 响应页面切走/最小化时的省电暂停与恢复
   useEffect(() => {
@@ -107,6 +118,7 @@ export function CompanionMediaStage({
       const curEl = getVideoEl(activeSlotRef.current)
       if (curEl) {
         curEl.loop = targetLoop
+        curEl.playbackRate = playbackRateRef.current
         if (!targetLoop) {
           curEl.currentTime = 0
           safetyTimerRef.current = setTimeout(() => {
@@ -129,6 +141,7 @@ export function CompanionMediaStage({
     standby.loop = targetLoop
     standby.muted = true
     standby.playsInline = true
+    standby.playbackRate = playbackRateRef.current
     standby.src = targetUrl
     standby.currentTime = 0
 
@@ -137,6 +150,7 @@ export function CompanionMediaStage({
       if (committed || loadSeqRef.current !== seq) return
       committed = true
 
+      standby.playbackRate = playbackRateRef.current
       if (shouldPlayRef.current) {
         void standby.play().catch(() => undefined)
       }

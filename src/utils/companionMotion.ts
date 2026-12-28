@@ -1,12 +1,52 @@
 import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 
 export type CompanionMotionState = 'idle' | 'thinking' | 'poke' | 'happy'
+export type CompanionMotionRatesMap = Record<string, Partial<Record<CompanionMotionState, number>>>
+
+const MOTION_RATES_KEY = 'karo_twin_motion_rates_v1'
+
+export const MIN_PLAYBACK_RATE = 0.5
+export const MAX_PLAYBACK_RATE = 2.5
+export const QUICK_PLAYBACK_RATES = [1.0, 1.25, 1.5, 1.75, 2.0]
+
+export function clampPlaybackRate(rate: unknown): number {
+  const num = Number(rate)
+  if (!Number.isFinite(num)) return 1
+  return Math.round(Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, num)) * 100) / 100
+}
+
+export function loadMotionRates(): CompanionMotionRatesMap {
+  try {
+    const raw = localStorage.getItem(MOTION_RATES_KEY)
+    if (!raw) return {}
+    return JSON.parse(raw) as CompanionMotionRatesMap
+  } catch {
+    return {}
+  }
+}
+
+export function saveMotionRate(
+  avatarId: string,
+  slot: CompanionMotionState,
+  rate: number
+): CompanionMotionRatesMap {
+  const all = loadMotionRates()
+  const safe = clampPlaybackRate(rate)
+  all[avatarId] = { ...(all[avatarId] || {}), [slot]: safe }
+  try {
+    localStorage.setItem(MOTION_RATES_KEY, JSON.stringify(all))
+  } catch {
+    // ignore storage errors
+  }
+  return all
+}
 
 export interface ResolvedCompanionMedia {
   url: string | null
   kind: 'video' | 'image' | null
   resolvedSlot: CompanionMotionState | null
   loop: boolean
+  playbackRate: number
 }
 
 const FALLBACK_CHAIN: Record<CompanionMotionState, CompanionMotionState[]> = {
@@ -56,10 +96,11 @@ export const COMPANION_SLOT_META: Array<{
 
 export function resolveCompanionMotion(
   slots: CompanionMediaSlots | undefined,
-  desiredState: CompanionMotionState
+  desiredState: CompanionMotionState,
+  rates?: Partial<Record<CompanionMotionState, number>>
 ): ResolvedCompanionMedia {
   if (!slots) {
-    return { url: null, kind: null, resolvedSlot: null, loop: true }
+    return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 }
   }
   const chain = FALLBACK_CHAIN[desiredState] || ['idle']
   for (const candidate of chain) {
@@ -71,10 +112,11 @@ export function resolveCompanionMotion(
         kind: entry.kind,
         resolvedSlot: candidate,
         loop: !isDedicatedPoke,
+        playbackRate: clampPlaybackRate(rates?.[candidate] ?? 1),
       }
     }
   }
-  return { url: null, kind: null, resolvedSlot: null, loop: true }
+  return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 }
 }
 
 export function hasAnyMotionVideo(slots: CompanionMediaSlots | undefined): boolean {

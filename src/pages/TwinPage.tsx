@@ -46,7 +46,13 @@ import type {
   TwinProfile,
   TwinQuickScene,
 } from '../types/api'
-import { type CompanionMotionState, hasAnyMotionVideo } from '../utils/companionMotion'
+import {
+  type CompanionMotionRatesMap,
+  type CompanionMotionState,
+  hasAnyMotionVideo,
+  loadMotionRates,
+  saveMotionRate,
+} from '../utils/companionMotion'
 
 interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
@@ -95,6 +101,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
 
   // L2 Multi-State Video Media Map & Motion State
   const [mediaMap, setMediaMap] = useState<CompanionMediaMap>({})
+  const [motionRatesMap, setMotionRatesMap] = useState<CompanionMotionRatesMap>(() => loadMotionRates())
   const [pokeMotionActive, setPokeMotionActive] = useState(false)
   const [previewStateOverride, setPreviewStateOverride] = useState<CompanionMotionState | null>(null)
   const [replayToken, setReplayToken] = useState(0)
@@ -124,6 +131,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     [currentAvatarId, customOc]
   )
   const activeMediaSlots = mediaMap[currentAvatarId]
+  const activeMotionRates = motionRatesMap[currentAvatarId]
   const activePosterUrl = activeMediaSlots?.poster?.url || activeChar.img
   const activeHasLiveVideo = hasAnyMotionVideo(activeMediaSlots)
   const activeCallName = callNames[currentAvatarId]?.trim() || activeChar.defaultCallName
@@ -272,6 +280,10 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     const next = await window.karoDesktop.removeCompanionSlotMedia(currentAvatarId, slot)
     setMediaMap(next)
     onToast('已恢复默认立绘', 'info')
+  }
+
+  function handleChangeMotionRate(slot: CompanionMotionState, rate: number) {
+    setMotionRatesMap(saveMotionRate(currentAvatarId, slot, rate))
   }
 
   function handlePreviewMotionState(state: CompanionMotionState) {
@@ -541,6 +553,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
               posterUrl={activePosterUrl}
               alt={activeChar.name}
               slots={activeMediaSlots}
+              rates={activeMotionRates}
               motionState={currentMotionState}
               active={isActive && viewMode === 'theater'}
               replayToken={replayToken}
@@ -703,6 +716,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
           character={activeChar}
           posterUrl={activePosterUrl}
           mediaSlots={activeMediaSlots}
+          motionRates={activeMotionRates}
+          onChangeMotionRate={handleChangeMotionRate}
           onImportSlotMedia={handleImportSlotMedia}
           onRemoveSlotMedia={handleRemoveSlotMedia}
           onPreviewMotionState={handlePreviewMotionState}
@@ -735,6 +750,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
                 posterUrl={activePosterUrl}
                 alt={activeChar.name}
                 slots={activeMediaSlots}
+                rates={activeMotionRates}
                 motionState={currentMotionState}
                 active={isActive && viewMode === 'standard'}
                 replayToken={replayToken}
@@ -1097,6 +1113,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
         character={activeChar}
         posterUrl={activePosterUrl}
         mediaSlots={activeMediaSlots}
+        motionRates={activeMotionRates}
+        onChangeMotionRate={handleChangeMotionRate}
         onImportSlotMedia={handleImportSlotMedia}
         onRemoveSlotMedia={handleRemoveSlotMedia}
         onPreviewMotionState={handlePreviewMotionState}

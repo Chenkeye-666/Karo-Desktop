@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CompanionMediaSlots } from '../../electron/media'
-import { hasAnyMotionVideo, resolveCompanionMotion } from '../utils/companionMotion'
+import { clampPlaybackRate, hasAnyMotionVideo, resolveCompanionMotion } from '../utils/companionMotion'
 
 const makeSlot = (name: string, kind: 'video' | 'image' = 'video') => ({
   url: `karo-media://companions/${name}`,
@@ -15,7 +15,7 @@ describe('L2 companion motion state resolution', () => {
     expect(hasAnyMotionVideo({ poster: makeSlot('a1-poster.jpg', 'image') })).toBe(false)
 
     const res = resolveCompanionMotion({ poster: makeSlot('a1-poster.jpg', 'image') }, 'idle')
-    expect(res).toEqual({ url: null, kind: null, resolvedSlot: null, loop: true })
+    expect(res).toEqual({ url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 })
   })
 
   it('falls back gracefully to idle loop when thinking/happy/poke clips are not configured', () => {
@@ -75,5 +75,20 @@ describe('L2 companion motion state resolution', () => {
       resolvedSlot: 'happy',
       loop: true,
     })
+  })
+
+  it('clamps and applies per-slot playback rates cleanly', () => {
+    expect(clampPlaybackRate(0.1)).toBe(0.5)
+    expect(clampPlaybackRate(9)).toBe(2.5)
+    expect(clampPlaybackRate(Number.NaN)).toBe(1)
+    expect(clampPlaybackRate(1.45)).toBe(1.45)
+
+    const slots: CompanionMediaSlots = {
+      idle: makeSlot('a1-idle.mp4'),
+      poke: makeSlot('a1-poke.mp4'),
+    }
+    expect(resolveCompanionMotion(slots, 'idle', { idle: 1.5 }).playbackRate).toBe(1.5)
+    expect(resolveCompanionMotion(slots, 'thinking', { idle: 1.4, thinking: 1.8 }).playbackRate).toBe(1.4)
+    expect(resolveCompanionMotion(slots, 'poke', { idle: 1.2, poke: 1.75 }).playbackRate).toBe(1.75)
   })
 })

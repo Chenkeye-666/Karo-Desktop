@@ -2,7 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { Film, Heart, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
 import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
-import { COMPANION_SLOT_META, type CompanionMotionState } from '../utils/companionMotion'
+import {
+  COMPANION_SLOT_META,
+  type CompanionMotionState,
+  MAX_PLAYBACK_RATE,
+  MIN_PLAYBACK_RATE,
+  QUICK_PLAYBACK_RATES,
+} from '../utils/companionMotion'
+
+function SpeedPreviewVideo({ src, rate }: { src: string; rate: number }) {
+  const ref = useRef<HTMLVideoElement | null>(null)
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = rate
+  }, [rate, src])
+  return <video ref={ref} src={src} muted loop autoPlay playsInline />
+}
 
 interface CompanionStudioModalProps {
   open: boolean
@@ -11,6 +25,8 @@ interface CompanionStudioModalProps {
   character: CompanionCharacter
   posterUrl: string
   mediaSlots?: CompanionMediaSlots
+  motionRates?: Partial<Record<CompanionMotionState, number>>
+  onChangeMotionRate: (slot: CompanionMotionState, rate: number) => void
   onImportSlotMedia: (slot: CompanionSlot) => Promise<void>
   onRemoveSlotMedia: (slot: CompanionSlot) => Promise<void>
   onPreviewMotionState: (state: CompanionMotionState) => void
@@ -33,6 +49,8 @@ export function CompanionStudioModal({
   character,
   posterUrl,
   mediaSlots,
+  motionRates,
+  onChangeMotionRate,
   onImportSlotMedia,
   onRemoveSlotMedia,
   onPreviewMotionState,
@@ -246,80 +264,137 @@ export function CompanionStudioModal({
                   const item = mediaSlots?.[meta.slot]
                   const isBusy = busySlot === meta.slot
                   const canPreview = meta.slot !== 'poster' && Boolean(item)
+                  const isVideoSlot = meta.slot !== 'poster' && item?.kind === 'video'
+                  const slotRate =
+                    meta.slot !== 'poster' ? (motionRates?.[meta.slot as CompanionMotionState] ?? 1) : 1
                   return (
-                    <div key={meta.slot} className="card-subtle row" style={{ gap: 12, alignItems: 'center' }}>
-                      <div className="motion-slot-thumb">
-                        {item ? (
-                          item.kind === 'video' ? (
-                            <video src={item.url} muted loop autoPlay playsInline />
-                          ) : (
-                            <img src={item.url} alt={meta.label} />
-                          )
-                        ) : meta.slot === 'poster' ? (
-                          <img src={posterUrl} alt={meta.label} />
-                        ) : (
-                          <Film size={18} color="var(--text-muted)" />
-                        )}
-                      </div>
-
-                      <div className="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: 13 }}>{meta.label}</strong>
+                    <div key={meta.slot} className="card-subtle col" style={{ gap: 8 }}>
+                      <div className="row" style={{ gap: 12, alignItems: 'center' }}>
+                        <div className="motion-slot-thumb">
                           {item ? (
-                            <span className="badge badge-success" style={{ fontSize: 10.5 }}>
-                              {item.source === 'custom' ? '已自定义' : '内置动态'}
-                            </span>
+                            item.kind === 'video' ? (
+                              <SpeedPreviewVideo src={item.url} rate={slotRate} />
+                            ) : (
+                              <img src={item.url} alt={meta.label} />
+                            )
+                          ) : meta.slot === 'poster' ? (
+                            <img src={posterUrl} alt={meta.label} />
                           ) : (
-                            <span className="muted" style={{ fontSize: 11 }}>
-                              {meta.slot === 'poster' ? '默认立绘' : '未配置'}
-                            </span>
+                            <Film size={18} color="var(--text-muted)" />
                           )}
                         </div>
-                        <div className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</div>
-                        <div className="row" style={{ gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
-                          <button
-                            className="btn btn-sm btn-primary"
-                            disabled={isBusy}
-                            onClick={async () => {
-                              setBusySlot(meta.slot)
-                              try {
-                                await onImportSlotMedia(meta.slot)
-                              } finally {
-                                setBusySlot(null)
-                              }
-                            }}
-                          >
-                            <Upload size={12} /> {item ? '替换素材' : '导入素材'}
-                          </button>
-                          {canPreview && (
+
+                        <div className="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13 }}>{meta.label}</strong>
+                            {item ? (
+                              <span className="badge badge-success" style={{ fontSize: 10.5 }}>
+                                {item.source === 'custom' ? '已自定义' : '内置动态'}
+                              </span>
+                            ) : (
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                {meta.slot === 'poster' ? '默认立绘' : '未配置'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</div>
+                          <div className="row" style={{ gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
                             <button
-                              className="btn btn-sm"
-                              onClick={() => {
-                                onPreviewMotionState(meta.slot as CompanionMotionState)
-                                onClose()
-                              }}
-                            >
-                              <Play size={12} /> 试播
-                            </button>
-                          )}
-                          {item?.source === 'custom' && (
-                            <button
-                              className="btn btn-sm btn-ghost"
+                              className="btn btn-sm btn-primary"
                               disabled={isBusy}
                               onClick={async () => {
                                 setBusySlot(meta.slot)
                                 try {
-                                  await onRemoveSlotMedia(meta.slot)
+                                  await onImportSlotMedia(meta.slot)
                                 } finally {
                                   setBusySlot(null)
                                 }
                               }}
                             >
-                              <RotateCcw size={12} /> 恢复默认
+                              <Upload size={12} /> {item ? '替换素材' : '导入素材'}
                             </button>
-                          )}
+                            {canPreview && (
+                              <button
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  onPreviewMotionState(meta.slot as CompanionMotionState)
+                                  onClose()
+                                }}
+                              >
+                                <Play size={12} /> 试播
+                              </button>
+                            )}
+                            {item?.source === 'custom' && (
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  setBusySlot(meta.slot)
+                                  try {
+                                    await onRemoveSlotMedia(meta.slot)
+                                  } finally {
+                                    setBusySlot(null)
+                                  }
+                                }}
+                              >
+                                <RotateCcw size={12} /> 恢复默认
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
+
+                      {isVideoSlot && (
+                        <div
+                          className="col"
+                          style={{
+                            gap: 6,
+                            paddingTop: 8,
+                            borderTop: '1px solid var(--border-subtle)',
+                          }}
+                        >
+                          <div className="between" style={{ fontSize: 12 }}>
+                            <span className="muted">播放倍速</span>
+                            <div className="row" style={{ gap: 5 }}>
+                              {QUICK_PLAYBACK_RATES.map((r) => (
+                                <button
+                                  key={r}
+                                  className={`chip ${Math.abs(slotRate - r) < 0.01 ? 'selected' : ''}`}
+                                  style={{ padding: '2px 8px', fontSize: 11 }}
+                                  onClick={() => onChangeMotionRate(meta.slot as CompanionMotionState, r)}
+                                >
+                                  {r}×
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="row" style={{ gap: 8 }}>
+                            <input
+                              type="range"
+                              min={MIN_PLAYBACK_RATE}
+                              max={MAX_PLAYBACK_RATE}
+                              step={0.05}
+                              value={slotRate}
+                              onChange={(e) =>
+                                onChangeMotionRate(meta.slot as CompanionMotionState, Number(e.target.value))
+                              }
+                              style={{ flex: 1 }}
+                            />
+                            <span
+                              style={{
+                                width: 42,
+                                textAlign: 'right',
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              {slotRate.toFixed(2)}×
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )
                 })}
