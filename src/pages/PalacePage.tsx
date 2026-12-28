@@ -109,7 +109,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
         const updated = await api.updatePalaceItem(selectedItem.id, { grid_x: x, grid_y: y })
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
         setMovingMode(false)
-        onToast(`已将锚点移至 (${x}, ${y})`, 'success')
+        onToast('已移动位置', 'success')
       } catch (err) {
         onToast(err instanceof Error ? err.message : '移动失败', 'error')
       }
@@ -125,7 +125,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
       setItems((prev) => [...prev, created])
       setSelectedId(created.id)
       setNewName('')
-      onToast(`已在 (${created.grid_x}, ${created.grid_y}) 放置${ITEM_META[created.item_type].label}`, 'success')
+      onToast(`已放置${ITEM_META[created.item_type].label}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '摆放失败', 'error')
     }
@@ -159,7 +159,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     try {
       const updated = await api.linkPalaceItem(selectedItem.id, linkType, Number(linkId))
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
-      onToast('已绑定学习资源至该空间锚点', 'success')
+      onToast('已关联学习内容', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '绑定失败', 'error')
     }
@@ -200,17 +200,17 @@ export function PalacePage({ onToast }: PalacePageProps) {
         <div>
           <h1 className="page-title">记忆宫殿 · 星夜藏书室</h1>
           <p className="page-desc">
-            空间位置记忆法（已布置 {items.length}/20 枚锚点）· 将笔记、讲义与错题安放进你的专属书房
+            已布置 {items.length} / 20 个记忆位置，把重要知识放进你的书房
           </p>
         </div>
         <button className="btn btn-sm" onClick={() => void loadAll()}>
-          <RotateCcw size={13} /> 刷新空间
+          <RotateCcw size={13} /> 刷新
         </button>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(520px, 680px) 1fr', gap: 20, flex: 1, minHeight: 0 }}>
         {/* 左侧：实景插画空间舞台 */}
-        <div className="card col" style={{ alignItems: 'center', overflowY: 'auto', padding: 18 }}>
+        <div className="card col" data-tour="palace-stage" style={{ alignItems: 'center', overflowY: 'auto', padding: 18 }}>
           <div className="col" style={{ width: '100%', gap: 8 }}>
             <div className="between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div className="chips">
@@ -338,7 +338,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
                       {selectedItem.name || ITEM_META[selectedItem.item_type]?.label}
                     </div>
                     <div className="muted">
-                      坐标 ({selectedItem.grid_x}, {selectedItem.grid_y}) · 累计复习 {selectedItem.review_count} 次
+                      累计复习 {selectedItem.review_count} 次
                     </div>
                   </div>
                 </div>
@@ -378,7 +378,13 @@ export function PalacePage({ onToast }: PalacePageProps) {
                     <Link2 size={14} color="var(--accent)" /> 绑定知识锚点
                   </span>
                   <span className="badge badge-gold">
-                    {selectedItem.link_type === 'none' ? '未绑定' : `${selectedItem.link_type} #${selectedItem.link_id}`}
+                    {selectedItem.link_type === 'none'
+                      ? '未关联'
+                      : selectedItem.link_type === 'note'
+                        ? '已关联笔记'
+                        : selectedItem.link_type === 'file'
+                          ? '已关联资料'
+                          : '已关联错题'}
                   </span>
                 </div>
                 <div className="row">

@@ -287,7 +287,7 @@ function refreshTrayMenu(): void {
       ? `Karo 书斋 · ${lastTimerState.subject} ${lastTimerState.displayTime}`
       : lastTimerState.status === 'paused'
         ? `Karo 书斋 · 已暂停 ${lastTimerState.displayTime}`
-        : 'Karo 书斋 · 个人 AI 学习工作台'
+        : 'Karo 书斋'
   tray.setToolTip(tip)
 
   const floatOpen = Boolean(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible())
@@ -311,7 +311,7 @@ function refreshTrayMenu(): void {
       click: () => toggleFloatingTimer(),
     },
     {
-      label: dndOn ? '关闭进程级专注勿扰' : '开启进程级专注勿扰',
+      label: dndOn ? '关闭专注勿扰' : '开启专注勿扰',
       enabled: process.platform === 'win32',
       click: () => {
         void dndManager?.setEnabled(!dndOn)
@@ -344,7 +344,7 @@ async function createWindow() {
     height: 880,
     minWidth: 1080,
     minHeight: 700,
-    title: 'Karo 书斋 — 个人 AI 学习工作台',
+    title: 'Karo 书斋',
     backgroundColor: settings.theme === 'light' ? '#f5f1e8' : '#0d1017',
     autoHideMenuBar: true,
     webPreferences: {

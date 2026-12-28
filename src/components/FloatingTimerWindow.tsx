@@ -21,7 +21,7 @@ export function FloatingTimerWindow() {
   }, [])
 
   const modeLabel =
-    state.mode === 'pomodoro' ? '番茄专注' : state.mode === 'countdown' ? '硬截止倒计时' : '自由专注'
+    state.mode === 'pomodoro' ? '番茄专注' : state.mode === 'countdown' ? '倒计时' : '自由专注'
 
   return (
     <div className="floating-shell">

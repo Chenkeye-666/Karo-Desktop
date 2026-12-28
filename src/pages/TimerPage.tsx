@@ -342,12 +342,12 @@ export function TimerPage({
 
   const statusSubtitle = active
     ? active.mode === 'countdown' && active.target_end_at
-      ? `截止 ${toTimeInputValue(new Date(active.target_end_at))} · 硬结算`
+      ? `至 ${toTimeInputValue(new Date(active.target_end_at))} 截止`
       : `已专注 ${formatDurationHuman(timing.elapsed)}`
     : mode === 'countdown'
       ? countdownPreview.valid
-        ? `${countdownPreview.isTomorrow ? '明日 ' : '今日 '}${countdownTime} 准时停笔`
-        : countdownPreview.error || '请选择截止时刻'
+        ? `${countdownPreview.isTomorrow ? '明日 ' : '今日 '}${countdownTime} 准时结束`
+        : countdownPreview.error || '请选择截止时间'
       : `当前科目：${subject}`
 
   // 同步侧栏徽章 + 悬浮迷你窗 + 系统托盘
@@ -539,7 +539,7 @@ export function TimerPage({
 
   async function handleToggleDnd() {
     if (!window.karoDesktop) {
-      onToast('进程级勿扰静音仅在 Electron Windows 桌面端可用', 'info')
+      onToast('专注勿扰仅在桌面客户端可用', 'info')
       return
     }
     setDndBusy(true)
@@ -549,10 +549,10 @@ export function TimerPage({
       if (next.error) {
         onToast(next.error, 'error')
       } else if (next.enabled) {
-        const apps = next.mutedApps.length ? `（已静音：${next.mutedApps.slice(0, 4).join('、')}）` : '（将自动静音新发声的外部应用）'
-        onToast(`已开启进程级勿扰${apps}`, 'success')
+        const apps = next.mutedApps.length ? `（已静音：${next.mutedApps.slice(0, 4).join('、')}）` : ''
+        onToast(`已开启专注勿扰${apps}`, 'success')
       } else {
-        onToast('已关闭勿扰并恢复全部外部应用音量', 'info')
+        onToast('已关闭专注勿扰，外部应用声音已恢复', 'info')
       }
     } finally {
       setDndBusy(false)
@@ -685,9 +685,9 @@ export function TimerPage({
     try {
       const rebuilt = await api.rebuildLosProfile()
       setLosProfile(rebuilt)
-      onToast('LOS 学情画像已按事件流重建', 'success')
+      onToast('学习状态已刷新', 'success')
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '重建失败', 'error')
+      onToast(err instanceof Error ? err.message : '刷新失败', 'error')
     }
   }
 
@@ -791,7 +791,7 @@ export function TimerPage({
         </div>
 
         <div className={`immersive-hint ${hudVisible ? 'visible' : ''}`}>
-          按 Esc 退出纯净全屏 · 计时与音乐后台不中断
+          按 Esc 退出全屏
         </div>
 
         <FocusSceneDrawer
@@ -846,13 +846,11 @@ export function TimerPage({
       <div className="page-header">
         <div>
           <h1 className="page-title">专注圣殿</h1>
-          <p className="page-desc">
-            4K 沉浸自习室 · 双轨自然白噪音与纯音乐 · 置顶悬浮窗 · Windows 进程级勿扰静音
-          </p>
+          <p className="page-desc">挑一方静谧书桌，开启今天的沉浸学习</p>
         </div>
 
         {/* 桌面级自习室快捷工具栏 */}
-        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="row" data-tour="timer-studio" style={{ flexWrap: 'wrap', gap: 8 }}>
           <button className="btn btn-sm" onClick={() => setSceneDrawerOpen(true)}>
             <ImageIcon size={14} color="var(--accent)" /> 场景：{currentScene.name}
           </button>
@@ -861,7 +859,7 @@ export function TimerPage({
             onClick={() => setAudioDrawerOpen(true)}
           >
             {musicPlaying ? <Music size={14} /> : <Wind size={14} />}
-            {audioActive ? '双轨声景中' : '白噪音 / 音乐'}
+            {audioActive ? '声景播放中' : '白噪音 / 音乐'}
           </button>
           <button
             className={`btn btn-sm ${dndStatus.enabled ? 'btn-teal' : ''}`}
@@ -869,12 +867,12 @@ export function TimerPage({
             onClick={() => void handleToggleDnd()}
             title={
               dndStatus.mutedApps.length
-                ? `已静音外部应用：${dndStatus.mutedApps.join('、')}`
-                : '静音微信 / QQ / 浏览器 / 系统提示音，绝不静音 Karo 音乐'
+                ? `已静音：${dndStatus.mutedApps.join('、')}`
+                : '专注时自动静音微信、QQ、浏览器等外部提醒音'
             }
           >
             {dndStatus.enabled ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
-            {dndStatus.enabled ? `勿扰 (${dndStatus.mutedApps.length})` : '进程勿扰'}
+            {dndStatus.enabled ? `勿扰已开 (${dndStatus.mutedApps.length})` : '专注勿扰'}
           </button>
           <button
             className={`btn btn-sm ${floatingOpen ? 'btn-primary' : ''}`}
@@ -890,7 +888,7 @@ export function TimerPage({
 
       {/* 非对称主次布局 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(440px, 1.32fr) minmax(320px, 1fr)', gap: 20, alignItems: 'start' }}>
-        <div className="sanctuary-card">
+        <div className="sanctuary-card" data-tour="timer-card">
           <div className="sanctuary-banner" style={{ height: 172 }}>
             {currentScene.kind === 'video' ? (
               <video
@@ -977,15 +975,15 @@ export function TimerPage({
                 <div className="muted" style={{ fontSize: 11.5, letterSpacing: 1.2, textTransform: 'uppercase' }}>
                   {active
                     ? active.mode === 'pomodoro'
-                      ? 'Pomodoro'
+                      ? '番茄专注'
                       : active.mode === 'countdown'
-                        ? 'Countdown'
-                        : 'Free Focus'
+                        ? '目标倒计时'
+                        : '自由专注'
                     : mode === 'pomodoro'
                       ? '番茄专注'
                       : mode === 'focus'
                         ? '自由正向'
-                        : '硬截止倒计时'}
+                        : '目标倒计时'}
                 </div>
                 <div className="dial-digits" style={{ marginTop: 4 }}>{displayTime}</div>
                 <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>{statusSubtitle}</div>
@@ -1017,9 +1015,6 @@ export function TimerPage({
                       </span>
                     </div>
                     <input type="range" min={5} max={120} step={5} value={pomodoroMin} onChange={(e) => setPomodoroMin(Number(e.target.value))} />
-                    <div className="muted" style={{ textAlign: 'center', fontSize: 11.5 }}>
-                      按净专注时长计算，中途暂停会顺延结束时间
-                    </div>
                   </div>
                 )}
 
@@ -1027,8 +1022,8 @@ export function TimerPage({
                   <div className="col" style={{ width: '100%', maxWidth: 440, gap: 10 }}>
                     <div className="card-subtle between" style={{ padding: '10px 14px' }}>
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>设定截止时刻（硬交卷）</div>
-                        <div className="muted" style={{ fontSize: 11.5 }}>暂停不顺延，到点服务端自动结算 · 最长 12 小时</div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>设定截止时间</div>
+                        <div className="muted" style={{ fontSize: 11.5 }}>到点准时结束，适合模考与限时冲刺</div>
                       </div>
                       <input
                         type="time"
@@ -1081,7 +1076,7 @@ export function TimerPage({
                       checked={desktopSettings.focusAutoDnd}
                       onChange={(e) => onUpdateDesktopSettings({ focusAutoDnd: e.target.checked })}
                     />
-                    开始时自动进程勿扰
+                    开始时自动开启勿扰
                   </label>
                 </div>
 
@@ -1230,7 +1225,7 @@ export function TimerPage({
             <div className="between" style={{ cursor: 'pointer' }} onClick={() => setShowLos((v) => !v)}>
               <div className="row" style={{ gap: 8 }}>
                 <Sparkles size={15} color="var(--accent)" />
-                <strong style={{ fontSize: 13.5 }}>Learning OS 学情画像投影（V0.3）</strong>
+                <strong style={{ fontSize: 13.5 }}>学习状态概览</strong>
               </div>
               <div className="row">
                 {showLos && (
@@ -1241,40 +1236,72 @@ export function TimerPage({
                       void handleRebuildLos()
                     }}
                   >
-                    <RefreshCw size={12} /> 重建
+                    <RefreshCw size={12} /> 刷新
                   </button>
                 )}
                 {showLos ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </div>
             </div>
-            {showLos && (
-              <div className="grid-2" style={{ marginTop: 12, gap: 10 }}>
-                {[
-                  { label: '专注维度', data: losProfile?.focus_summary },
-                  { label: '薄弱维度', data: losProfile?.weakness_summary },
-                  { label: '情绪维度', data: losProfile?.emotion_summary },
-                  { label: '复习维度', data: losProfile?.review_summary },
-                ].map((dim) => (
-                  <div key={dim.label} className="card-subtle" style={{ padding: 10 }}>
-                    <div className="between" style={{ marginBottom: 4 }}>
-                      <strong style={{ fontSize: 12.5 }}>{dim.label}</strong>
-                      <span className="badge">{String(dim.data?.status || 'unknown')}</span>
+            {showLos && (() => {
+              const focus = losProfile?.focus_summary
+              const weakness = losProfile?.weakness_summary
+              const emotion = losProfile?.emotion_summary
+              const review = losProfile?.review_summary
+              const emotionMap: Record<string, string> = {
+                calm: '平静平稳',
+                happy: '状态积极',
+                anxious: '略感焦虑',
+                crushed: '有些疲惫',
+              }
+              const focusReady = focus?.status === 'ready'
+              const weakReady = weakness?.status === 'ready'
+              const emoReady = emotion?.status === 'ready'
+              const revReady = review?.status === 'ready'
+              const topSubjects = Array.isArray(weakness?.top_subjects)
+                ? (weakness.top_subjects as string[])
+                : []
+              return (
+                <div className="grid-2" style={{ marginTop: 12, gap: 10 }}>
+                  <div className="card-subtle" style={{ padding: 12 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>专注积累</div>
+                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                      {focusReady
+                        ? `${Number(focus?.total_sessions || 0)} 次 · ${formatDurationHuman(Number(focus?.total_duration_sec || 0))}`
+                        : '尚无记录'}
                     </div>
-                    <pre
-                      style={{
-                        margin: 0,
-                        fontSize: 11,
-                        fontFamily: 'var(--font-mono)',
-                        color: 'var(--text-secondary)',
-                        whiteSpace: 'pre-wrap',
-                      }}
-                    >
-                      {JSON.stringify(dim.data ?? { status: 'unknown' }, null, 2)}
-                    </pre>
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="card-subtle" style={{ padding: 12 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>错题攻克</div>
+                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                      {weakReady
+                        ? `收录 ${Number(weakness?.wrong_added || 0)} 题 · 掌握 ${Number(weakness?.wrong_mastered || 0)} 题`
+                        : '暂无错题'}
+                    </div>
+                    {topSubjects.length > 0 && (
+                      <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                        重点关注：{topSubjects.join('、')}
+                      </div>
+                    )}
+                  </div>
+                  <div className="card-subtle" style={{ padding: 12 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>近期心境</div>
+                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                      {emoReady
+                        ? emotionMap[String(emotion?.latest_emotion || '')] || '平稳'
+                        : '与学伴聊天后更新'}
+                    </div>
+                  </div>
+                  <div className="card-subtle" style={{ padding: 12 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>记忆复习</div>
+                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                      {revReady
+                        ? `闪卡 ${Number(review?.flashcards_reviewed || 0)} 次 · 宫殿 ${Number(review?.palace_reviews || 0)} 次`
+                        : '暂无复习记录'}
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </div>
       </div>

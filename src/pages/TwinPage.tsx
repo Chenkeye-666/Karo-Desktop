@@ -23,6 +23,14 @@ const AVATARS: Array<{ id: 'a1' | 'a2' | 'a3'; name: string; title: string; desc
   { id: 'a3', name: '青岚', title: '理性策略教练', desc: '直击要点、数据驱动', img: avatarA3 },
 ]
 
+const MEMORY_TYPE_LABELS: Record<string, string> = {
+  weakness: '薄弱点',
+  goal: '目标',
+  habit: '习惯',
+  emotion: '情绪',
+  fact: '背景',
+}
+
 const QUICK_PROMPTS = [
   '帮我把今晚 2 小时的复习拆成可执行小步',
   '我最近刷高数有点焦虑，给我一点稳住节奏的建议',
@@ -188,7 +196,7 @@ export function TwinPage({ onToast }: TwinPageProps) {
       <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
         {/* 左侧角色伴学栏：高清立绘 + 形象切换 + 关怀 + 长期记忆 */}
         <div className="col" style={{ minHeight: 0, overflow: 'hidden', gap: 14 }}>
-          <div className="card" style={{ padding: 12, flexShrink: 0 }}>
+          <div className="card" data-tour="twin-portrait" style={{ padding: 12, flexShrink: 0 }}>
             <div className="portrait-card">
               <img src={activeAvatar.img} alt={activeAvatar.name} />
               <div className="portrait-overlay">
@@ -277,7 +285,7 @@ export function TwinPage({ onToast }: TwinPageProps) {
                 <input
                   className="input"
                   style={{ padding: '6px 10px', fontSize: 12.5 }}
-                  placeholder="BM25+ 检索记忆..."
+                  placeholder="搜索记忆..."
                   value={memQuery}
                   onChange={(e) => setMemQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleSearchMemories()}
@@ -297,7 +305,9 @@ export function TwinPage({ onToast }: TwinPageProps) {
                 (memTab === 'list' ? memories : searchResults).map((mem) => (
                   <div key={mem.id} className="card-subtle" style={{ padding: '8px 10px' }}>
                     <div className="between" style={{ marginBottom: 3 }}>
-                      <span className="badge" style={{ fontSize: 10.5 }}>{mem.memory_type}</span>
+                      <span className="badge" style={{ fontSize: 10.5 }}>
+                        {MEMORY_TYPE_LABELS[mem.memory_type] || mem.memory_type}
+                      </span>
                       <button
                         className="btn btn-ghost btn-sm"
                         style={{ padding: 3, color: 'var(--danger)' }}
@@ -323,10 +333,10 @@ export function TwinPage({ onToast }: TwinPageProps) {
                 与 {activeAvatar.name} 对话
               </h1>
               <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                情绪感知：<strong>{mood?.label || '平静'}</strong> · {mood?.tone_guidance || activeAvatar.desc}
+                {mood?.label ? `当前状态：${mood.label}` : activeAvatar.desc}
               </div>
             </div>
-            {mood?.reduce_push && <span className="badge badge-warning">低落安抚保护已开启</span>}
+            {mood?.reduce_push && <span className="badge badge-warning">温和陪伴模式</span>}
           </div>
 
           <div className="chat-stream">
@@ -356,7 +366,7 @@ export function TwinPage({ onToast }: TwinPageProps) {
                   <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)', marginTop: 4 }}>
                     晚上好，今天想从哪一科开始？
                   </div>
-                  <div className="muted">我会结合你的 25 题学习画像与长期记忆陪你推进备考节奏</div>
+                  <div className="muted">随时聊聊学习计划、困惑或心情，我会陪你稳步推进</div>
                   <div className="chips" style={{ justifyContent: 'center', marginTop: 8, maxWidth: 560 }}>
                     {QUICK_PROMPTS.map((q) => (
                       <button key={q} className="chip" onClick={() => void handleSend(q)}>

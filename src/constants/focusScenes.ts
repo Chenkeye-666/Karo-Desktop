@@ -37,7 +37,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'sanctuary',
     name: '星夜观星窗',
-    subtitle: 'Karo 原创 · 黄铜台灯与拱形星窗',
+    subtitle: '黄铜台灯与拱形星窗',
     kind: 'image',
     url: focusSanctuaryImg,
     particles: 'stars',
@@ -46,7 +46,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-snow',
     name: '雪山书房',
-    subtitle: '4K 全景雪岭湖畔原木书桌',
+    subtitle: '雪岭湖畔原木书桌',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-snow.jpg'),
     particles: 'snow',
@@ -55,7 +55,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-rain',
     name: '雨山暖灯',
-    subtitle: '4K 雨雾青山与窗前暖光',
+    subtitle: '雨雾青山与窗前暖光',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-rain.jpg'),
     particles: 'rain',
@@ -64,7 +64,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-sakura',
     name: '京都樱庭',
-    subtitle: '4K 春日落樱庭院窗台',
+    subtitle: '春日落樱庭院窗台',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-sakura.jpg'),
     particles: 'sakura',
@@ -73,7 +73,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-forest',
     name: '晨雾林屋',
-    subtitle: '4K 森林木屋与浮动光尘',
+    subtitle: '森林木屋与林间光影',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-forest.jpg'),
     particles: 'sunmotes',
@@ -82,7 +82,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-anime-summer',
     name: '晴夏海窗',
-    subtitle: '4K 清爽夏日海风书房',
+    subtitle: '清爽夏日海风书房',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-anime-summer.jpg'),
     particles: 'sunmotes',
@@ -91,7 +91,7 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
   {
     id: 'study-anime-night',
     name: '星夜阁楼',
-    subtitle: '4K 静谧阁楼星夜书桌',
+    subtitle: '静谧阁楼星夜书桌',
     kind: 'image',
     url: getBuiltinMediaUrl('wallpapers/study-anime-night.jpg'),
     particles: 'stars',

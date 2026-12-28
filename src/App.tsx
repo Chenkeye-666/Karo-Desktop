@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
 import { api } from './api/client'
+import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/OnboardingGuide'
 import { NavKey, Sidebar } from './components/Sidebar'
 import { ToastMessage, ToastStack } from './components/Toast'
 import { BrainPage } from './pages/BrainPage'
@@ -42,6 +43,7 @@ export function App() {
   const [user, setUser] = useState<UserAccount | null>(null)
   const [activeTimerBadge, setActiveTimerBadge] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+  const [guideOpen, setGuideOpen] = useState(false)
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -86,6 +88,36 @@ export function App() {
   }, [bootstrap])
 
   useEffect(() => {
+    if (!ready) return
+    try {
+      if (localStorage.getItem(ONBOARDING_STORAGE_KEY) !== '1') {
+        const t = setTimeout(() => setGuideOpen(true), 360)
+        return () => clearTimeout(t)
+      }
+    } catch {
+      // ignore storage access issues
+    }
+  }, [ready])
+
+  const handleFinishGuide = useCallback(
+    (goTo?: NavKey) => {
+      try {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, '1')
+      } catch {
+        // ignore
+      }
+      setGuideOpen(false)
+      if (goTo) setNav(goTo)
+      if (goTo === 'settings') {
+        pushToast('填入 API 密钥并点击保存即可生效', 'info')
+      } else {
+        pushToast('一切就绪，开始今天的专注吧', 'success')
+      }
+    },
+    [pushToast]
+  )
+
+  useEffect(() => {
     const unsub = window.karoDesktop?.onImmersiveChanged((next) => {
       setImmersive(next)
       if (next) setNav('timer')
@@ -125,7 +157,7 @@ export function App() {
       api.setBaseUrl(status.apiBaseUrl)
     }
     await api.ensureAuthenticated()
-    pushToast('本地后端已重启就绪', 'success')
+    pushToast('服务已重启完成', 'success')
   }
 
   function handleToggleTheme() {
@@ -152,9 +184,9 @@ export function App() {
         <div className="brand-mark" style={{ width: 58, height: 58, fontSize: 28, borderRadius: 16 }}>
           K
         </div>
-        <h2 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: 22 }}>正在唤醒 Karo 书斋引擎…</h2>
+        <h2 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: 22 }}>正在打开 Karo 书斋…</h2>
         <div className="muted">
-          {bootError ? `启动异常：${bootError}` : '连接内置本地 Flask + SQLite 并准备你的个人工作台'}
+          {bootError ? `启动遇到问题：${bootError}` : '正在准备你的私人学习空间…'}
         </div>
         {bootError && (
           <button className="btn btn-primary" onClick={() => void bootstrap()}>
@@ -172,11 +204,11 @@ export function App() {
           active={nav}
           onSelect={setNav}
           backendOnline={sidecarStatus ? sidecarStatus.running : true}
-          backendPort={sidecarStatus?.port ?? 15080}
           userNickname={user?.nickname || ''}
           activeTimerBadge={activeTimerBadge}
           theme={settings.theme}
           onToggleTheme={handleToggleTheme}
+          onOpenGuide={() => setGuideOpen(true)}
         />
       )}
 
@@ -211,9 +243,17 @@ export function App() {
             onSaveDesktopSettings={handleSaveSettings}
             onRestartBackend={handleRestartBackend}
             onUserUpdated={setUser}
+            onOpenGuide={() => setGuideOpen(true)}
           />
         </div>
       </main>
+
+      <OnboardingGuide
+        open={guideOpen}
+        immersive={immersive}
+        onNavigate={setNav}
+        onFinish={handleFinishGuide}
+      />
 
       <ToastStack items={toasts} />
     </div>

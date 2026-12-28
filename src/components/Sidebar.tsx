@@ -2,6 +2,7 @@ import {
   Brain,
   Calculator,
   Clock,
+  Compass,
   Landmark,
   Moon,
   Settings,
@@ -15,11 +16,11 @@ interface SidebarProps {
   active: NavKey
   onSelect: (key: NavKey) => void
   backendOnline: boolean
-  backendPort: number
   userNickname: string
   activeTimerBadge: string | null
   theme: 'dark' | 'light'
   onToggleTheme: () => void
+  onOpenGuide: () => void
 }
 
 const STUDY_NAV: Array<{ key: NavKey; label: string; icon: typeof Clock }> = [
@@ -34,11 +35,11 @@ export function Sidebar({
   active,
   onSelect,
   backendOnline,
-  backendPort,
   userNickname,
   activeTimerBadge,
   theme,
   onToggleTheme,
+  onOpenGuide,
 }: SidebarProps) {
   return (
     <aside className="sidebar">
@@ -46,12 +47,12 @@ export function Sidebar({
         <div className="brand-mark">K</div>
         <div style={{ minWidth: 0 }}>
           <div className="brand-title">Karo 书斋</div>
-          <div className="brand-sub">{userNickname || '个人备考 AI 工作台'}</div>
+          <div className="brand-sub">{userNickname || '我的私人书斋'}</div>
         </div>
       </div>
 
       {activeTimerBadge && active !== 'timer' && (
-        <button className="sidebar-timer-pill" onClick={() => onSelect('timer')} title="点击回到专注圣殿">
+        <button className="sidebar-timer-pill" onClick={() => onSelect('timer')} title="回到专注圣殿">
           <span className="row" style={{ gap: 8, fontSize: 12.5, fontWeight: 600 }}>
             <span className="pulse-dot" />
             专注中
@@ -63,10 +64,11 @@ export function Sidebar({
       )}
 
       <div className="nav-list">
-        <div className="nav-group-label">Study OS</div>
+        <div className="nav-group-label">学习空间</div>
         {STUDY_NAV.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
+            data-tour={`nav-${key}`}
             className={`nav-item ${active === key ? 'active' : ''}`}
             onClick={() => onSelect(key)}
           >
@@ -80,37 +82,44 @@ export function Sidebar({
           </button>
         ))}
 
-        <div className="nav-group-label" style={{ marginTop: 14 }}>Workspace</div>
+        <div className="nav-group-label" style={{ marginTop: 14 }}>偏好</div>
         <button
+          data-tour="nav-settings"
           className={`nav-item ${active === 'settings' ? 'active' : ''}`}
           onClick={() => onSelect('settings')}
         >
           <Settings size={17} strokeWidth={1.9} />
-          <span>个人与引擎设置</span>
+          <span>设置</span>
         </button>
       </div>
 
       <div className="sidebar-footer">
         <button
           className="btn btn-ghost"
+          onClick={onOpenGuide}
+          style={{ width: '100%', justifyContent: 'flex-start', padding: '7px 10px' }}
+        >
+          <Compass size={15} color="var(--teal)" />
+          <span>新手引导</span>
+        </button>
+
+        <button
+          className="btn btn-ghost"
           onClick={onToggleTheme}
           style={{ width: '100%', justifyContent: 'flex-start', padding: '7px 10px' }}
         >
           {theme === 'dark' ? <Sun size={15} color="var(--accent)" /> : <Moon size={15} color="var(--accent)" />}
-          <span>{theme === 'dark' ? '宣纸日光主题' : '深夜墨砚主题'}</span>
+          <span>{theme === 'dark' ? '浅色宣纸主题' : '深色星夜主题'}</span>
         </button>
 
-        <div className="status-pill" title={`内置本地 Flask 端口: ${backendPort}`}>
-          <span className={`status-dot ${backendOnline ? '' : 'offline'}`} />
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 12 }}>
-              {backendOnline ? '本地引擎在线' : '引擎离线'}
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              127.0.0.1:{backendPort}
+        {!backendOnline && (
+          <div className="status-pill">
+            <span className="status-dot offline" />
+            <div style={{ fontWeight: 600, color: 'var(--danger)', fontSize: 12 }}>
+              服务已断开
             </div>
           </div>
-        </div>
+        )}
       </div>
     </aside>
   )

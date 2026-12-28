@@ -51,9 +51,9 @@ export function FocusSceneDrawer({
         <div className="between" style={{ marginBottom: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
-              沉浸自习室场景
+              自习室场景
             </div>
-            <div className="muted">7 套精选 4K 静谧书房（配微粒光效）· 支持导入本地视频与 Wallpaper Engine</div>
+            <div className="muted">选择喜欢的书房背景，或导入本地图片与视频</div>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>
             <X size={16} />
@@ -62,7 +62,7 @@ export function FocusSceneDrawer({
 
         <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
           <button className="btn btn-primary btn-sm" onClick={onImportWallpaper}>
-            <FolderPlus size={14} /> 导入本地图片 / MP4 视频
+            <FolderPlus size={14} /> 导入图片 / 视频
           </button>
           <button className="btn btn-sm" onClick={onImportWallpaperEngine}>
             <Sparkles size={14} /> 从 Wallpaper Engine 导入
@@ -70,7 +70,7 @@ export function FocusSceneDrawer({
         </div>
 
         <div className="studio-drawer-scroll">
-          <div className="muted" style={{ marginBottom: 8, fontWeight: 600 }}>内置书房场景（7）</div>
+          <div className="muted" style={{ marginBottom: 8, fontWeight: 600 }}>精选场景</div>
           <div className="scene-grid">
             {BUILTIN_SCENES.map((scene) => {
               const active = selectedSceneId === scene.id
@@ -96,7 +96,7 @@ export function FocusSceneDrawer({
           {customWallpapers.length > 0 && (
             <>
               <div className="muted" style={{ margin: '16px 0 8px', fontWeight: 600 }}>
-                自定义导入壁纸 / 动态视频（{customWallpapers.length}）
+                我的背景（{customWallpapers.length}）
               </div>
               <div className="scene-grid">
                 {customWallpapers.map((wp) => {
@@ -200,9 +200,9 @@ export function FocusAudioDrawer({
         <div className="between" style={{ marginBottom: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
-              双轨声景混音台
+              声景与音乐
             </div>
-            <div className="muted">真实自然白噪音 + 专注纯音乐独立调音叠加，支持导入本地音频</div>
+            <div className="muted">自由搭配自然白噪音与专注纯音乐</div>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>
             <X size={16} />
@@ -214,7 +214,7 @@ export function FocusAudioDrawer({
           <div className="card-subtle col" style={{ gap: 10 }}>
             <div className="between">
               <strong className="row" style={{ fontSize: 14 }}>
-                <Wind size={15} color="var(--teal)" /> 轨道 A · 自然白噪音
+                <Wind size={15} color="var(--teal)" /> 自然白噪音
               </strong>
               <div className="row" style={{ gap: 6, width: 150 }}>
                 {ambientId === 'none' ? <VolumeX size={14} color="var(--text-muted)" /> : <Volume2 size={14} color="var(--teal)" />}
@@ -251,10 +251,10 @@ export function FocusAudioDrawer({
           <div className="card-subtle col" style={{ gap: 12 }}>
             <div className="between">
               <strong className="row" style={{ fontSize: 14 }}>
-                <Music size={15} color="var(--accent)" /> 轨道 B · 专注纯音乐
+                <Music size={15} color="var(--accent)" /> 专注纯音乐
               </strong>
               <button className="btn btn-sm" onClick={onImportMusic}>
-                <FolderPlus size={13} /> 导入本地 MP3/WAV
+                <FolderPlus size={13} /> 导入本地音乐
               </button>
             </div>
 

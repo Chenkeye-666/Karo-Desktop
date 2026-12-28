@@ -171,7 +171,7 @@ export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
       await loadWrongs()
     } catch (err) {
       if (err instanceof KaroApiError && err.code === 'WRONG_DUPLICATE') {
-        onToast('该题目已在错题本中（已自动指纹去重）', 'info')
+        onToast('这道题已经在错题本里了', 'info')
       } else {
         onToast(err instanceof Error ? err.message : '收录失败', 'error')
       }
@@ -214,16 +214,14 @@ export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">AI 解题室</h1>
-          <p className="page-desc">
-            支持任意位置 Ctrl+V 贴图 OCR · 流式分步推导（KaTeX 数学公式）· 公式安全指纹去重错题集
-          </p>
+          <p className="page-desc">粘贴题目截图或输入题干，获取分步解析并沉淀到错题本</p>
         </div>
         <div className="tabs">
           <button className={`tab ${tab === 'solve' ? 'active' : ''}`} onClick={() => setTab('solve')}>
-            分步演草纸
+            解题
           </button>
           <button className={`tab ${tab === 'wrongs' ? 'active' : ''}`} onClick={() => setTab('wrongs')}>
-            精装错题本 ({wrongs.length})
+            错题本 ({wrongs.length})
           </button>
         </div>
       </div>
@@ -231,7 +229,7 @@ export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
       {tab === 'solve' && (
         <div style={{ display: 'grid', gridTemplateColumns: '430px 1fr', gap: 18, flex: 1, minHeight: 0 }}>
           {/* 左侧题干与截图区 */}
-          <div className="card col" style={{ minHeight: 0 }}>
+          <div className="card col" data-tour="solve-input" style={{ minHeight: 0 }}>
             <div className="between">
               <strong style={{ fontSize: 14 }}>题目输入区</strong>
               <select className="select" style={{ width: 112 }} value={subject} onChange={(e) => setSubject(e.target.value)}>
@@ -255,9 +253,9 @@ export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
               <div className="dropzone" style={{ padding: 15 }} onClick={() => imgInputRef.current?.click()}>
                 <div className="row" style={{ justifyContent: 'center' }}>
                   <ImageIcon size={17} color="var(--accent)" />
-                  <strong style={{ fontSize: 13.5 }}>{ocrBusy ? '视觉模型识别中…' : '点击选图，或直接 Ctrl+V 粘贴题目截图'}</strong>
+                  <strong style={{ fontSize: 13.5 }}>{ocrBusy ? '正在识别图片题目…' : '点击选图，或直接 Ctrl+V 粘贴截图'}</strong>
                 </div>
-                <div className="muted" style={{ marginTop: 3, fontSize: 11.5 }}>PNG / JPG ≤ 10MB（设置页填入视觉模型即享真公式 OCR）</div>
+                <div className="muted" style={{ marginTop: 3, fontSize: 11.5 }}>支持 PNG / JPG 题目截图</div>
               </div>
             )}
 
@@ -286,7 +284,7 @@ export function SolvePage({ onToast, isActive = true }: SolvePageProps) {
             <textarea
               className="textarea"
               style={{ flex: 1, minHeight: 150, fontFamily: 'var(--font-mono)', fontSize: 13 }}
-              placeholder="输入或校对题干，例如：求极限 $\lim_{x \to 0} \frac{\sin x - x}{x^3}$ …"
+              placeholder="输入或校对题目内容…"
               value={questionText}
               onChange={(e) => {
                 const next = e.target.value

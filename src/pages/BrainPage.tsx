@@ -167,7 +167,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
           continue
         }
         const created = await api.uploadBrainFile(file, fileSubject)
-        onToast(`已上传《${created.title}》，后台正在切片`, 'success')
+        onToast(`已上传《${created.title}》，正在整理内容`, 'success')
       }
       await loadFiles()
     } catch (err) {
@@ -244,12 +244,12 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
         })
         setActiveNote(updated)
         setNoteDirty(false)
-        onToast(`笔记已保存（v${updated.version}）`, 'success')
+        onToast('笔记已保存', 'success')
       } else {
         const created = await api.createBrainNote({ title, content_md, tags })
         setActiveNote(created)
         setNoteDirty(false)
-        onToast('新笔记已创建并切片入库', 'success')
+        onToast('新笔记已创建', 'success')
       }
       await loadNotes()
     } catch (err) {
@@ -337,7 +337,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
       setCardFront('')
       setCardBack('')
       setShowCardForm(false)
-      onToast('已加入 SM-2 复习队列', 'success')
+      onToast('闪卡已创建', 'success')
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '创建闪卡失败', 'error')
@@ -348,7 +348,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     try {
       const updated = await api.reviewFlashcard(id, quality)
       setCardFlipped(false)
-      onToast(`记忆已调度 · 下次间隔 ${updated.interval_days} 天`, 'success')
+      onToast(`已记录，${updated.interval_days} 天后再次复习`, 'success')
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '评分失败', 'error')
@@ -388,9 +388,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">学习智脑</h1>
-          <p className="page-desc">Markdown + KaTeX 知识工坊 · 真 PDF 切片 · 带引用流式 RAG · SM-2 闪卡</p>
+          <p className="page-desc">整理笔记、管理资料、随时问答与闪卡复习</p>
         </div>
-        <div className="tabs">
+        <div className="tabs" data-tour="brain-tabs">
           <button className={`tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
             <BookOpen size={13} /> 笔记 ({notes.length})
           </button>
@@ -459,7 +459,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                       </button>
                     </div>
                     <div className="muted" style={{ marginTop: 3, fontSize: 11.5 }}>
-                      v{n.version} · {new Date(n.updated_at).toLocaleDateString()}
+                      {new Date(n.updated_at).toLocaleDateString()}
                     </div>
                     {n.tags?.length > 0 && (
                       <div className="chips" style={{ marginTop: 6, gap: 4 }}>
@@ -537,7 +537,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     borderColor: 'var(--border-subtle)',
                     padding: 16,
                   }}
-                  placeholder="支持 Markdown 语法与 LaTeX 数学公式，例如 $\int_0^\pi \sin x\,dx = 2$…"
+                  placeholder="开始记录想法、知识点或数学公式…"
                   value={noteContent}
                   onChange={(e) => {
                     setNoteContent(e.target.value)
@@ -560,15 +560,15 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                   {noteContent.trim() ? (
                     <MarkdownView content={noteContent} />
                   ) : (
-                    <div className="empty-state">左侧输入 Markdown / 公式后在此实时排版预览</div>
+                    <div className="empty-state">在这里实时预览排版效果</div>
                   )}
                 </div>
               )}
             </div>
 
             <div className="between" style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingTop: 4 }}>
-              <span>{noteContent.length} 字 · Ctrl+S 快捷保存</span>
-              <span>{activeNote ? `乐观锁版本 v${activeNote.version}` : '新建草稿'}</span>
+              <span>{noteContent.length} 字 · Ctrl+S 保存</span>
+              <span>{activeNote ? (noteDirty ? '有未保存修改' : '已保存') : '新笔记'}</span>
             </div>
           </div>
         </div>
@@ -607,9 +607,9 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             >
               <Upload size={22} color="var(--accent)" />
               <div style={{ fontWeight: 600, marginTop: 6 }}>
-                {uploading ? '正在上传解析…' : '拖入或点击上传 PDF / DOCX / TXT / 图片（≤20MB）'}
+                {uploading ? '正在上传整理…' : '拖入或点击上传学习资料'}
               </div>
-              <div className="muted">中文 PDF 自动提取正文并做 450/80 滑动重叠切片，供资料问答精准溯源</div>
+              <div className="muted">支持 PDF、Word、TXT 和图片，上传后可直接提问</div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -650,7 +650,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                                 : 'badge-danger'
                           }`}
                         >
-                          {f.parse_status === 'ok' ? '已切片' : f.parse_status === 'parsing' ? '解析中' : '失败'}
+                          {f.parse_status === 'ok' ? '已就绪' : f.parse_status === 'parsing' ? '整理中' : '无法读取'}
                         </span>
                       </div>
                       <div className="muted" style={{ marginTop: 3 }}>
@@ -675,11 +675,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
           <div className="card col" style={{ minHeight: 0 }}>
             <div className="card-title">
-              <span>知识切片预览</span>
-              {selectedFile && <span className="badge badge-gold">{selectedFile.chunks?.length || 0} 切片</span>}
+              <span>内容预览</span>
+              {selectedFile && <span className="badge badge-gold">{selectedFile.chunks?.length || 0} 段</span>}
             </div>
             {!selectedFile ? (
-              <div className="empty-state">选择左侧资料查看摘要与分段切片</div>
+              <div className="empty-state">选择左侧资料查看摘要与正文</div>
             ) : (
               <div className="col" style={{ flex: 1, overflowY: 'auto' }}>
                 <div className="card-subtle">
@@ -688,7 +688,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                 </div>
                 {(selectedFile.chunks || []).map((c) => (
                   <div key={c.seq} className="card-subtle" style={{ fontSize: 13 }}>
-                    <div className="muted" style={{ marginBottom: 4, fontFamily: 'var(--font-mono)' }}>CHUNK #{c.seq}</div>
+                    <div className="muted" style={{ marginBottom: 4 }}>第 {c.seq + 1} 段</div>
                     <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
                   </div>
                 ))}
@@ -710,11 +710,11 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             >
               <option value="all">全部资料与笔记</option>
               <option value="file">仅上传资料</option>
-              <option value="note">仅 Markdown 笔记</option>
+              <option value="note">仅笔记</option>
             </select>
             <input
               className="input"
-              placeholder="基于你的个人知识库提问（零命中不编造、不扣配额）…"
+              placeholder="针对你的资料和笔记提问…"
               value={ragQuestion}
               onChange={(e) => setRagQuestion(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleRagAsk()}
@@ -740,13 +740,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                   <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
                     向你的私人知识库发问
                   </div>
-                  <div className="muted">系统使用 BM25+ 召回你的 PDF / DOCX / 笔记片段并给出带引用的精准解答</div>
+                  <div className="muted">我会结合你上传的资料与笔记为你解答，并标注原文出处</div>
                 </div>
               )}
             </div>
 
             <div className="col" style={{ overflowY: 'auto' }}>
-              <strong style={{ fontSize: 13.5 }}>引用溯源（{ragCitations.length}）</strong>
+              <strong style={{ fontSize: 13.5 }}>参考出处（{ragCitations.length}）</strong>
               {ragCitations.length === 0 ? (
                 <div className="muted">回答生成后将在此展示命中的原文出处</div>
               ) : (
@@ -800,7 +800,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
               <textarea
                 className="textarea"
                 style={{ minHeight: 88 }}
-                placeholder="背面：标准答案 / 推导（支持 Markdown 与 LaTeX）…"
+                placeholder="背面：写下答案或要点…"
                 value={cardBack}
                 onChange={(e) => setCardBack(e.target.value)}
               />
@@ -822,7 +822,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
           ) : (
             <div className="col" style={{ alignItems: 'center', justifyContent: 'center', flex: 1, gap: 18, padding: '10px 0' }}>
               <div className="muted">
-                卡片 {cardIndex + 1} / {cards.length} · 间隔 {currentCard.interval_days} 天 · EF {currentCard.ease_factor.toFixed(2)}
+                第 {cardIndex + 1} / {cards.length} 张 · 下次间隔 {currentCard.interval_days} 天
               </div>
 
               <div className="flashcard-stage">
