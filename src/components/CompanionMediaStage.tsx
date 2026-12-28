@@ -100,6 +100,12 @@ export function CompanionMediaStage({
       setVisibleSlot(null)
       video0Ref.current?.pause()
       video1Ref.current?.pause()
+      // 若 poke 槽位配置的是 GIF（无 ended 事件），3.5 秒后自动切回 idle 防卡死
+      if (resolved.kind === 'image' && resolved.url && !targetLoop) {
+        safetyTimerRef.current = setTimeout(() => {
+          onOneShotRef.current?.()
+        }, 3500)
+      }
       return
     }
 
