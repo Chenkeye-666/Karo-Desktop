@@ -348,8 +348,23 @@ function createTray(): void {
   refreshTrayMenu()
 }
 
+function applyTitleBarOverlay(isDarkSurface: boolean): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (process.platform !== 'win32' && process.platform !== 'linux') return
+  try {
+    mainWindow.setTitleBarOverlay({
+      color: '#00000000',
+      symbolColor: isDarkSurface ? '#f3ede2' : '#4a3d2f',
+      height: 34,
+    })
+  } catch {
+    // ignore on platforms without titleBarOverlay support
+  }
+}
+
 async function createWindow() {
   const settings = loadSettings()
+  const isDarkInit = settings.theme !== 'light'
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -357,8 +372,14 @@ async function createWindow() {
     minHeight: 700,
     title: '星页',
     icon: getAppIconPath(),
-    backgroundColor: settings.theme === 'light' ? '#f5f1e8' : '#0d1017',
+    backgroundColor: isDarkInit ? '#0d1017' : '#f5f1e8',
     autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#00000000',
+      symbolColor: '#f3ede2',
+      height: 34,
+    },
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -423,11 +444,18 @@ function registerIpc() {
 
   ipcMain.handle('karo:save-settings', async (_event, partial: Partial<DesktopSettings>, restartBackend = true) => {
     const next = saveSettings(partial)
+    if (mainWindow && !mainWindow.isDestroyed() && partial.theme) {
+      mainWindow.setBackgroundColor(next.theme === 'light' ? '#f5f1e8' : '#0d1017')
+    }
     let status = sidecar?.getStatus() ?? null
     if (restartBackend && sidecar) {
       status = await sidecar.start(next)
     }
     return { settings: next, status }
+  })
+
+  ipcMain.on('karo:titlebar-surface', (_e, isDarkSurface: boolean) => {
+    applyTitleBarOverlay(Boolean(isDarkSurface))
   })
 
   ipcMain.handle('karo:restart-backend', async () => {

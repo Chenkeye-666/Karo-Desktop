@@ -41,6 +41,7 @@ export interface KaroDesktopBridge {
   sendTimerCommand: (cmd: TimerCommandPayload) => void
   onTimerCommand: (cb: (cmd: TimerCommandPayload) => void) => () => void
   focusMainWindow: () => Promise<void>
+  setTitleBarSurface: (isDarkSurface: boolean) => void
 
   // Windows Per-Process DND
   getDndStatus: () => Promise<DndStatus>
@@ -95,6 +96,7 @@ const bridge: KaroDesktopBridge = {
   sendTimerCommand: (cmd) => ipcRenderer.send('karo:timer-command', cmd),
   onTimerCommand: (cb) => subscribe('karo:timer-command', cb),
   focusMainWindow: () => ipcRenderer.invoke('karo:focus-main'),
+  setTitleBarSurface: (isDarkSurface) => ipcRenderer.send('karo:titlebar-surface', isDarkSurface),
 
   getDndStatus: () => ipcRenderer.invoke('karo:dnd-get-status'),
   setDndEnabled: (enabled) => ipcRenderer.invoke('karo:dnd-set-enabled', enabled),

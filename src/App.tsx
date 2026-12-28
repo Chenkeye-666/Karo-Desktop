@@ -45,6 +45,12 @@ export function App() {
   const [activeTimerBadge, setActiveTimerBadge] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [guideOpen, setGuideOpen] = useState(false)
+  const [twinTheater, setTwinTheater] = useState(false)
+
+  useEffect(() => {
+    const isDarkSurface = settings.theme === 'dark' || nav === 'timer' || (nav === 'twin' && twinTheater)
+    window.karoDesktop?.setTitleBarSurface(isDarkSurface)
+  }, [settings.theme, nav, twinTheater])
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -200,6 +206,7 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {!immersive && <div className="window-drag-strip" aria-hidden="true" />}
       {!immersive && (
         <Sidebar
           active={nav}
@@ -229,6 +236,7 @@ export function App() {
             onToast={pushToast}
             isActive={nav === 'twin'}
             focusSceneId={settings.focusSceneId}
+            onViewModeChange={(mode) => setTwinTheater(mode === 'theater')}
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'brain' ? 'flex' : 'none' }}>

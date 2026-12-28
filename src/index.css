@@ -142,6 +142,16 @@ body,
     var(--bg-app);
 }
 
+.window-drag-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 142px;
+  height: 34px;
+  -webkit-app-region: drag;
+  z-index: 40;
+}
+
 .sidebar {
   width: 224px;
   flex-shrink: 0;
@@ -149,7 +159,7 @@ body,
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 20px 14px 16px;
+  padding: 34px 14px 16px;
   gap: 18px;
   user-select: none;
 }
@@ -159,6 +169,7 @@ body,
   align-items: center;
   gap: 11px;
   padding: 4px 8px;
+  -webkit-app-region: drag;
 }
 
 .brand-mark {
@@ -364,7 +375,7 @@ body,
 .page-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 26px 32px 42px;
+  padding: 38px 32px 42px;
 }
 
 .page-full {
@@ -372,7 +383,7 @@ body,
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 22px 28px 22px;
+  padding: 38px 28px 22px;
   overflow: hidden;
 }
 
@@ -1339,7 +1350,7 @@ input[type='range'] {
 
 .immersive-topbar {
   position: absolute;
-  top: 22px;
+  top: 40px;
   left: 28px;
   right: 28px;
   z-index: 10;
@@ -2017,7 +2028,7 @@ input[type='range'] {
 .vn-topbar {
   position: relative;
   z-index: 10;
-  padding: 16px 24px 10px;
+  padding: 40px 24px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;

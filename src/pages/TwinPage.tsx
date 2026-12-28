@@ -59,6 +59,7 @@ interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   isActive?: boolean
   focusSceneId?: string
+  onViewModeChange?: (mode: 'standard' | 'theater') => void
 }
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -72,7 +73,12 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
 const VIEW_MODE_KEY = 'karo_twin_view_mode_v1'
 
-export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' }: TwinPageProps) {
+export function TwinPage({
+  onToast,
+  isActive = true,
+  focusSceneId = 'sanctuary',
+  onViewModeChange,
+}: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
   const [mood, setMood] = useState<TwinMood | null>(null)
   const [messages, setMessages] = useState<TwinMessage[]>([])
@@ -216,6 +222,10 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       void window.karoDesktop.listCompanionMedia().then(setMediaMap).catch(() => undefined)
     }
   }, [loadAll, loadStudySnapshot])
+
+  useEffect(() => {
+    onViewModeChange?.(viewMode)
+  }, [viewMode, onViewModeChange])
 
   useEffect(() => {
     if (isActive) {
