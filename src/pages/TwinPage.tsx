@@ -247,6 +247,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   }
 
   async function handleSwitchAvatar(id: TwinAvatarId) {
+    if (id === currentAvatarId) return
     if (streaming) {
       onToast('请等待当前回复完成或先点击停止', 'info')
       return
