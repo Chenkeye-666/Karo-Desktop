@@ -16,6 +16,23 @@ from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
 
 DEFAULT_AVATAR_ID = "a1"
+CUSTOM_OC_ID_RE = re.compile(r"^oc_[a-z0-9]{1,20}$")
+
+
+def is_custom_avatar_id(avatar_id: str | None) -> bool:
+    val = str(avatar_id or "")
+    return val == "custom" or bool(CUSTOM_OC_ID_RE.match(val))
+
+
+def is_valid_avatar_id(avatar_id: str | None) -> bool:
+    val = str(avatar_id or "")
+    return val in AVATAR_PRESETS or bool(CUSTOM_OC_ID_RE.match(val))
+
+
+def _get_preset(avatar_id: str | None) -> dict:
+    if is_custom_avatar_id(avatar_id):
+        return AVATAR_PRESETS["custom"]
+    return AVATAR_PRESETS.get(str(avatar_id or ""), AVATAR_PRESETS[DEFAULT_AVATAR_ID])
 MAX_INT64 = (1 << 63) - 1
 TWIN_CHAT_MAX_TOKENS = 2048
 TWIN_MEMORY_CHAT_TOP_K = 5
@@ -224,7 +241,7 @@ def _derive_persona_from_portrait(portrait: dict, avatar_id: str) -> dict:
     weakness = list(profile_data.get("weakness") or [])
     if not personality:
         personality = ["温和陪伴", "结构化引导"]
-    preset = AVATAR_PRESETS.get(avatar_id, AVATAR_PRESETS[DEFAULT_AVATAR_ID])
+    preset = _get_preset(avatar_id)
     return {
         "personality": personality,
         "weakness": weakness,
@@ -234,9 +251,9 @@ def _derive_persona_from_portrait(portrait: dict, avatar_id: str) -> dict:
 
 def _serialize_profile(profile, portrait: dict) -> dict:
     avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
-    if avatar_id not in AVATAR_PRESETS:
+    if not is_valid_avatar_id(avatar_id):
         avatar_id = DEFAULT_AVATAR_ID
-    preset = AVATAR_PRESETS[avatar_id]
+    preset = _get_preset(avatar_id)
     intimacy = int(profile.intimacy) if profile is not None else 0
     level, level_title = compute_level(intimacy)
     derived = _derive_persona_from_portrait(portrait, avatar_id)
@@ -270,7 +287,7 @@ def _get_or_create_profile(user_id: int, portrait: dict, *, avatar_id: str | Non
     """确保 twin_profile 存在（不 commit，由调用方统一提交；兼容 MySQL REPEATABLE READ 并发首建）。"""
     profile = repository.get_twin_profile(user_id)
     target_avatar = avatar_id or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
-    if target_avatar not in AVATAR_PRESETS:
+    if not is_valid_avatar_id(target_avatar):
         target_avatar = DEFAULT_AVATAR_ID
     derived = _derive_persona_from_portrait(portrait, target_avatar)
 
@@ -425,7 +442,7 @@ def _build_llm_messages(
     custom_persona: dict | None = None,
     study_snapshot: dict | None = None,
 ) -> list[dict]:
-    preset = AVATAR_PRESETS.get(avatar_id, AVATAR_PRESETS[DEFAULT_AVATAR_ID])
+    preset = _get_preset(avatar_id)
     user_info = (portrait or {}).get("user") or {}
     profile_info = (portrait or {}).get("profile") or {}
     nickname = _clean_prompt_field(user_info.get("nickname"), "同学", max_len=24)
@@ -438,7 +455,7 @@ def _build_llm_messages(
     char_title = preset.get("role_title", "二次元学伴")
     char_style = preset["style"]
     speech_rules = preset.get("speech_rules", "")
-    if avatar_id == "custom" and isinstance(custom_persona, dict):
+    if is_custom_avatar_id(avatar_id) and isinstance(custom_persona, dict):
         char_name = _clean_prompt_field(custom_persona.get("name"), char_name, max_len=24)
         char_title = _clean_prompt_field(custom_persona.get("title"), char_title, max_len=32)
         char_style = _clean_prompt_field(custom_persona.get("style"), char_style, max_len=300)
@@ -495,13 +512,13 @@ def _build_mock_reply(
     custom_persona: dict | None = None,
     study_snapshot: dict | None = None,
 ) -> str:
-    preset = AVATAR_PRESETS.get(avatar_id, AVATAR_PRESETS[DEFAULT_AVATAR_ID])
+    preset = _get_preset(avatar_id)
     snippet = content[:16] + ("…" if len(content) > 16 else "")
     call = _clean_prompt_field(user_call_name, preset.get("default_call_name", "你"), max_len=24)
     focus_min = int((study_snapshot or {}).get("today_focus_min") or 0)
     focus_note = f"（今天已经专注 {focus_min} 分钟了呢）" if focus_min > 0 else ""
 
-    if avatar_id == "custom" and isinstance(custom_persona, dict):
+    if is_custom_avatar_id(avatar_id) and isinstance(custom_persona, dict):
         catch = _clean_prompt_field(custom_persona.get("catchphrase"), preset["catchphrases"][0], max_len=120)
         return f"（轻轻看向你）{call}，关于「{snippet}」我听到了。{catch} 我们先把眼前最重要的一小步定下来吧。{focus_note}"
 
@@ -576,7 +593,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
 
     existing_profile = repository.get_twin_profile(user_id)
     avatar_id = existing_profile.avatar_id if existing_profile is not None else DEFAULT_AVATAR_ID
-    if avatar_id not in AVATAR_PRESETS:
+    if not is_valid_avatar_id(avatar_id):
         avatar_id = DEFAULT_AVATAR_ID
     intimacy_score = int(existing_profile.intimacy) if existing_profile is not None else 0
     intimacy_level, _ = compute_level(intimacy_score)
@@ -803,9 +820,9 @@ def _evaluate_proactive_candidate(
 ) -> tuple[str, str, str] | None:
     """按当前情绪与对话间隔评估一条主动关怀候选 (scene, title, content)；无需打扰时返回 None。"""
     avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
-    if avatar_id not in AVATAR_PRESETS:
+    if not is_valid_avatar_id(avatar_id):
         avatar_id = DEFAULT_AVATAR_ID
-    preset = AVATAR_PRESETS[avatar_id]
+    preset = _get_preset(avatar_id)
 
     raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
     emotion = raw_emotion if raw_emotion in _EMOTION_META else "calm"

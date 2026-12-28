@@ -66,6 +66,7 @@ export interface KaroDesktopBridge {
     slot: CompanionSlot
   ) => Promise<{ canceled?: boolean; error?: string; media?: CompanionMediaMap }>
   removeCompanionSlotMedia: (avatarId: string, slot: CompanionSlot) => Promise<CompanionMediaMap>
+  removeAllCompanionMedia: (avatarId: string) => Promise<CompanionMediaMap>
 }
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -112,6 +113,8 @@ const bridge: KaroDesktopBridge = {
     ipcRenderer.invoke('karo:media-import-companion-slot', avatarId, slot),
   removeCompanionSlotMedia: (avatarId, slot) =>
     ipcRenderer.invoke('karo:media-remove-companion-slot', avatarId, slot),
+  removeAllCompanionMedia: (avatarId) =>
+    ipcRenderer.invoke('karo:media-remove-companion-all', avatarId),
 }
 
 contextBridge.exposeInMainWorld('karoDesktop', bridge)

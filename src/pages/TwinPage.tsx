@@ -30,12 +30,15 @@ import {
   type CompanionStudySnapshot,
   type CustomOcProfile,
   filterCleanProactive,
+  isCustomAvatarId,
   loadCallNames,
-  loadCustomOc,
+  loadCustomOcs,
+  removeCustomOcFromList,
   resolveCompanion,
   resolveProactiveNote,
   saveCallName,
-  saveCustomOc,
+  saveCustomOcs,
+  upsertCustomOc,
 } from '../constants/companions'
 import type {
   TwinAvatarId,
@@ -87,11 +90,12 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
     }
   })
 
-  const [customOc, setCustomOc] = useState<CustomOcProfile>(() => loadCustomOc())
-  const [callNames, setCallNames] = useState<Partial<Record<TwinAvatarId, string>>>(() => loadCallNames())
+  const [customOcs, setCustomOcs] = useState<CustomOcProfile[]>(() => loadCustomOcs())
+  const [callNames, setCallNames] = useState<Record<string, string>>(() => loadCallNames())
 
   const [studioOpen, setStudioOpen] = useState(false)
   const [studioTab, setStudioTab] = useState<'bond' | 'motion' | 'oc'>('bond')
+  const [studioOcCreate, setStudioOcCreate] = useState(false)
   const [theaterDrawer, setTheaterDrawer] = useState<'none' | 'log' | 'memory'>('none')
 
   // L2 Multi-State Video Media Map & Motion State
@@ -119,10 +123,18 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   const [searchResults, setSearchResults] = useState<TwinMemoryItem[]>([])
   const [personalizedEnabled, setPersonalizedEnabled] = useState(true)
 
-  const currentAvatarId: TwinAvatarId = (profile?.avatar_id as TwinAvatarId) || 'a1'
+  const rawAvatarId: TwinAvatarId = (profile?.avatar_id as TwinAvatarId) || 'a1'
+  const currentAvatarId: TwinAvatarId =
+    isCustomAvatarId(rawAvatarId) && !customOcs.some((c) => c.id === rawAvatarId)
+      ? 'a1'
+      : rawAvatarId
+  const activeCustomOc = useMemo(
+    () => (isCustomAvatarId(currentAvatarId) ? customOcs.find((c) => c.id === currentAvatarId) || null : null),
+    [currentAvatarId, customOcs]
+  )
   const activeChar = useMemo(
-    () => resolveCompanion(currentAvatarId, customOc),
-    [currentAvatarId, customOc]
+    () => resolveCompanion(currentAvatarId, customOcs),
+    [currentAvatarId, customOcs]
   )
   const activeMediaSlots = mediaMap[currentAvatarId]
   const activePosterUrl = activeMediaSlots?.poster?.url || activeChar.img
@@ -224,7 +236,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       setPokeBubble(null)
       setPokeMotionActive(false)
       setPreviewStateOverride(null)
-      const nextChar = resolveCompanion(id, customOc)
+      const nextChar = resolveCompanion(id, customOcs)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '切换失败', 'error')
@@ -292,12 +304,28 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
     setCallNames(saveCallName(currentAvatarId, nextName))
   }
 
-  function handleSaveCustomOc(nextOc: CustomOcProfile, switchToCustom: boolean) {
-    setCustomOc(nextOc)
-    saveCustomOc(nextOc)
-    if (switchToCustom) {
-      void handleSwitchAvatar('custom')
+  function handleSaveCustomOc(nextOc: CustomOcProfile, switchToOc: boolean) {
+    const nextList = upsertCustomOc(customOcs, nextOc)
+    setCustomOcs(nextList)
+    saveCustomOcs(nextList)
+    if (switchToOc) {
+      const saved = nextList.find((c) => c.id === nextOc.id) || nextList[nextList.length - 1]
+      if (saved) void handleSwitchAvatar(saved.id)
     }
+  }
+
+  async function handleDeleteCustomOc(id: TwinAvatarId) {
+    const nextList = removeCustomOcFromList(customOcs, id)
+    setCustomOcs(nextList)
+    saveCustomOcs(nextList)
+    if (window.karoDesktop) {
+      const nextMedia = await window.karoDesktop.removeAllCompanionMedia(id).catch(() => null)
+      if (nextMedia) setMediaMap(nextMedia)
+    }
+    if (currentAvatarId === id) {
+      await handleSwitchAvatar('a1')
+    }
+    onToast('自定义角色已删除', 'info')
   }
 
   async function handleLoadMore() {
@@ -343,8 +371,8 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
         {
           user_call_name: activeCallName,
           quick_scene: quickScene,
-          ...(currentAvatarId === 'custom'
-            ? { custom_persona: buildCustomPersonaPayload(customOc) }
+          ...(activeCustomOc
+            ? { custom_persona: buildCustomPersonaPayload(activeCustomOc) }
             : {}),
         }
       )
@@ -436,28 +464,33 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
         name: c.name,
         img: mediaMap[c.id]?.poster?.url || c.img,
         sub: c.roleTitle,
+        isCustom: false,
       })),
-      {
-        id: 'custom' as TwinAvatarId,
-        name: customOc.name || '自定义',
-        img: mediaMap.custom?.poster?.url || customOc.portraitUrl || '',
-        sub: '自定义 OC',
-      },
+      ...customOcs.map((oc) => ({
+        id: oc.id,
+        name: oc.name,
+        img: mediaMap[oc.id]?.poster?.url || oc.portraitUrl || '',
+        sub: oc.title || '自定义角色',
+        isCustom: true,
+      })),
     ],
-    [customOc.name, customOc.portraitUrl, mediaMap]
+    [customOcs, mediaMap]
   )
 
   const openBondModal = () => {
+    setStudioOcCreate(false)
     setStudioTab('bond')
     setStudioOpen(true)
   }
 
   const openMotionModal = () => {
+    setStudioOcCreate(false)
     setStudioTab('motion')
     setStudioOpen(true)
   }
 
-  const openOcModal = () => {
+  const openOcModal = (createNew = false) => {
+    setStudioOcCreate(createNew)
     setStudioTab('oc')
     setStudioOpen(true)
   }
@@ -484,23 +517,25 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
                 <button
                   key={item.id}
                   className={`vn-char-pill ${selected ? 'active' : ''}`}
-                  onClick={() => {
-                    if (item.id === 'custom' && !customOc.portraitUrl && currentAvatarId !== 'custom') {
-                      openOcModal()
-                    } else {
-                      void handleSwitchAvatar(item.id)
-                    }
-                  }}
+                  onClick={() => void handleSwitchAvatar(item.id)}
                 >
                   {item.img ? (
                     <img src={item.img} alt={item.name} />
                   ) : (
-                    <span className="vn-char-pill-plus"><Plus size={12} /></span>
+                    <span className="vn-char-pill-plus"><Sparkles size={12} /></span>
                   )}
                   <span>{item.name}</span>
                 </button>
               )
             })}
+            <button
+              className="vn-char-pill"
+              title="新建自定义角色"
+              onClick={() => openOcModal(true)}
+            >
+              <span className="vn-char-pill-plus"><Plus size={12} /></span>
+              <span>新建</span>
+            </button>
           </div>
 
           <div className="row" style={{ gap: 8 }}>
@@ -510,8 +545,8 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
             <button className="glass-btn" onClick={openMotionModal}>
               <Film size={13} /> 动态立绘
             </button>
-            <button className="glass-btn" onClick={openOcModal}>
-              <Sparkles size={13} /> OC 工坊
+            <button className="glass-btn" onClick={() => openOcModal(false)}>
+              <Sparkles size={13} /> {activeCustomOc ? '编辑角色' : '自定义角色'}
             </button>
             <button
               className={`glass-btn ${theaterDrawer === 'log' ? 'active' : ''}`}
@@ -700,10 +735,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
         <CompanionStudioModal
           open={studioOpen}
           initialTab={studioTab}
+          initialOcCreate={studioOcCreate}
           onClose={() => setStudioOpen(false)}
           character={activeChar}
+          activeAvatarId={currentAvatarId}
           posterUrl={activePosterUrl}
           mediaSlots={activeMediaSlots}
+          mediaMap={mediaMap}
           onImportSlotMedia={handleImportSlotMedia}
           onRemoveSlotMedia={handleRemoveSlotMedia}
           onPreviewMotionState={handlePreviewMotionState}
@@ -712,8 +750,10 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
           intimacy={intimacy}
           callName={callNames[currentAvatarId] || ''}
           onSaveCallName={handleSaveCallName}
-          customOc={customOc}
+          customOcs={customOcs}
           onSaveCustomOc={handleSaveCustomOc}
+          onDeleteCustomOc={handleDeleteCustomOc}
+          onSwitchAvatar={handleSwitchAvatar}
           onToast={onToast}
         />
       </div>
@@ -796,24 +836,18 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
               </div>
             </div>
 
-            {/* 5 槽位角色切换条（4 位二次元美少女 + OC 工坊） */}
-            <div className="between" style={{ marginTop: 10 }}>
-              <div className="row" style={{ gap: 7 }}>
+            {/* 角色切换条（4 位内置 + 全部自定义 OC + 新建按钮） */}
+            <div className="between" style={{ marginTop: 10, gap: 6 }}>
+              <div className="row" style={{ gap: 7, overflowX: 'auto', paddingBottom: 2, flex: 1 }}>
                 {rosterItems.map((item) => {
                   const isCurrent = currentAvatarId === item.id
                   return (
                     <button
                       key={item.id}
                       className={`avatar-thumb ${isCurrent ? 'active' : ''}`}
-                      style={isCurrent ? { borderColor: activeChar.accent } : undefined}
+                      style={{ flexShrink: 0, ...(isCurrent ? { borderColor: activeChar.accent } : {}) }}
                       title={`${item.name} · ${item.sub}`}
-                      onClick={() => {
-                        if (item.id === 'custom' && !customOc.portraitUrl && currentAvatarId !== 'custom') {
-                          openOcModal()
-                        } else {
-                          void handleSwitchAvatar(item.id)
-                        }
-                      }}
+                      onClick={() => void handleSwitchAvatar(item.id)}
                     >
                       {item.img ? (
                         <img src={item.img} alt={item.name} />
@@ -826,17 +860,42 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
                             placeItems: 'center',
                             background: 'var(--bg-elevated)',
                             color: 'var(--accent)',
+                            fontSize: 12,
+                            fontWeight: 700,
                           }}
                         >
-                          <Plus size={15} />
+                          {item.name.slice(0, 1)}
                         </span>
                       )}
                     </button>
                   )
                 })}
+                <button
+                  className="avatar-thumb"
+                  style={{ flexShrink: 0 }}
+                  title="新建自定义角色"
+                  onClick={() => openOcModal(true)}
+                >
+                  <span
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      display: 'grid',
+                      placeItems: 'center',
+                      background: 'var(--bg-elevated)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <Plus size={15} />
+                  </span>
+                </button>
               </div>
-              <button className="btn btn-ghost btn-sm" style={{ padding: '4px 8px' }} onClick={openOcModal}>
-                <Sparkles size={13} color="var(--accent)" /> OC
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '4px 8px', flexShrink: 0 }}
+                onClick={() => openOcModal(false)}
+              >
+                <Sparkles size={13} color="var(--accent)" /> {activeCustomOc ? '编辑' : '管理'}
               </button>
             </div>
 
@@ -1094,10 +1153,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       <CompanionStudioModal
         open={studioOpen}
         initialTab={studioTab}
+        initialOcCreate={studioOcCreate}
         onClose={() => setStudioOpen(false)}
         character={activeChar}
+        activeAvatarId={currentAvatarId}
         posterUrl={activePosterUrl}
         mediaSlots={activeMediaSlots}
+        mediaMap={mediaMap}
         onImportSlotMedia={handleImportSlotMedia}
         onRemoveSlotMedia={handleRemoveSlotMedia}
         onPreviewMotionState={handlePreviewMotionState}
@@ -1106,8 +1168,10 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
         intimacy={intimacy}
         callName={callNames[currentAvatarId] || ''}
         onSaveCallName={handleSaveCallName}
-        customOc={customOc}
+        customOcs={customOcs}
         onSaveCustomOc={handleSaveCustomOc}
+        onDeleteCustomOc={handleDeleteCustomOc}
+        onSwitchAvatar={handleSwitchAvatar}
         onToast={onToast}
       />
     </div>

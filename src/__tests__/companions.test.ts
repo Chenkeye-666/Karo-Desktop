@@ -3,10 +3,14 @@ import {
   ANIME_COMPANIONS,
   buildCustomPersonaPayload,
   buildStudyAwareGreeting,
+  createCustomOcId,
   DEFAULT_CUSTOM_OC,
   filterCleanProactive,
+  isCustomAvatarId,
+  removeCustomOcFromList,
   resolveCompanion,
   resolveProactiveNote,
+  upsertCustomOc,
 } from '../constants/companions'
 import type { TwinAvatarId, TwinProactiveItem } from '../types/api'
 
@@ -103,5 +107,30 @@ describe('Anime companions & proactive notes', () => {
       15
     )
     expect(wrongMsg).toContain('数学')
+  })
+
+  it('supports creating, editing, resolving, and deleting multiple custom OCs independently', () => {
+    const id1 = createCustomOcId()
+    const id2 = createCustomOcId()
+    expect(isCustomAvatarId(id1)).toBe(true)
+    expect(isCustomAvatarId('a1')).toBe(false)
+
+    let list = upsertCustomOc([], { ...DEFAULT_CUSTOM_OC, id: id1, name: '雪乃', title: '雪国少女', catchphrase: '下雪了呢。' })
+    list = upsertCustomOc(list, { ...DEFAULT_CUSTOM_OC, id: id2, name: '小夏', title: '夏日同桌', catchphrase: '汽水冰好啦！' })
+    expect(list).toHaveLength(2)
+
+    // Edit first OC without disturbing second
+    list = upsertCustomOc(list, { ...list[0], name: '白川 雪乃', title: '星夜伴学者' })
+    expect(list).toHaveLength(2)
+    expect(resolveCompanion(id1, list).name).toBe('白川 雪乃')
+    expect(resolveCompanion(id2, list).name).toBe('小夏')
+
+    const note2 = resolveProactiveNote(resolveCompanion(id2, list), '同学', makeProactive({ scene: 'welcome' }))
+    expect(note2.title).toContain('小夏')
+    expect(note2.content).toContain('汽水冰好啦')
+
+    list = removeCustomOcFromList(list, id1)
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe(id2)
   })
 })

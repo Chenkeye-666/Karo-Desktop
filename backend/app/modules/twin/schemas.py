@@ -11,9 +11,12 @@ class BaseSchema(Schema):
 
 
 class TwinConfigSchema(BaseSchema):
-    """POST /twin/config（TWN-02）：avatar_id 必填。"""
+    """POST /twin/config（TWN-02）：avatar_id 必填，支持内置 a1-a4、custom 及多自定义角色 oc_<id>。"""
 
-    avatar_id = fields.String(required=True, validate=validate.OneOf(["a1", "a2", "a3", "a4", "custom"]))
+    avatar_id = fields.String(
+        required=True,
+        validate=validate.Regexp(r"^(a1|a2|a3|a4|custom|oc_[a-z0-9]{1,20})$"),
+    )
 
 
 class TwinProfileQuerySchema(BaseSchema):

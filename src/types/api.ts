@@ -119,7 +119,8 @@ export interface TimerMonthStats {
 }
 
 // Twin
-export type TwinAvatarId = 'a1' | 'a2' | 'a3' | 'a4' | 'custom'
+export type TwinPresetAvatarId = 'a1' | 'a2' | 'a3' | 'a4'
+export type TwinAvatarId = TwinPresetAvatarId | 'custom' | `oc_${string}`
 export type TwinQuickScene = 'scold' | 'comfort' | 'plan' | 'quiz' | 'chat'
 
 export interface CustomPersonaPayload {

@@ -2,7 +2,7 @@ import twinHizukiImg from '../assets/twin-hizuki.jpg'
 import twinMioImg from '../assets/twin-mio.jpg'
 import twinRinImg from '../assets/twin-rin.jpg'
 import twinYuzukiImg from '../assets/twin-yuzuki.jpg'
-import type { CustomPersonaPayload, TwinAvatarId, TwinProactiveItem, TwinQuickScene } from '../types/api'
+import type { CustomPersonaPayload, TwinAvatarId, TwinPresetAvatarId, TwinProactiveItem, TwinQuickScene } from '../types/api'
 
 export interface BondStory {
   level: number
@@ -28,6 +28,7 @@ export interface CompanionCharacter {
 }
 
 export interface CustomOcProfile {
+  id: TwinAvatarId
   name: string
   title: string
   portraitUrl: string
@@ -43,16 +44,39 @@ export interface CompanionStudySnapshot {
   wrongSubjects: string[]
 }
 
-const CUSTOM_OC_KEY = 'karo_twin_custom_oc_v1'
+const CUSTOM_OC_LEGACY_KEY = 'karo_twin_custom_oc_v1'
+const CUSTOM_OCS_KEY = 'karo_twin_custom_ocs_v2'
 const CALL_NAMES_KEY = 'karo_twin_call_names_v1'
 
 export const DEFAULT_CUSTOM_OC: CustomOcProfile = {
+  id: 'custom',
   name: '星野 绘里',
   title: '专属自建学伴',
   portraitUrl: '',
   style: '温柔细腻、有点小俏皮的二次元伴学伙伴，会认真记住你的学习节奏并在你累的时候鼓励你。',
   catchphrase: '不管今天进度如何，我都站在你这边哦。',
   pokeLine: '诶？突然戳我干嘛啦，是不是想偷懒被我抓包了？',
+}
+
+export function isCustomAvatarId(avatarId: string | null | undefined): boolean {
+  if (!avatarId) return false
+  return avatarId === 'custom' || /^oc_[a-z0-9]{1,20}$/.test(avatarId)
+}
+
+export function createCustomOcId(): `oc_${string}` {
+  const ts = Date.now().toString(36).replace(/[^a-z0-9]/g, '')
+  const rand = Math.random().toString(36).slice(2, 6).replace(/[^a-z0-9]/g, '')
+  return `oc_${(ts + rand).slice(0, 14)}` as `oc_${string}`
+}
+
+export function createBlankCustomOc(id: `oc_${string}` = createCustomOcId()): CustomOcProfile {
+  return {
+    ...DEFAULT_CUSTOM_OC,
+    id,
+    name: '',
+    title: '',
+    portraitUrl: '',
+  }
 }
 
 export const ANIME_COMPANIONS: CompanionCharacter[] = [
@@ -258,35 +282,80 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
   },
 ]
 
-export function loadCustomOc(): CustomOcProfile {
+export function loadCustomOcs(): CustomOcProfile[] {
   try {
-    const raw = localStorage.getItem(CUSTOM_OC_KEY)
-    if (!raw) return { ...DEFAULT_CUSTOM_OC }
-    return { ...DEFAULT_CUSTOM_OC, ...(JSON.parse(raw) as Partial<CustomOcProfile>) }
+    const rawV2 = localStorage.getItem(CUSTOM_OCS_KEY)
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2)
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item): item is Partial<CustomOcProfile> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => ({
+            ...DEFAULT_CUSTOM_OC,
+            ...item,
+            id: isCustomAvatarId(item.id) ? (item.id as TwinAvatarId) : (`oc_legacy${idx + 1}` as TwinAvatarId),
+          }))
+      }
+    }
+    // 平滑迁移旧版单 OC 数据，不丢失用户已有设定
+    const rawV1 = localStorage.getItem(CUSTOM_OC_LEGACY_KEY)
+    if (rawV1) {
+      const legacy = JSON.parse(rawV1) as Partial<CustomOcProfile>
+      const migrated: CustomOcProfile = {
+        ...DEFAULT_CUSTOM_OC,
+        ...legacy,
+        id: 'custom',
+      }
+      saveCustomOcs([migrated])
+      return [migrated]
+    }
+    return []
   } catch {
-    return { ...DEFAULT_CUSTOM_OC }
+    return []
   }
 }
 
-export function saveCustomOc(oc: CustomOcProfile): void {
+export function saveCustomOcs(list: CustomOcProfile[]): void {
   try {
-    localStorage.setItem(CUSTOM_OC_KEY, JSON.stringify(oc))
+    localStorage.setItem(CUSTOM_OCS_KEY, JSON.stringify(list))
   } catch {
     // ignore storage errors
   }
 }
 
-export function loadCallNames(): Partial<Record<TwinAvatarId, string>> {
+export function upsertCustomOc(list: CustomOcProfile[], oc: CustomOcProfile): CustomOcProfile[] {
+  const normalized: CustomOcProfile = {
+    ...DEFAULT_CUSTOM_OC,
+    ...oc,
+    id: isCustomAvatarId(oc.id) ? oc.id : createCustomOcId(),
+    name: oc.name.trim() || DEFAULT_CUSTOM_OC.name,
+    title: oc.title.trim() || DEFAULT_CUSTOM_OC.title,
+    style: oc.style.trim() || DEFAULT_CUSTOM_OC.style,
+    catchphrase: oc.catchphrase.trim() || DEFAULT_CUSTOM_OC.catchphrase,
+    pokeLine: oc.pokeLine.trim() || DEFAULT_CUSTOM_OC.pokeLine,
+  }
+  const exists = list.some((item) => item.id === normalized.id)
+  const next = exists
+    ? list.map((item) => (item.id === normalized.id ? normalized : item))
+    : [...list, normalized]
+  return next
+}
+
+export function removeCustomOcFromList(list: CustomOcProfile[], id: string): CustomOcProfile[] {
+  return list.filter((item) => item.id !== id)
+}
+
+export function loadCallNames(): Record<string, string> {
   try {
     const raw = localStorage.getItem(CALL_NAMES_KEY)
     if (!raw) return {}
-    return JSON.parse(raw) as Partial<Record<TwinAvatarId, string>>
+    return JSON.parse(raw) as Record<string, string>
   } catch {
     return {}
   }
 }
 
-export function saveCallName(avatarId: TwinAvatarId, name: string): Partial<Record<TwinAvatarId, string>> {
+export function saveCallName(avatarId: string, name: string): Record<string, string> {
   const all = loadCallNames()
   const cleaned = name.trim()
   if (cleaned) {
@@ -304,25 +373,27 @@ export function saveCallName(avatarId: TwinAvatarId, name: string): Partial<Reco
 
 export function resolveCompanion(
   avatarId: TwinAvatarId,
-  customOc: CustomOcProfile
+  customOcs: CustomOcProfile[] | CustomOcProfile
 ): CompanionCharacter {
-  if (avatarId === 'custom') {
+  if (isCustomAvatarId(avatarId)) {
+    const list = Array.isArray(customOcs) ? customOcs : [customOcs]
+    const matched = list.find((c) => c.id === avatarId) || list[0] || DEFAULT_CUSTOM_OC
     return {
-      id: 'custom',
-      name: customOc.name || DEFAULT_CUSTOM_OC.name,
+      id: matched.id,
+      name: matched.name || DEFAULT_CUSTOM_OC.name,
       enName: 'Custom Companion',
-      roleTitle: customOc.title || DEFAULT_CUSTOM_OC.title,
+      roleTitle: matched.title || DEFAULT_CUSTOM_OC.title,
       archetype: '自定义角色',
       accent: '#e6b873',
-      img: customOc.portraitUrl || twinMioImg,
+      img: matched.portraitUrl || twinMioImg,
       defaultCallName: '你',
-      bio: customOc.style || DEFAULT_CUSTOM_OC.style,
+      bio: matched.style || DEFAULT_CUSTOM_OC.style,
       likes: '和你一起度过的专注时光',
-      catchphrase: customOc.catchphrase || DEFAULT_CUSTOM_OC.catchphrase,
+      catchphrase: matched.catchphrase || DEFAULT_CUSTOM_OC.catchphrase,
       pokeLines: [
-        customOc.pokeLine || DEFAULT_CUSTOM_OC.pokeLine,
-        `今天也要好好加油哦，我一直陪着你。`,
-        `有什么卡壳的地方随时告诉我吧！`,
+        matched.pokeLine || DEFAULT_CUSTOM_OC.pokeLine,
+        '今天也要好好加油哦，我一直陪着你。',
+        '有什么卡壳的地方随时告诉我吧！',
       ],
       bondStories: [
         { level: 1, title: 'Lv.1 · 初次相遇', content: '你亲手为书斋迎来了这位专属伙伴，新的篇章由此开启。' },
@@ -437,7 +508,7 @@ export function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveI
 }
 
 const PROACTIVE_SCENE_VOICE: Record<
-  Exclude<TwinAvatarId, 'custom'>,
+  TwinPresetAvatarId,
   Record<string, { title: string; content: (callName: string) => string }>
 > = {
   a1: {
@@ -537,7 +608,7 @@ export function resolveProactiveNote(
   item: TwinProactiveItem
 ): { id: number; title: string; content: string; scene: string } {
   const safeCall = callName.trim() || char.defaultCallName
-  if (char.id === 'custom') {
+  if (isCustomAvatarId(char.id)) {
     const customMap: Record<string, { title: string; content: string }> = {
       welcome: {
         title: `${char.name}的报到纸条`,
@@ -567,7 +638,7 @@ export function resolveProactiveNote(
     return { id: item.id, scene: item.scene, title: item.title, content: item.content }
   }
 
-  const presetNotes = PROACTIVE_SCENE_VOICE[char.id]
+  const presetNotes = PROACTIVE_SCENE_VOICE[char.id as TwinPresetAvatarId]
   const matched = presetNotes?.[item.scene]
   if (matched) {
     return {

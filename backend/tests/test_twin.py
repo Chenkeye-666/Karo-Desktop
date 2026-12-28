@@ -629,3 +629,27 @@ def test_anime_personas_custom_oc_and_quick_scene(client):
     oc_reply = ev_oc[-1]["data"]["message"]["content"]
     assert "前辈" in oc_reply and "星辰会见证你的努力" in oc_reply
 
+    # 支持多自定义 OC ID（oc_<alnum>）切换、独立持久化与非法格式拦截
+    r_oc2 = client.post("/api/v1/twin/config", json={"avatar_id": "oc_snow01"}, headers=auth(tok))
+    assert r_oc2.status_code == 200 and r_oc2.get_json()["data"]["avatar_id"] == "oc_snow01"
+    r_bad_oc = client.post("/api/v1/twin/config", json={"avatar_id": "oc_BAD!"}, headers=auth(tok))
+    assert r_bad_oc.status_code == 422
+
+    r_oc2_msg = client.post(
+        "/api/v1/twin/messages",
+        json={
+            "content": "陪我刷一道题",
+            "user_call_name": "小陈",
+            "custom_persona": {
+                "name": "雪乃",
+                "title": "雪国同桌",
+                "style": "温柔软萌",
+                "catchphrase": "慢慢来，海豹也陪着你哦。",
+            },
+        },
+        headers=auth(tok),
+    )
+    assert r_oc2_msg.status_code == 200
+    oc2_reply = _parse_ndjson(r_oc2_msg)[-1]["data"]["message"]["content"]
+    assert "小陈" in oc2_reply and "海豹也陪着你哦" in oc2_reply
+

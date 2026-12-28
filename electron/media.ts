@@ -45,10 +45,19 @@ const COMPANION_AVATAR_ALIASES: Record<string, string> = {
   oc: 'custom',
 }
 
-const VALID_COMPANION_IDS = new Set(['a1', 'a2', 'a3', 'a4', 'custom'])
+const COMPANION_ID_RE = /^(a1|a2|a3|a4|custom|oc_[a-z0-9]{1,20})$/
 const VALID_COMPANION_SLOTS = new Set<CompanionSlot>(['poster', 'idle', 'thinking', 'poke', 'happy'])
 const COMPANION_FILE_RE =
-  /^(a1|a2|a3|a4|rin|yuzuki|mio|hizuki|custom|oc)[-_](poster|idle|thinking|poke|happy)(?:[-_][a-z0-9]+)?\.(mp4|webm|gif|png|jpg|jpeg|webp)$/i
+  /^(a1|a2|a3|a4|rin|yuzuki|mio|hizuki|custom|oc|oc_[a-z0-9]{1,20})-(poster|idle|thinking|poke|happy)(?:-[a-z0-9]+)?\.(mp4|webm|gif|png|jpg|jpeg|webp)$/i
+
+function isValidCompanionId(id: string): boolean {
+  return COMPANION_ID_RE.test(id)
+}
+
+function normalizeCompanionId(raw: string): string {
+  const lower = raw.toLowerCase()
+  return COMPANION_AVATAR_ALIASES[lower] || lower
+}
 
 const VIDEO_EXTS = new Set(['.mp4', '.webm'])
 const IMAGE_EXTS = new Set(['.gif', '.png', '.jpg', '.jpeg', '.webp'])
@@ -103,7 +112,7 @@ function scanCompanionMediaDir(
     if (!entry.isFile() || entry.name.startsWith('.')) continue
     const match = COMPANION_FILE_RE.exec(entry.name)
     if (!match) continue
-    const avatarId = COMPANION_AVATAR_ALIASES[match[1].toLowerCase()]
+    const avatarId = normalizeCompanionId(match[1])
     const slot = match[2].toLowerCase() as CompanionSlot
     const ext = `.${match[3].toLowerCase()}`
     const isVideo = VIDEO_EXTS.has(ext)
@@ -127,15 +136,15 @@ function buildCompanionMediaMap(projectRoot: string, userDataDir: string): Compa
   return map
 }
 
-function clearCustomCompanionSlot(userDataDir: string, avatarId: string, slot: CompanionSlot): void {
+function clearCustomCompanionSlot(userDataDir: string, avatarId: string, slot?: CompanionSlot): void {
   const dir = getCompanionsDir(userDataDir)
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile()) continue
     const match = COMPANION_FILE_RE.exec(entry.name)
     if (!match) continue
-    const mappedId = COMPANION_AVATAR_ALIASES[match[1].toLowerCase()]
+    const mappedId = normalizeCompanionId(match[1])
     const mappedSlot = match[2].toLowerCase() as CompanionSlot
-    if (mappedId === avatarId && mappedSlot === slot) {
+    if (mappedId === avatarId && (!slot || mappedSlot === slot)) {
       const target = safeResolve(dir, entry.name)
       if (fs.existsSync(target)) fs.unlinkSync(target)
     }
@@ -363,7 +372,7 @@ export function registerMediaIpc(projectRoot: string, userDataDir: string): void
   ipcMain.handle(
     'karo:media-import-companion-slot',
     async (_e, avatarId: string, slot: CompanionSlot) => {
-      if (!VALID_COMPANION_IDS.has(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
+      if (!isValidCompanionId(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
         return { error: '无效的角色或状态槽位' }
       }
       const isPoster = slot === 'poster'
@@ -393,10 +402,18 @@ export function registerMediaIpc(projectRoot: string, userDataDir: string): void
   )
 
   ipcMain.handle('karo:media-remove-companion-slot', (_e, avatarId: string, slot: CompanionSlot) => {
-    if (!VALID_COMPANION_IDS.has(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
+    if (!isValidCompanionId(avatarId) || !VALID_COMPANION_SLOTS.has(slot)) {
       return buildCompanionMediaMap(projectRoot, userDataDir)
     }
     clearCustomCompanionSlot(userDataDir, avatarId, slot)
+    return buildCompanionMediaMap(projectRoot, userDataDir)
+  })
+
+  ipcMain.handle('karo:media-remove-companion-all', (_e, avatarId: string) => {
+    if (!isValidCompanionId(avatarId)) {
+      return buildCompanionMediaMap(projectRoot, userDataDir)
+    }
+    clearCustomCompanionSlot(userDataDir, avatarId)
     return buildCompanionMediaMap(projectRoot, userDataDir)
   })
 }

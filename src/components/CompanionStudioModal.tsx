@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Film, Heart, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
-import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
-import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
+import { Film, Heart, ImagePlus, Lock, Play, Plus, RotateCcw, Save, Sparkles, Trash2, Upload, UserCheck, X } from 'lucide-react'
+import type { CompanionMediaMap, CompanionMediaSlots, CompanionSlot } from '../../electron/media'
+import {
+  type CompanionCharacter,
+  createBlankCustomOc,
+  type CustomOcProfile,
+  isCustomAvatarId,
+} from '../constants/companions'
+import type { TwinAvatarId } from '../types/api'
 import {
   COMPANION_SLOT_META,
   type CompanionMotionState,
@@ -10,10 +16,13 @@ import {
 interface CompanionStudioModalProps {
   open: boolean
   initialTab: 'bond' | 'motion' | 'oc'
+  initialOcCreate?: boolean
   onClose: () => void
   character: CompanionCharacter
+  activeAvatarId: TwinAvatarId
   posterUrl: string
   mediaSlots?: CompanionMediaSlots
+  mediaMap: CompanionMediaMap
   onImportSlotMedia: (slot: CompanionSlot) => Promise<void>
   onRemoveSlotMedia: (slot: CompanionSlot) => Promise<void>
   onPreviewMotionState: (state: CompanionMotionState) => void
@@ -22,8 +31,10 @@ interface CompanionStudioModalProps {
   intimacy: number
   callName: string
   onSaveCallName: (nextName: string) => void
-  customOc: CustomOcProfile
-  onSaveCustomOc: (oc: CustomOcProfile, switchToCustom: boolean) => void
+  customOcs: CustomOcProfile[]
+  onSaveCustomOc: (oc: CustomOcProfile, switchToOc: boolean) => void
+  onDeleteCustomOc: (id: TwinAvatarId) => Promise<void>
+  onSwitchAvatar: (id: TwinAvatarId) => Promise<void>
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
 }
 
@@ -32,10 +43,13 @@ const BOND_THRESHOLDS = [0, 20, 60, 120]
 export function CompanionStudioModal({
   open,
   initialTab,
+  initialOcCreate = false,
   onClose,
   character,
+  activeAvatarId,
   posterUrl,
   mediaSlots,
+  mediaMap,
   onImportSlotMedia,
   onRemoveSlotMedia,
   onPreviewMotionState,
@@ -44,25 +58,55 @@ export function CompanionStudioModal({
   intimacy,
   callName,
   onSaveCallName,
-  customOc,
+  customOcs,
   onSaveCustomOc,
+  onDeleteCustomOc,
+  onSwitchAvatar,
   onToast,
 }: CompanionStudioModalProps) {
   const [tab, setTab] = useState<'bond' | 'motion' | 'oc'>(initialTab)
   const [busySlot, setBusySlot] = useState<CompanionSlot | null>(null)
   const [callDraft, setCallDraft] = useState(callName)
-  const [ocDraft, setOcDraft] = useState<CustomOcProfile>(customOc)
+  const [editingOcId, setEditingOcId] = useState<TwinAvatarId | 'new'>('new')
+  const [ocDraft, setOcDraft] = useState<CustomOcProfile>(() => createBlankCustomOc())
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    if (open) {
-      setTab(initialTab)
-      setCallDraft(callName)
-      setOcDraft(customOc)
+    if (!open) return
+    setTab(initialTab)
+    setCallDraft(callName)
+    if (initialOcCreate || customOcs.length === 0) {
+      setEditingOcId('new')
+      setOcDraft(createBlankCustomOc())
+    } else if (isCustomAvatarId(activeAvatarId)) {
+      const current = customOcs.find((c) => c.id === activeAvatarId) || customOcs[0]
+      setEditingOcId(current.id)
+      setOcDraft({ ...current })
+    } else {
+      const first = customOcs[0]
+      setEditingOcId(first.id)
+      setOcDraft({ ...first })
     }
-  }, [open, initialTab, callName, customOc])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialTab, initialOcCreate])
+
+  useEffect(() => {
+    if (open) setCallDraft(callName)
+  }, [callName, open])
 
   if (!open) return null
+
+  function selectOcForEdit(oc: CustomOcProfile) {
+    setEditingOcId(oc.id)
+    setOcDraft({ ...oc })
+  }
+
+  function startCreateNewOc() {
+    setEditingOcId('new')
+    setOcDraft(createBlankCustomOc())
+  }
+
+  const isEditingExisting = editingOcId !== 'new' && customOcs.some((c) => c.id === editingOcId)
 
   const nextThreshold = BOND_THRESHOLDS[level] ?? null
   const currentFloor = BOND_THRESHOLDS[level - 1] ?? 0
@@ -334,8 +378,86 @@ export function CompanionStudioModal({
 
           {tab === 'oc' && (
             <>
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                导入你喜欢的二次元角色立绘，写下名字、性格与口癖，即可把专属本命请进书斋陪你学习。
+              {/* 顶部：多自定义角色列表 + 新建按钮 */}
+              <div className="card-subtle col" style={{ gap: 10 }}>
+                <div className="between">
+                  <strong style={{ fontSize: 13.5 }}>我的自定义角色（{customOcs.length}）</strong>
+                  <button
+                    className={`btn btn-sm ${!isEditingExisting ? 'btn-primary' : ''}`}
+                    onClick={startCreateNewOc}
+                  >
+                    <Plus size={13} /> 新建角色
+                  </button>
+                </div>
+
+                {customOcs.length === 0 ? (
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    还没有自定义角色，在下方填写设定即可创建你的第一位专属伙伴（支持创建多个）。
+                  </div>
+                ) : (
+                  <div className="chips" style={{ gap: 8 }}>
+                    {customOcs.map((oc) => {
+                      const isSelected = editingOcId === oc.id
+                      const isActive = activeAvatarId === oc.id
+                      const thumb = mediaMap[oc.id]?.poster?.url || oc.portraitUrl
+                      return (
+                        <button
+                          key={oc.id}
+                          className={`chip row ${isSelected ? 'selected' : ''}`}
+                          style={{ gap: 6, padding: '4px 10px 4px 5px' }}
+                          onClick={() => selectOcForEdit(oc)}
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={oc.name}
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 99,
+                                objectFit: 'cover',
+                                objectPosition: 'center top',
+                              }}
+                            />
+                          ) : (
+                            <Sparkles size={12} />
+                          )}
+                          <span>{oc.name}</span>
+                          {isActive && (
+                            <span
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 99,
+                                background: isSelected ? 'var(--accent-ink)' : 'var(--teal)',
+                              }}
+                              title="当前使用中"
+                            />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="between">
+                <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>
+                  {isEditingExisting ? `正在编辑「${ocDraft.name || '未命名角色'}」` : '创建新自定义角色'}
+                </strong>
+                {isEditingExisting && (
+                  <button
+                    className="btn btn-sm btn-ghost"
+                    onClick={async () => {
+                      if (activeAvatarId !== ocDraft.id) {
+                        await onSwitchAvatar(ocDraft.id)
+                      }
+                      setTab('motion')
+                    }}
+                  >
+                    <Film size={12} color="var(--teal)" /> 配置 TA 的动态立绘
+                  </button>
+                )}
               </div>
 
               <div className="card-subtle row" style={{ gap: 14, alignItems: 'center' }}>
@@ -363,8 +485,8 @@ export function CompanionStudioModal({
                   )}
                 </div>
                 <div className="col" style={{ gap: 8, flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>角色立绘</div>
-                  <div className="muted" style={{ fontSize: 11.5 }}>推荐竖版 3:4 半身二次元立绘（PNG / JPG / WEBP）</div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>角色静态立绘</div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>推荐竖版 3:4 半身二次元立绘（保存后也可在「动态立绘」中为 TA 单独导入循环视频）</div>
                   <div className="row">
                     <button className="btn btn-sm btn-primary" onClick={() => void handlePickAvatar()}>
                       <ImagePlus size={13} /> 选择本地图片
@@ -374,7 +496,7 @@ export function CompanionStudioModal({
                         className="btn btn-sm btn-ghost"
                         onClick={() => setOcDraft((prev) => ({ ...prev, portraitUrl: '' }))}
                       >
-                        恢复默认
+                        清除图片
                       </button>
                     )}
                   </div>
@@ -445,25 +567,57 @@ export function CompanionStudioModal({
                 />
               </label>
 
-              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
-                <button
-                  className="btn"
-                  onClick={() => {
-                    onSaveCustomOc(ocDraft, false)
-                    onToast('自定义角色已保存', 'success')
-                  }}
-                >
-                  仅保存设定
-                </button>
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    onSaveCustomOc(ocDraft, true)
-                    onClose()
-                  }}
-                >
-                  <Sparkles size={14} /> 保存并切换为 TA
-                </button>
+              <div className="between" style={{ marginTop: 4, flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  {isEditingExisting && (
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={async () => {
+                        if (!window.confirm(`确定删除自定义角色「${ocDraft.name}」及其专属动态素材吗？`)) return
+                        await onDeleteCustomOc(ocDraft.id)
+                        const remaining = customOcs.filter((c) => c.id !== ocDraft.id)
+                        if (remaining.length > 0) {
+                          selectOcForEdit(remaining[0])
+                        } else {
+                          startCreateNewOc()
+                        }
+                      }}
+                    >
+                      <Trash2 size={13} /> 删除角色
+                    </button>
+                  )}
+                </div>
+
+                <div className="row" style={{ gap: 8 }}>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      if (!ocDraft.name.trim()) {
+                        onToast('请先填写角色名称', 'error')
+                        return
+                      }
+                      onSaveCustomOc(ocDraft, false)
+                      setEditingOcId(ocDraft.id)
+                      onToast(isEditingExisting ? `已更新「${ocDraft.name.trim()}」` : `已创建「${ocDraft.name.trim()}」`, 'success')
+                    }}
+                  >
+                    <Save size={13} /> {isEditingExisting ? '保存修改' : '仅创建'}
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => {
+                      if (!ocDraft.name.trim()) {
+                        onToast('请先填写角色名称', 'error')
+                        return
+                      }
+                      onSaveCustomOc(ocDraft, true)
+                      setEditingOcId(ocDraft.id)
+                      onClose()
+                    }}
+                  >
+                    <Sparkles size={14} /> {isEditingExisting ? '保存并切换为 TA' : '创建并切换为 TA'}
+                  </button>
+                </div>
               </div>
             </>
           )}
