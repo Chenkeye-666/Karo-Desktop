@@ -100,11 +100,14 @@ export function CompanionMediaStage({
       setVisibleSlot(null)
       video0Ref.current?.pause()
       video1Ref.current?.pause()
-      // 若 poke 槽位配置的是 GIF（无 ended 事件），3.5 秒后自动切回 idle 防卡死
+      // 若 poke 槽位配置的是 GIF，设一个宽裕兜底超时（精确时长由 <img> onLoad 触发）
       if (resolved.kind === 'image' && resolved.url && !targetLoop) {
+        const exactMs = resolved.durationMs ?? 3500
         safetyTimerRef.current = setTimeout(() => {
-          onOneShotRef.current?.()
-        }, 3500)
+          if (loadSeqRef.current === seq) {
+            onOneShotRef.current?.()
+          }
+        }, exactMs + 1500)
       }
       return
     }
@@ -214,6 +217,26 @@ export function CompanionMediaStage({
   const showingGif = resolved.kind === 'image' && Boolean(resolved.url)
   const showingVideo = resolved.kind === 'video' && visibleSlot !== null
 
+  // 单次触发（如 poke）的 GIF 附加 replayToken 查询参数，保证每次戳一戳严格从第 0 帧重新起播
+  const gifDisplayUrl = useMemo(() => {
+    if (!showingGif || !resolved.url) return null
+    if (resolved.loop) return resolved.url
+    const sep = resolved.url.includes('?') ? '&' : '?'
+    return `${resolved.url}${sep}r=${replayToken}`
+  }, [showingGif, resolved.url, resolved.loop, replayToken])
+
+  const handleGifLoad = () => {
+    if (!showingGif || resolved.loop) return
+    const exactMs = resolved.durationMs ?? 3500
+    const seq = loadSeqRef.current
+    if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current)
+    safetyTimerRef.current = setTimeout(() => {
+      if (loadSeqRef.current === seq) {
+        onOneShotRef.current?.()
+      }
+    }, exactMs)
+  }
+
   return (
     <div className="companion-media-stage">
       {/* 静态底图：视频加载前零黑屏，无视频时自动呼吸微动 */}
@@ -224,13 +247,15 @@ export function CompanionMediaStage({
         draggable={false}
       />
 
-      {/* GIF 动图覆盖层 */}
-      {showingGif && resolved.url && (
+      {/* GIF 动图覆盖层（支持单次 poke 第 0 帧起播 + 精准帧头时长自动回切） */}
+      {showingGif && gifDisplayUrl && (
         <img
+          key={resolved.loop ? resolved.url : `${resolved.url}#${replayToken}`}
           className="companion-stage-layer visible"
-          src={resolved.url}
+          src={gifDisplayUrl}
           alt={alt}
           draggable={false}
+          onLoad={handleGifLoad}
         />
       )}
 

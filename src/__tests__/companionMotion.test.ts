@@ -15,7 +15,7 @@ describe('L2 companion motion state resolution', () => {
     expect(hasAnyMotionVideo({ poster: makeSlot('a1-poster.jpg', 'image') })).toBe(false)
 
     const res = resolveCompanionMotion({ poster: makeSlot('a1-poster.jpg', 'image') }, 'idle')
-    expect(res).toEqual({ url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 })
+    expect(res).toEqual({ url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1, durationMs: null })
   })
 
   it('falls back gracefully to idle loop when thinking/happy/poke clips are not configured', () => {
@@ -90,5 +90,17 @@ describe('L2 companion motion state resolution', () => {
     expect(resolveCompanionMotion(slots, 'idle', { idle: 1.5 }).playbackRate).toBe(1.5)
     expect(resolveCompanionMotion(slots, 'thinking', { idle: 1.4, thinking: 1.8 }).playbackRate).toBe(1.4)
     expect(resolveCompanionMotion(slots, 'poke', { idle: 1.2, poke: 1.75 }).playbackRate).toBe(1.75)
+  })
+
+  it('propagates parsed GIF durationMs for exact one-shot poke auto-return', () => {
+    const slots: CompanionMediaSlots = {
+      idle: { ...makeSlot('a1-idle.gif', 'image'), durationMs: 3000 },
+      poke: { ...makeSlot('a1-poke.gif', 'image'), durationMs: 2400 },
+    }
+    expect(resolveCompanionMotion(slots, 'poke')).toMatchObject({
+      resolvedSlot: 'poke',
+      loop: false,
+      durationMs: 2400,
+    })
   })
 })

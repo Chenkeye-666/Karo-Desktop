@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { dialog, ipcMain, net, protocol } from 'electron'
 import { pathToFileURL } from 'node:url'
+import { parseGifDurationMs } from './gifDuration'
 
 export interface CustomWallpaper {
   id: string
@@ -27,6 +28,7 @@ export interface CompanionMediaSlotItem {
   kind: 'video' | 'image'
   source: 'builtin' | 'custom'
   filename: string
+  durationMs?: number
 }
 
 export type CompanionMediaSlots = Partial<Record<CompanionSlot, CompanionMediaSlotItem>>
@@ -117,12 +119,22 @@ function scanCompanionMediaDir(
     const ext = `.${match[3].toLowerCase()}`
     const isVideo = VIDEO_EXTS.has(ext)
     if (slot === 'poster' && isVideo) continue
+    let durationMs: number | undefined
+    if (ext === '.gif') {
+      try {
+        const parsedMs = parseGifDurationMs(fs.readFileSync(path.join(dir, entry.name)))
+        if (parsedMs !== null) durationMs = parsedMs
+      } catch {
+        // ignore parse errors
+      }
+    }
     if (!targetMap[avatarId]) targetMap[avatarId] = {}
     targetMap[avatarId][slot] = {
       url: `${urlPrefix}${encodeURIComponent(entry.name)}`,
       kind: isVideo ? 'video' : 'image',
       source,
       filename: entry.name,
+      ...(durationMs !== undefined ? { durationMs } : {}),
     }
   }
 }

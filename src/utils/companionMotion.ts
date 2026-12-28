@@ -95,6 +95,7 @@ export interface ResolvedCompanionMedia {
   resolvedSlot: CompanionMotionState | null
   loop: boolean
   playbackRate: number
+  durationMs: number | null
 }
 
 const FALLBACK_CHAIN: Record<CompanionMotionState, CompanionMotionState[]> = {
@@ -148,7 +149,7 @@ export function resolveCompanionMotion(
   rates?: Partial<Record<CompanionMotionState, number>>
 ): ResolvedCompanionMedia {
   if (!slots) {
-    return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 }
+    return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1, durationMs: null }
   }
   const chain = FALLBACK_CHAIN[desiredState] || ['idle']
   for (const candidate of chain) {
@@ -161,10 +162,11 @@ export function resolveCompanionMotion(
         resolvedSlot: candidate,
         loop: !isDedicatedPoke,
         playbackRate: clampPlaybackRate(rates?.[candidate] ?? 1),
+        durationMs: typeof entry.durationMs === 'number' ? entry.durationMs : null,
       }
     }
   }
-  return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1 }
+  return { url: null, kind: null, resolvedSlot: null, loop: true, playbackRate: 1, durationMs: null }
 }
 
 export function hasAnyMotionVideo(slots: CompanionMediaSlots | undefined): boolean {
