@@ -7,10 +7,10 @@
 4. 不抛 ApiError；返回 ORM 对象或标量，禁止把 Query 对象返回出去。
 """
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from app.extensions import db
-from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRoom
+from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRoom, PalaceShelfBook
 
 
 def get_room_by_user(user_id):
@@ -72,8 +72,76 @@ def add_item(room_id, user_id, item_type, grid_x, grid_y, skin_id, z_index, name
 
 
 def delete_item(item):
-    """删除单条物品（不 commit，不删关联源内容）。（PLS-05）"""
+    """删除单条物品及其柜内藏书记录（不 commit，不删关联源内容）。（PLS-05）"""
+    db.session.execute(
+        delete(PalaceShelfBook).where(
+            PalaceShelfBook.item_id == item.id,
+            PalaceShelfBook.user_id == item.user_id,
+        )
+    )
     db.session.delete(item)
+
+
+def list_books_for_user(user_id):
+    """按 user_id 查全部柜内藏书，返回 {item_id: [PalaceShelfBook, ...]}。"""
+    rows = (
+        PalaceShelfBook.query.filter_by(user_id=user_id)
+        .order_by(PalaceShelfBook.slot_index.asc(), PalaceShelfBook.id.asc())
+        .all()
+    )
+    grouped: dict[int, list[PalaceShelfBook]] = {}
+    for row in rows:
+        grouped.setdefault(row.item_id, []).append(row)
+    return grouped
+
+
+def list_books_for_item(user_id, item_id):
+    return (
+        PalaceShelfBook.query.filter_by(user_id=user_id, item_id=item_id)
+        .order_by(PalaceShelfBook.slot_index.asc(), PalaceShelfBook.id.asc())
+        .all()
+    )
+
+
+def get_shelf_book(user_id, item_id, book_id):
+    if not isinstance(book_id, int) or book_id <= 0 or book_id > MAX_INT64:
+        return None
+    return PalaceShelfBook.query.filter_by(id=book_id, item_id=item_id, user_id=user_id).first()
+
+
+def find_shelf_book_by_link(user_id, item_id, link_type, link_id):
+    return PalaceShelfBook.query.filter_by(
+        user_id=user_id, item_id=item_id, link_type=link_type, link_id=link_id
+    ).first()
+
+
+def add_shelf_book(user_id, item_id, link_type, link_id, slot_index, spine_color, title):
+    book = PalaceShelfBook(
+        user_id=user_id,
+        item_id=item_id,
+        link_type=link_type,
+        link_id=link_id,
+        slot_index=slot_index,
+        spine_color=spine_color,
+        title=title,
+    )
+    db.session.add(book)
+    db.session.flush()
+    return book
+
+
+def delete_shelf_book(book):
+    db.session.delete(book)
+
+
+def delete_books_by_resource(user_id, link_type, link_id):
+    db.session.execute(
+        delete(PalaceShelfBook).where(
+            PalaceShelfBook.user_id == user_id,
+            PalaceShelfBook.link_type == link_type,
+            PalaceShelfBook.link_id == link_id,
+        )
+    )
 
 
 def bump_review(item_id, user_id, now):

@@ -92,9 +92,12 @@
 - PLS-05 DELETE /palace/items/{id} — 删除物品（Sprint W4 / 规格书 §6 PLS-05）
 - ★ PLS-03 POST /palace/items/{id}/link — 链接文件 / 笔记 / 错题（Sprint W4 / 规格书 §6 PLS-03）
 - ★ PLS-04 POST /palace/items/{id}/review — 点击复习并记录（Sprint W4 / 规格书 §6 PLS-04）
+- PLS-08 POST /palace/items/{id}/books — 向书柜/家具放入藏书（Sprint V0.3 / 规格书 §6 PLS-08）
+- PLS-08 DELETE /palace/items/{id}/books/{book_id} — 从书柜取出藏书（Sprint V0.3 / 规格书 §6 PLS-08）
+- PLS-08 POST /palace/items/{id}/books/{book_id}/review — 翻阅柜内指定藏书并打卡复习（Sprint V0.3 / 规格书 §6 PLS-08）
 - PLS-05 GET /palace/items — 物品管理列表（Sprint W4 / 规格书 §6 PLS-05）
-- PLS-06 GET /palace/rewards — 奖励物品列表（Sprint 后续 / 规格书 后续版本）
-- PLS-07 PATCH /palace/room — 主题切换（Sprint 后续 / 规格书 后续版本）
+- PLS-06 GET /palace/rewards — 奖励物品列表（Sprint V0.3 / 规格书 §6 PLS-06）
+- PLS-07 PATCH /palace/room — 主题切换（Sprint V0.3 / 规格书 §6 PLS-07）
 
 ## los 总智能体 Learning OS（3 · B · V0.3 轻量同库）
 - LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）

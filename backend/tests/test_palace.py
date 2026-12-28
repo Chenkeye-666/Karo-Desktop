@@ -298,10 +298,12 @@ def test_oversized_item_id(client, token):
     assert _delete_item(client, token, big).status_code == 404
 
 
-def test_unimplemented_endpoints_501(client, token):
-    """GET /rewards、PATCH /room 仍 501。"""
-    assert client.get("/api/v1/palace/rewards", headers=_headers(token)).status_code == 501
-    assert client.patch("/api/v1/palace/room", json={"theme": "library"}, headers=_headers(token)).status_code == 501
+def test_rewards_and_room_theme_implemented(client, token):
+    """GET /rewards（PLS-06）与 PATCH /room（PLS-07）已实现并返回 200。"""
+    r_rew = client.get("/api/v1/palace/rewards", headers=_headers(token))
+    assert r_rew.status_code == 200 and len(r_rew.get_json()["data"]["items"]) >= 4
+    r_room = client.patch("/api/v1/palace/room", json={"theme": "library"}, headers=_headers(token))
+    assert r_room.status_code == 200 and r_room.get_json()["data"]["room"]["theme"] == "library"
 
 
 def test_link_brain_note(client, token, app):
@@ -433,3 +435,77 @@ def test_review_refreshes_updated_at(client, token, app):
     with app.app_context():
         after = db.session.get(PalaceItem, item_id).updated_at
     assert after > before
+
+
+def test_palace_shelf_books_themes_rewards_and_lamp_skin(client, token, other_user, app):
+    """PLS-06 奖励摆件 + PLS-07 房间换装 + PLS-08 单书柜多本真书收纳/翻阅/取出 + 台灯开关状态持久化。"""
+    from app.common.auth import create_token
+    from app.modules.brain.models import BrainNote
+
+    # 1. 房间主题切换（合法 & 非法 422）
+    r_theme = client.patch("/api/v1/palace/room", json={"theme": "snow_cabin"}, headers=_headers(token))
+    assert r_theme.status_code == 200 and r_theme.get_json()["data"]["room"]["theme"] == "snow_cabin"
+    assert client.patch("/api/v1/palace/room", json={"theme": "space_ship"}, headers=_headers(token)).status_code == 422
+
+    # 2. 创建书架与台灯，并切换台灯 skin_id='lit' 持久化
+    shelf_id = _create_item(client, token, {"item_type": "bookshelf", "grid_x": 0, "grid_y": 3, "name": "算法书柜"}).get_json()["data"]["id"]
+    lamp_id = _create_item(client, token, {"item_type": "lamp", "grid_x": 3, "grid_y": 3}).get_json()["data"]["id"]
+    r_lamp = client.patch(f"/api/v1/palace/items/{lamp_id}", json={"skin_id": "lit"}, headers=_headers(token))
+    assert r_lamp.status_code == 200 and r_lamp.get_json()["data"]["skin_id"] == "lit"
+
+    # 3. 放入 2 篇真实笔记进同一个书柜，防重复 409，翻阅第 2 本累计复习，取出第 1 本不删原笔记
+    with app.app_context():
+        n1 = BrainNote(user_id=1, title="二分查找模板", content_md="闭区间 while left <= right", tags=["编程"])
+        n2 = BrainNote(user_id=1, title="动态规划状态压缩", content_md="滚动数组优化空间复杂度", tags=["编程"])
+        db.session.add_all([n1, n2])
+        db.session.commit()
+        n1_id, n2_id = n1.id, n2.id
+        other_tok = create_token(2)
+
+    b1 = client.post(
+        f"/api/v1/palace/items/{shelf_id}/books",
+        json={"link_type": "note", "link_id": n1_id, "spine_color": "#2f855a"},
+        headers=_headers(token),
+    )
+    assert b1.status_code == 201
+    b1_id = b1.get_json()["data"]["book"]["id"]
+    # 重复放入同一本书 → 409
+    assert client.post(
+        f"/api/v1/palace/items/{shelf_id}/books",
+        json={"link_type": "note", "link_id": n1_id},
+        headers=_headers(token),
+    ).status_code == 409
+
+    b2 = client.post(
+        f"/api/v1/palace/items/{shelf_id}/books",
+        json={"link_type": "note", "link_id": n2_id},
+        headers=_headers(token),
+    )
+    assert b2.status_code == 201 and len(b2.get_json()["data"]["item"]["books"]) == 2
+    b2_id = b2.get_json()["data"]["book"]["id"]
+
+    # 跨用户越权访问 → 404
+    assert client.post(
+        f"/api/v1/palace/items/{shelf_id}/books/{b2_id}/review",
+        headers=_headers(other_tok),
+    ).status_code == 404
+
+    # 翻阅第 2 本书 → 返回完整内容并增加 review_count
+    rev = client.post(f"/api/v1/palace/items/{shelf_id}/books/{b2_id}/review", headers=_headers(token))
+    assert rev.status_code == 200
+    rdata = rev.get_json()["data"]
+    assert rdata["title"] == "动态规划状态压缩" and "滚动数组" in rdata["content"] and rdata["review_count"] == 1
+
+    # 取出第 1 本书 → 书柜剩 1 本，主链接自动递补为第 2 本
+    rm = client.delete(f"/api/v1/palace/items/{shelf_id}/books/{b1_id}", headers=_headers(token))
+    assert rm.status_code == 200
+    rem_item = rm.get_json()["data"]["item"]
+    assert len(rem_item["books"]) == 1 and rem_item["link_id"] == n2_id
+
+    # 4. 奖励摆件列表 PLS-06（迎新小雪海豹已解锁，写了笔记星象仪也解锁）
+    rew = client.get("/api/v1/palace/rewards", headers=_headers(token))
+    assert rew.status_code == 200
+    rew_items = {r["skin_id"]: r for r in rew.get_json()["data"]["items"]}
+    assert rew_items["reward_seal"]["unlocked"] is True
+    assert rew_items["reward_orrery"]["unlocked"] is True
+

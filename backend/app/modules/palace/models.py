@@ -37,9 +37,11 @@ BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
 
 ITEM_TYPES = ("bookshelf", "desk", "box", "frame", "plant", "lamp")
 LINK_TYPES = ("file", "note", "wrong")
+ROOM_THEMES = ("library", "warm_study", "snow_cabin", "cyber_lab")
 DEFAULT_THEME = "library"
 DEFAULT_GRID = 10
 MAX_ITEMS = 20
+MAX_BOOKS_PER_ITEM = 12
 MAX_INT64 = (1 << 63) - 1
 DEFAULT_ITEMS = (("bookshelf", 0, 0, 0), ("desk", 1, 0, 1))  # (item_type, grid_x, grid_y, z_index)
 
@@ -86,8 +88,8 @@ class PalaceItem(db.Model):
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
     updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
 
-    def to_dict(self):
-        return {
+    def to_dict(self, *, books=None):
+        data = {
             "id": self.id,
             "room_id": self.room_id,
             "item_type": self.item_type,
@@ -101,6 +103,41 @@ class PalaceItem(db.Model):
             "is_reward": self.is_reward,
             "review_count": self.review_count,
             "last_review_at": iso_utc(self.last_review_at),
+        }
+        if books is not None:
+            data["books"] = [b.to_dict() for b in books]
+        return data
+
+
+class PalaceShelfBook(db.Model):
+    """柜内真实藏书条目（一个书架/箱子可收纳最多 12 本笔记/资料/错题）。"""
+
+    __tablename__ = "palace_shelf_book"
+    __table_args__ = (
+        db.UniqueConstraint("item_id", "link_type", "link_id", name="uk_shelf_item_link"),
+        db.Index("idx_shelf_user_item", "user_id", "item_id", "slot_index"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    item_id = db.Column(BIGINT_ID, db.ForeignKey("palace_item.id", ondelete="CASCADE"), nullable=False)
+    link_type = db.Column(db.String(16), nullable=False)
+    link_id = db.Column(BIGINT_ID, nullable=False)
+    slot_index = db.Column(db.Integer, nullable=False, default=0)
+    spine_color = db.Column(db.String(16), nullable=False, default="")
+    title = db.Column(db.String(128), nullable=False, default="")
+    created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "item_id": self.item_id,
+            "link_type": self.link_type,
+            "link_id": self.link_id,
+            "slot_index": self.slot_index,
+            "spine_color": self.spine_color,
+            "title": self.title,
+            "created_at": iso_utc(self.created_at),
         }
 
 

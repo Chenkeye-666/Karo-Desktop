@@ -301,12 +301,24 @@ export interface WrongQuestion {
 // Palace
 export type PalaceItemType = 'bookshelf' | 'desk' | 'box' | 'frame' | 'plant' | 'lamp'
 export type PalaceLinkType = 'none' | 'file' | 'note' | 'wrong'
+export type PalaceRoomTheme = 'library' | 'warm_study' | 'snow_cabin' | 'cyber_lab'
 
 export interface PalaceRoom {
   id: number
-  theme: string
+  theme: PalaceRoomTheme | string
   grid_w: number
   grid_h: number
+}
+
+export interface PalaceShelfBook {
+  id: number
+  item_id: number
+  link_type: 'file' | 'note' | 'wrong'
+  link_id: number
+  slot_index: number
+  spine_color: string
+  title: string
+  created_at: string
 }
 
 export interface PalaceItem {
@@ -323,14 +335,28 @@ export interface PalaceItem {
   is_reward: boolean
   review_count: number
   last_review_at: string | null
+  books?: PalaceShelfBook[]
 }
 
 export interface PalaceReviewResult {
   item_id: number
+  book_id?: number
+  link_type?: 'file' | 'note' | 'wrong'
+  link_id?: number
   title: string
   content: string
   review_count: number
   last_review_at: string
+}
+
+export interface PalaceRewardItem {
+  skin_id: string
+  name: string
+  item_type: PalaceItemType
+  description: string
+  unlocked: boolean
+  progress_text: string
+  placed: boolean
 }
 
 // LOS

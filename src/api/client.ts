@@ -12,7 +12,10 @@ import type {
   PalaceItemType,
   PalaceLinkType,
   PalaceReviewResult,
+  PalaceRewardItem,
   PalaceRoom,
+  PalaceRoomTheme,
+  PalaceShelfBook,
   SolveHintResult,
   SolveOcrResult,
   SolveSessionDetail,
@@ -719,6 +722,13 @@ class KaroApiClient {
   getPalaceRoom() {
     return this.requestRaw<{ room: PalaceRoom; items: PalaceItem[] }>('GET', '/palace/room')
   }
+  async updatePalaceTheme(theme: PalaceRoomTheme): Promise<PalaceRoom> {
+    const res = await this.requestRaw<{ room: PalaceRoom }>('PATCH', '/palace/room', { body: { theme } })
+    return res.room
+  }
+  getPalaceRewards() {
+    return this.requestRaw<{ items: PalaceRewardItem[] }>('GET', '/palace/rewards')
+  }
   createPalaceItem(payload: {
     item_type: PalaceItemType
     grid_x: number
@@ -728,7 +738,10 @@ class KaroApiClient {
   }) {
     return this.requestRaw<PalaceItem>('POST', '/palace/items', { body: payload })
   }
-  updatePalaceItem(id: number, payload: { name?: string; grid_x?: number; grid_y?: number }) {
+  updatePalaceItem(
+    id: number,
+    payload: { name?: string; grid_x?: number; grid_y?: number; skin_id?: string }
+  ) {
     return this.requestRaw<PalaceItem>('PATCH', `/palace/items/${id}`, { body: payload })
   }
   deletePalaceItem(id: number) {
@@ -738,6 +751,33 @@ class KaroApiClient {
     return this.requestRaw<PalaceItem>('POST', `/palace/items/${id}/link`, {
       body: { link_type: linkType, link_id: linkId },
     })
+  }
+  addPalaceShelfBook(
+    itemId: number,
+    payload: {
+      link_type: Exclude<PalaceLinkType, 'none'>
+      link_id: number
+      title?: string
+      spine_color?: string
+    }
+  ) {
+    return this.requestRaw<{ item: PalaceItem; book: PalaceShelfBook }>(
+      'POST',
+      `/palace/items/${itemId}/books`,
+      { body: payload }
+    )
+  }
+  removePalaceShelfBook(itemId: number, bookId: number) {
+    return this.requestRaw<{ item: PalaceItem }>(
+      'DELETE',
+      `/palace/items/${itemId}/books/${bookId}`
+    )
+  }
+  reviewPalaceShelfBook(itemId: number, bookId: number) {
+    return this.requestRaw<PalaceReviewResult>(
+      'POST',
+      `/palace/items/${itemId}/books/${bookId}/review`
+    )
   }
   reviewPalaceItem(id: number) {
     return this.requestRaw<PalaceReviewResult>('POST', `/palace/items/${id}/review`)

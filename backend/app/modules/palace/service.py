@@ -11,7 +11,7 @@ from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import service as brain_service
 from app.modules.palace import repository
-from app.modules.palace.models import DEFAULT_ITEMS, MAX_ITEMS, _utcnow
+from app.modules.palace.models import DEFAULT_ITEMS, MAX_BOOKS_PER_ITEM, MAX_ITEMS, _utcnow
 from app.modules.solve import service as solve_service
 
 
@@ -54,14 +54,37 @@ def _get_resource(user_id, link_type, link_id):
     return solve_service.get_linkable_resource(user_id, link_type, link_id)
 
 
+_BOOK_SPINE_PALETTE = {
+    "note": ("#2b6cb0", "#2f855a", "#6b46c1", "#2c7a7b", "#9b2c2c"),
+    "file": ("#b7791f", "#2b6cb0", "#4a5568", "#285e61"),
+    "wrong": ("#c05621", "#b83280", "#9b2c2c"),
+}
+
+
+def _pick_spine_color(link_type: str, link_id: int, requested: str = "") -> str:
+    if requested and requested.startswith("#") and len(requested) in (4, 7):
+        return requested
+    palette = _BOOK_SPINE_PALETTE.get(link_type, _BOOK_SPINE_PALETTE["note"])
+    return palette[int(link_id) % len(palette)]
+
+
+def _serialize_item_with_books(item, books_map=None):
+    if books_map is not None:
+        books = books_map.get(item.id, [])
+    else:
+        books = repository.list_books_for_item(item.user_id, item.id)
+    return item.to_dict(books=books)
+
+
 def get_room(user_id):
-    """PLS-01：房间初始化 / 读取。"""
+    """PLS-01：房间初始化 / 读取（含每件家具柜内真实藏书列表）。"""
     account_service.ensure_active_user(user_id)
     room = _ensure_room(user_id)
     items = repository.list_items(user_id)
+    books_map = repository.list_books_for_user(user_id)
     return {
         "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
-        "items": [item.to_dict() for item in items],
+        "items": [_serialize_item_with_books(item, books_map) for item in items],
     }
 
 
@@ -105,7 +128,7 @@ def create_item(user_id, payload):
         try:
             item = repository.add_item(room.id, user_id, item_type, grid_x, grid_y, skin_id, z_index, name)
             db.session.commit()
-            return item.to_dict()
+            return item.to_dict(books=[])
         except IntegrityError:
             db.session.rollback()
     raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
@@ -120,6 +143,8 @@ def update_item(user_id, item_id, payload):
 
     if payload.get("name") is not None:
         item.name = payload["name"]
+    if payload.get("skin_id") is not None:
+        item.skin_id = payload["skin_id"]
 
     has_x = payload.get("grid_x") is not None
     has_y = payload.get("grid_y") is not None
@@ -141,7 +166,7 @@ def update_item(user_id, item_id, payload):
     except IntegrityError:
         db.session.rollback()
         raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
-    return item.to_dict()
+    return _serialize_item_with_books(item)
 
 
 def delete_item(user_id, item_id):
@@ -189,8 +214,25 @@ def link_item(user_id, item_id, payload):
     if not item.name and title:
         item.name = title[:64]
 
+    # 同步写入柜内藏书，让旧版单绑定与新版多书书架无缝互通
+    existing_book = repository.find_shelf_book_by_link(user_id, item.id, link_type, link_id)
+    if existing_book is None:
+        current_books = repository.list_books_for_item(user_id, item.id)
+        if len(current_books) < MAX_BOOKS_PER_ITEM:
+            used_slots = {b.slot_index for b in current_books}
+            next_slot = next((i for i in range(MAX_BOOKS_PER_ITEM) if i not in used_slots), len(current_books))
+            repository.add_shelf_book(
+                user_id,
+                item.id,
+                link_type,
+                link_id,
+                next_slot,
+                _pick_spine_color(link_type, link_id),
+                (title or "未命名知识")[:128],
+            )
+
     db.session.commit()
-    return item.to_dict()
+    return _serialize_item_with_books(item)
 
 
 def review_item(user_id, item_id):
@@ -233,14 +275,209 @@ def list_items(user_id):
     account_service.ensure_active_user(user_id)
     _ensure_room(user_id)
     items = repository.list_items(user_id)
-    return {"items": [item.to_dict() for item in items]}
+    books_map = repository.list_books_for_user(user_id)
+    return {"items": [_serialize_item_with_books(item, books_map) for item in items]}
+
+
+def add_shelf_book(user_id, item_id, payload):
+    """PLS-08：往书架/记忆箱/书桌放入一本真实知识书（单件最多 12 本，重复返回 409）。"""
+    account_service.ensure_active_user(user_id)
+    item = repository.get_item(user_id, item_id)
+    if item is None:
+        raise ApiError("NOT_FOUND", "物品不存在", 404)
+
+    link_type = payload["link_type"]
+    link_id = payload["link_id"]
+    resource = _get_resource(user_id, link_type, link_id)
+    if resource is None:
+        raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
+    _ensure_file_linkable(resource, "关联文件解析失败，暂不可入柜")
+
+    if repository.find_shelf_book_by_link(user_id, item.id, link_type, link_id) is not None:
+        raise ApiError("PALACE_BOOK_DUPLICATE", "这本书已经放在该书柜里了", 409)
+
+    current_books = repository.list_books_for_item(user_id, item.id)
+    if len(current_books) >= MAX_BOOKS_PER_ITEM:
+        raise ApiError("PALACE_SHELF_FULL", f"该书柜最多收纳 {MAX_BOOKS_PER_ITEM} 本书", 409)
+
+    used_slots = {b.slot_index for b in current_books}
+    next_slot = next((i for i in range(MAX_BOOKS_PER_ITEM) if i not in used_slots), len(current_books))
+    title = (resource.get("title") or "未命名知识").strip()[:128]
+    spine_color = _pick_spine_color(link_type, link_id, payload.get("spine_color") or "")
+
+    book = repository.add_shelf_book(user_id, item.id, link_type, link_id, next_slot, spine_color, title)
+    if item.link_type == "none" or item.link_id is None:
+        item.link_type = link_type
+        item.link_id = link_id
+        if not item.name and title:
+            item.name = title[:64]
+
+    db.session.commit()
+    return {
+        "book": book.to_dict(),
+        "item": _serialize_item_with_books(item),
+    }
+
+
+def remove_shelf_book(user_id, item_id, book_id):
+    """PLS-08：从书架/家具中取出指定一本书（不删原笔记/资料/错题）。"""
+    account_service.ensure_active_user(user_id)
+    item = repository.get_item(user_id, item_id)
+    if item is None:
+        raise ApiError("NOT_FOUND", "物品不存在", 404)
+    book = repository.get_shelf_book(user_id, item.id, book_id)
+    if book is None:
+        raise ApiError("NOT_FOUND", "书本不存在", 404)
+
+    was_primary = item.link_type == book.link_type and item.link_id == book.link_id
+    repository.delete_shelf_book(book)
+    db.session.flush()
+
+    remaining = repository.list_books_for_item(user_id, item.id)
+    if was_primary:
+        if remaining:
+            item.link_type = remaining[0].link_type
+            item.link_id = remaining[0].link_id
+        else:
+            item.link_type = "none"
+            item.link_id = None
+
+    db.session.commit()
+    return {"item": _serialize_item_with_books(item, {item.id: remaining})}
+
+
+def review_shelf_book(user_id, item_id, book_id):
+    """PLS-08：翻开柜内指定一本书阅读并计入该家具的空间复习次数。"""
+    account_service.ensure_active_user(user_id)
+    now = _utcnow()
+    item = repository.get_item(user_id, item_id)
+    if item is None:
+        raise ApiError("NOT_FOUND", "物品不存在", 404)
+    book = repository.get_shelf_book(user_id, item.id, book_id)
+    if book is None:
+        raise ApiError("NOT_FOUND", "书本不存在", 404)
+
+    resource = _get_resource(user_id, book.link_type, book.link_id)
+    if resource is None:
+        raise ApiError("NOT_FOUND", "关联内容不存在或无权访问", 404)
+    _ensure_file_linkable(resource, "关联文件解析失败，暂不可阅读")
+
+    repository.bump_review(item.id, user_id, now)
+    db.session.refresh(item)
+    review_count = item.review_count
+    last_review_at = item.last_review_at
+    db.session.commit()
+
+    return {
+        "item_id": item.id,
+        "book_id": book.id,
+        "link_type": book.link_type,
+        "link_id": book.link_id,
+        "title": (resource.get("title") or book.title or "")[:120],
+        "content": (resource.get("content") or "")[:4000],
+        "review_count": review_count,
+        "last_review_at": iso_utc(last_review_at),
+    }
+
+
+def unlink_by_resource(user_id, resource_type, resource_id):
+    """跨模块联动解绑（由 brain 删笔记/删文件时在同事务调用，不 commit）。"""
+    repository.delete_books_by_resource(user_id, resource_type, resource_id)
+    items = repository.list_items(user_id)
+    for item in items:
+        if item.link_type == resource_type and item.link_id == resource_id:
+            rem = repository.list_books_for_item(user_id, item.id)
+            if rem:
+                item.link_type = rem[0].link_type
+                item.link_id = rem[0].link_id
+            else:
+                item.link_type = "none"
+                item.link_id = None
 
 
 def rewards(user_id):
-    """PLS-06：奖励物品列表（后续版本）。"""
-    raise NotImplementedError("palace.rewards 待实现（PLS-06）")
+    """PLS-06：按本人真实专注时长、连续打卡、笔记与空间复习次数计算解锁的记忆宫殿纪念摆件。"""
+    account_service.ensure_active_user(user_id)
+    _ensure_room(user_id)
+    items = repository.list_items(user_id)
+    placed_skins = {it.skin_id for it in items if it.skin_id}
+    total_reviews = sum(int(it.review_count or 0) for it in items)
+
+    total_focus_min = 0
+    streak = 0
+    try:
+        from datetime import timedelta
+        from app.modules.timer import service as timer_service
+
+        tstats = timer_service.get_stats(
+            user_id,
+            {"range": "week"},
+            timezone(timedelta(hours=8)),
+        )
+        total_focus_min = int((tstats.get("week_duration_sec") or tstats.get("today_duration_sec") or 0) // 60)
+        streak = int(tstats.get("streak") or 0)
+    except Exception:
+        pass
+
+    note_count = 0
+    try:
+        _, note_count = brain_service.repository.list_brain_notes(user_id, page=1, page_size=1)
+    except Exception:
+        pass
+
+    catalog = [
+        {
+            "skin_id": "reward_seal",
+            "name": "小雪海豹摆件",
+            "item_type": "box",
+            "description": "柳木诗梦送你的书房迎新礼，软萌镇纸陪伴每次翻书。",
+            "unlocked": True,
+            "progress_text": "已解锁 · 迎新纪念",
+            "placed": "reward_seal" in placed_skins,
+        },
+        {
+            "skin_id": "reward_orrery",
+            "name": "黄金星象仪",
+            "item_type": "lamp",
+            "description": "累计专注满 25 分钟或写下 1 篇笔记解锁，摆在地上会散发星光。",
+            "unlocked": total_focus_min >= 25 or note_count >= 1,
+            "progress_text": f"专注 {total_focus_min}/25 分钟 · 笔记 {note_count}/1 篇",
+            "placed": "reward_orrery" in placed_skins,
+        },
+        {
+            "skin_id": "reward_gramophone",
+            "name": "复古黄铜留声机",
+            "item_type": "box",
+            "description": "连续打卡满 2 天或完成 3 次空间复习解锁。",
+            "unlocked": streak >= 2 or total_reviews >= 3,
+            "progress_text": f"连签 {streak}/2 天 · 复习 {total_reviews}/3 次",
+            "placed": "reward_gramophone" in placed_skins,
+        },
+        {
+            "skin_id": "reward_trophy",
+            "name": "星辰荣誉奖杯",
+            "item_type": "plant",
+            "description": "本周专注满 120 分钟或累计复习满 10 次解锁。",
+            "unlocked": total_focus_min >= 120 or total_reviews >= 10,
+            "progress_text": f"专注 {total_focus_min}/120 分钟 · 复习 {total_reviews}/10 次",
+            "placed": "reward_trophy" in placed_skins,
+        },
+    ]
+    return {"items": catalog}
 
 
 def update_theme(user_id, payload):
-    """PLS-07：主题切换（后续版本）。"""
-    raise NotImplementedError("palace.update_theme 待实现（PLS-07）")
+    """PLS-07：切换记忆宫殿 2.5D 房间主题。"""
+    account_service.ensure_active_user(user_id)
+    room = _ensure_room(user_id)
+    room.theme = payload["theme"]
+    room.updated_at = _utcnow()
+    db.session.commit()
+    return {
+        "room": {
+            "id": room.id,
+            "theme": room.theme,
+            "grid_w": room.grid_w,
+            "grid_h": room.grid_h,
+        }
+    }

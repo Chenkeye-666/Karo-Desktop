@@ -205,3 +205,15 @@ def _ensure_sqlite_twin_upgrades():
                     "WHERE intimacy > 0 OR last_daily_login_date != ''"
                 )
             )
+        shelf_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(palace_shelf_book)")).fetchall()}
+        item_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(palace_item)")).fetchall()}
+        if shelf_cols and item_cols:
+            conn.execute(
+                text(
+                    "INSERT OR IGNORE INTO palace_shelf_book "
+                    "(user_id, item_id, link_type, link_id, slot_index, spine_color, title, created_at) "
+                    "SELECT user_id, id, link_type, link_id, 0, '#2b6cb0', COALESCE(NULLIF(name, ''), '记忆藏书'), created_at "
+                    "FROM palace_item "
+                    "WHERE link_type IN ('file', 'note', 'wrong') AND link_id IS NOT NULL"
+                )
+            )

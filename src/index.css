@@ -2471,3 +2471,350 @@ input[type='range'] {
 .vn-portrait-frame.keyed:hover {
   border-color: transparent;
 }
+
+/* ==========================================================================
+   2.5D Isometric Memory Palace Stage & Wooden Cabinet Modal
+   ========================================================================== */
+
+.palace-iso-stage {
+  position: relative;
+  flex: 1;
+  min-height: 410px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px rgba(0, 0, 0, 0.24);
+}
+
+.palace-iso-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 540px;
+  display: block;
+  touch-action: none;
+}
+
+.palace-iso-furniture {
+  cursor: grab;
+  transition: filter 0.16s ease, opacity 0.16s ease;
+}
+
+.palace-iso-furniture:hover {
+  filter: drop-shadow(0 6px 14px rgba(230, 184, 115, 0.36));
+}
+
+.palace-iso-furniture.is-selected {
+  filter: drop-shadow(0 8px 18px rgba(230, 184, 115, 0.48));
+}
+
+.palace-iso-furniture.is-tour {
+  filter: drop-shadow(0 8px 20px rgba(94, 194, 183, 0.55));
+}
+
+.palace-iso-furniture.is-dragging {
+  cursor: grabbing;
+  opacity: 0.52;
+}
+
+.palace-plant-sway {
+  transform-origin: 0 -12px;
+  animation: palacePlantSway 5.4s ease-in-out infinite;
+}
+
+@keyframes palacePlantSway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(2deg); }
+}
+
+.palace-window-twinkle {
+  animation: palaceTwinkle 3.2s ease-in-out infinite;
+}
+
+@keyframes palaceTwinkle {
+  0%, 100% { opacity: 0.38; }
+  50% { opacity: 1; }
+}
+
+.palace-window-snow {
+  animation: palaceSnowDrift 4.4s linear infinite;
+}
+
+@keyframes palaceSnowDrift {
+  0% { transform: translate(0, -14px); opacity: 0; }
+  20% { opacity: 0.9; }
+  85% { opacity: 0.85; }
+  100% { transform: translate(-8px, 34px); opacity: 0; }
+}
+
+.palace-iso-hud {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: rgba(246, 239, 228, 0.85);
+  background: rgba(12, 16, 26, 0.64);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 5px 14px;
+  pointer-events: none;
+}
+
+.palace-iso-drag-badge {
+  background: rgba(94, 194, 183, 0.25);
+  color: #9bf0e6;
+  border: 1px solid rgba(94, 194, 183, 0.5);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-weight: 600;
+}
+
+.palace-iso-drag-badge.conflict {
+  background: rgba(239, 68, 68, 0.26);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+.palace-reward-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border);
+}
+
+.palace-mini-book-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.palace-mini-book-row:hover {
+  border-color: var(--accent);
+  transform: translateX(2px);
+}
+
+.palace-mini-book-dot {
+  width: 10px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.palace-mini-book-title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 拉近实木书柜模态窗 */
+.palace-cabinet-modal {
+  width: min(1040px, 92vw);
+  height: min(680px, 86vh);
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.palace-cabinet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card-subtle);
+}
+
+.palace-cabinet-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--border-strong);
+}
+
+.palace-cabinet-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(430px, 1.08fr) minmax(340px, 1fr);
+  gap: 18px;
+  padding: 18px 20px;
+  overflow: hidden;
+}
+
+.palace-wooden-case {
+  background: linear-gradient(180deg, #3c281a 0%, #2a1b11 100%);
+  border: 6px solid #6b492e;
+  border-radius: 14px;
+  padding: 14px 14px 6px;
+  box-shadow: inset 0 10px 26px rgba(0, 0, 0, 0.55), 0 10px 24px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.palace-shelf-tier {
+  display: flex;
+  flex-direction: column;
+}
+
+.palace-shelf-books {
+  min-height: 148px;
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  padding: 8px 10px 0;
+  overflow-x: auto;
+}
+
+.palace-shelf-empty {
+  width: 100%;
+  text-align: center;
+  color: rgba(242, 226, 200, 0.56);
+  font-size: 12.5px;
+  padding: 44px 12px;
+}
+
+.palace-shelf-plank {
+  height: 13px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #9a6d47 0%, #6f4b2f 55%, #4d321d 100%);
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.45);
+}
+
+.palace-book-spine {
+  position: relative;
+  width: 54px;
+  flex-shrink: 0;
+  border-radius: 4px 4px 2px 2px;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 4px 8px;
+  cursor: pointer;
+  color: #fdf8ef;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+
+.palace-book-spine:hover {
+  transform: translateY(-11px) rotate(-1.5deg);
+  box-shadow: 0 12px 22px rgba(0, 0, 0, 0.52);
+  z-index: 3;
+}
+
+.palace-book-spine.is-open {
+  transform: translateY(-14px);
+  outline: 2px solid #f2c879;
+  box-shadow: 0 0 18px rgba(242, 200, 121, 0.45), 0 12px 24px rgba(0, 0, 0, 0.55);
+  z-index: 4;
+}
+
+.palace-book-goldband {
+  width: 78%;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(243, 210, 133, 0.3), #f3d285, rgba(243, 210, 133, 0.3));
+  border-radius: 99px;
+}
+
+.palace-book-type {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #f6e7c8;
+  letter-spacing: 0.5px;
+}
+
+.palace-book-title {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-family: var(--font-serif);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  max-height: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.palace-book-remove {
+  position: absolute;
+  top: -8px;
+  right: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #231814;
+  color: #fca5a5;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.palace-book-spine:hover .palace-book-remove {
+  opacity: 1;
+}
+
+.palace-book-remove:hover {
+  transform: scale(1.1);
+  background: #9b2c2c;
+  color: #fff;
+}
+
+.palace-open-book {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 6px 0 18px rgba(0, 0, 0, 0.08);
+}
+
+.palace-open-book-pages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+}

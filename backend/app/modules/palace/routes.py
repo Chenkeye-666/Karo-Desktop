@@ -1,19 +1,20 @@
-"""palace 路由：7 个端点已接线；GET /rewards、PATCH /room 仍返回 501 占位。"""
+"""palace 路由：全部 12 个端点（房间/主题/物品/多书入柜/空间复习/成就摆件）均已落地。"""
 
 from flask import Blueprint, g
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
-from app.common.response import failure, success
+from app.common.response import success
 from app.modules.palace import service as palace_service
-from app.modules.palace.schemas import ItemCreateSchema, ItemLinkSchema, ItemUpdateSchema
+from app.modules.palace.schemas import (
+    ItemCreateSchema,
+    ItemLinkSchema,
+    ItemUpdateSchema,
+    RoomThemeUpdateSchema,
+    ShelfBookCreateSchema,
+)
 
 bp = Blueprint("palace", __name__, url_prefix="/api/v1/palace")
-
-
-def _todo(path, func, owner, sprint, spec):
-    message = f"palace {path}：负责人 {owner} / Sprint {sprint} / 功能 {func} / 规格书 {spec}"
-    return failure("NOT_IMPLEMENTED", message, 501)
 
 
 @bp.get("/room")
@@ -55,6 +56,25 @@ def review_item(item_id):
     return success(palace_service.review_item(g.user_id, item_id))
 
 
+@bp.post("/items/<int:item_id>/books")
+@auth_required
+def add_shelf_book(item_id):
+    payload = ShelfBookCreateSchema().load(get_json_object())
+    return success(palace_service.add_shelf_book(g.user_id, item_id, payload), status=201)
+
+
+@bp.delete("/items/<int:item_id>/books/<int:book_id>")
+@auth_required
+def remove_shelf_book(item_id, book_id):
+    return success(palace_service.remove_shelf_book(g.user_id, item_id, book_id))
+
+
+@bp.post("/items/<int:item_id>/books/<int:book_id>/review")
+@auth_required
+def review_shelf_book(item_id, book_id):
+    return success(palace_service.review_shelf_book(g.user_id, item_id, book_id))
+
+
 @bp.get("/items")
 @auth_required
 def list_items():
@@ -64,10 +84,11 @@ def list_items():
 @bp.get("/rewards")
 @auth_required
 def list_rewards():
-    return _todo("GET /rewards", "PLS-06", "C", "后续", "后续版本")
+    return success(palace_service.rewards(g.user_id))
 
 
 @bp.patch("/room")
 @auth_required
 def update_theme():
-    return _todo("PATCH /room", "PLS-07", "C", "后续", "后续版本")
+    payload = RoomThemeUpdateSchema().load(get_json_object())
+    return success(palace_service.update_theme(g.user_id, payload))

@@ -327,6 +327,23 @@ CREATE TABLE IF NOT EXISTS palace_skin (
   PRIMARY KEY (skin_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物品皮肤字典';
 
+CREATE TABLE IF NOT EXISTS palace_shelf_book (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id     BIGINT UNSIGNED NOT NULL,
+  item_id     BIGINT UNSIGNED NOT NULL,
+  link_type   VARCHAR(16) NOT NULL COMMENT 'file/note/wrong',
+  link_id     BIGINT UNSIGNED NOT NULL,
+  slot_index  INT NOT NULL DEFAULT 0,
+  spine_color VARCHAR(16) NOT NULL DEFAULT '',
+  title       VARCHAR(128) NOT NULL DEFAULT '',
+  created_at  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_shelf_item_link (item_id, link_type, link_id),
+  KEY idx_shelf_user_item (user_id, item_id, slot_index),
+  CONSTRAINT fk_shelf_user FOREIGN KEY (user_id) REFERENCES user_account (id),
+  CONSTRAINT fk_shelf_item FOREIGN KEY (item_id) REFERENCES palace_item (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='记忆宫殿柜内藏书关联';
+
 CREATE TABLE IF NOT EXISTS ai_daily_quota (
   user_id    BIGINT UNSIGNED NOT NULL,
   quota_date VARCHAR(10) NOT NULL COMMENT '服务端 UTC 日 YYYY-MM-DD',
