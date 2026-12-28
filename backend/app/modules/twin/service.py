@@ -813,41 +813,88 @@ def _evaluate_proactive_candidate(
     user_info = (portrait or {}).get("user") or {}
     goal = _clean_prompt_field(user_info.get("goal"), "", max_len=40)
 
-    # 低落情绪最高优先：仅温和共情安抚，严禁催促刷题/打卡
+    # 低落情绪最高优先：仅温和共情安抚，严禁催促（不可含打卡/刷题/抓紧/快学）
     if emotion == "crushed":
-        return (
-            "care_crushed",
-            "先缓口气",
-            "学习累了就先安心歇一会儿，今天完全不用逼自己赶进度，喝口温水放松一下，我一直陪着你。",
+        crushed_notes = {
+            "a1": ("先歇一会儿", "……今天状态不好就别硬扛了，喝口温水缓口气，我不会催你的。"),
+            "a2": ("辛苦啦，先抱抱", "累了就安心停下来歇一会儿呀，喝口热茶放空两分钟，我一直陪着你～"),
+            "a3": ("星灯为你留着", "魔力见底的时候就该收起典籍好好休息，今晚什么都不用想，先缓一缓吧。"),
+            "a4": ("慢一点没关系", "别把自己绷这么紧呀，先靠着歇会儿喝口温饮，等你缓过来我们再慢慢来。"),
+        }
+        t, c = crushed_notes.get(
+            avatar_id,
+            ("先缓口气", "学习累了就先安心歇一会儿，喝口温水放松一下，我一直陪着你。"),
         )
+        return ("care_crushed", t, c)
+
     if emotion == "anxious":
-        return (
-            "encourage_anxious",
-            "稳住节奏",
-            "遇到卡壳是很正常的阶段，不用一下子啃完所有内容，先挑最顺手的一小步慢慢热身就好。",
+        anxious_notes = {
+            "a1": ("别慌，一步步来", "卡住很正常，别一个人闷头急。挑最顺手的一小步拿过来，我帮你拆。"),
+            "a2": ("深呼吸一下～", "遇到难题不要着急呀，我们只看眼前这一小块，慢慢热身就好啦！"),
+            "a3": ("迷雾会散开的", "别被眼前的咒文吓到了，把它拆成两段一点点看，星图很快就会清晰。"),
+            "a4": ("稳住节奏就好", "心慌的时候最忌讳贪多，挑一件最有把握的小事顺顺手，节奏就回来了。"),
+        }
+        t, c = anxious_notes.get(
+            avatar_id,
+            ("稳住节奏", "遇到卡壳很正常，先挑最顺手的一小步慢慢热身就好。"),
         )
+        return ("encourage_anxious", t, c)
+
     if emotion == "happy":
-        return (
-            "celebrate_happy",
-            "保持好手感",
-            "最近这波状态很稳呀！趁手感正好，顺手花两分钟回顾一下刚拿下的关键思路，记得会更牢。",
+        happy_notes = {
+            "a1": ("干得不错嘛", "……姑且夸你一句，最近手感挺稳。趁热顺手记两行关键思路，别明天又忘。"),
+            "a2": ("状态超棒呀！", "最近这波进步好明显！趁手感正热，花两分钟回顾一下刚搞定的思路吧～"),
+            "a3": ("星火正盛", "漂亮的炼成！趁灵感还在，把刚才的思路记进笔记里封存起来吧。"),
+            "a4": ("节奏拿捏得很稳", "我就知道你可以的，顺手做个简短复盘就能把这份手感牢牢锁住。"),
+        }
+        t, c = happy_notes.get(
+            avatar_id,
+            ("保持好手感", "最近状态很稳呀！趁手感正好，顺手回顾一下刚拿下的关键思路吧。"),
         )
+        return ("celebrate_happy", t, c)
 
     if latest_msg_at is None:
         goal_hint = f"围绕「{goal}」" if goal else ""
-        return (
-            "welcome",
-            f"{preset['label']}上线啦",
-            f"你好呀，我是你的学伴「{preset['label']}」。{goal_hint}有卡壳的题或想聊聊计划，随时都可以来找我。",
+        welcome_notes = {
+            "a1": (
+                "新同桌报到",
+                f"哼，从今天起由我来监督你。{goal_hint}有卡壳的题或拖延症犯了，直接把草稿拿过来。",
+            ),
+            "a2": (
+                "柚希来陪你啦～",
+                f"嗨呀，以后就在这方书桌一起学习吧！{goal_hint}想聊计划或者学不动求哄，随时喊我哦～",
+            ),
+            "a3": (
+                "星夜契约已成",
+                f"欢迎来到午夜藏书室。{goal_hint}无论多晦涩的难题，我都会陪你一点点解开它的星图。",
+            ),
+            "a4": (
+                "暖灯为你留好了",
+                f"坐吧，以后备考路上我陪你稳住节奏。{goal_hint}随时可以过来聊聊优先级，或者单纯歇口气。",
+            ),
+        }
+        t, c = welcome_notes.get(
+            avatar_id,
+            (
+                f"{preset['label']}来报到了",
+                f"你好呀，我是「{preset['label']}」。{goal_hint}有卡壳的题或想聊聊计划，随时都可以来找我。",
+            ),
         )
+        return ("welcome", t, c)
 
     if now_utc - latest_msg_at >= timedelta(hours=PROACTIVE_INACTIVE_HOURS):
         goal_hint = f"「{goal}」" if goal else "最近的复习"
-        return (
-            "check_in",
-            "好久不见",
-            f"这两天节奏怎么样？关于{goal_hint}如果想梳理下待办或聊聊卡点，随时来和我说一声～",
+        checkin_notes = {
+            "a1": ("人跑哪去了？", f"两天没见你来问问题了，{goal_hint}没偷懒吧？有卡点就赶紧拿过来。"),
+            "a2": ("好久不见呀～", f"这两天节奏怎么样？关于{goal_hint}如果想理一理小目标，随时来找我聊天哦！"),
+            "a3": ("书桌的星灯亮着", f"好一阵子没来藏书室了，关于{goal_hint}若遇到新的谜题，随时推门进来。"),
+            "a4": ("来喝杯咖啡吗", f"这两天进展还顺利吗？{goal_hint}要是觉得乱，过来我帮你理顺一下。"),
+        }
+        t, c = checkin_notes.get(
+            avatar_id,
+            ("好久不见", f"这两天节奏怎么样？关于{goal_hint}想梳理下待办或聊聊卡点，随时来找我～"),
         )
+        return ("check_in", t, c)
 
     return None
 

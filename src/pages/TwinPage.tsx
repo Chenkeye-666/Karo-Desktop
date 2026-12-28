@@ -59,6 +59,23 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
 const VIEW_MODE_KEY = 'karo_twin_view_mode_v1'
 
+const LEGACY_AVATAR_NAMES = ['星空学者', '海边同桌', '森林伙伴']
+
+function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveItem[] {
+  const seen = new Set<string>()
+  const result: TwinProactiveItem[] = []
+  for (const item of items) {
+    const combined = `${item.title} ${item.content}`
+    if (LEGACY_AVATAR_NAMES.some((old) => combined.includes(old))) continue
+    const key = `${item.title}|${item.content}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(item)
+    if (result.length >= 2) break
+  }
+  return result
+}
+
 export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
   const [mood, setMood] = useState<TwinMood | null>(null)
@@ -152,7 +169,7 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
       setMood(moodRes)
       setMessages([...(msgRes.items || [])].reverse())
       setNextBeforeId(msgRes.next_before_id)
-      setProactive(proRes.items || [])
+      setProactive(filterCleanProactive(proRes.items || []))
       setMemories(memRes.items || [])
       setPersonalizedEnabled(memRes.personalized_enabled)
     } catch (err) {
