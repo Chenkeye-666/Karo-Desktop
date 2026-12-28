@@ -225,7 +225,11 @@ export function App() {
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'twin' ? 'flex' : 'none' }}>
-          <TwinPage onToast={pushToast} isActive={nav === 'twin'} />
+          <TwinPage
+            onToast={pushToast}
+            isActive={nav === 'twin'}
+            focusSceneId={settings.focusSceneId}
+          />
         </div>
         <div className="tab-pane" style={{ display: nav === 'brain' ? 'flex' : 'none' }}>
           <BrainPage onToast={pushToast} isActive={nav === 'brain'} />

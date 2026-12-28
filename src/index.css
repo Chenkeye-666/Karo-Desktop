@@ -2296,3 +2296,76 @@ input[type='range'] {
   object-position: center 12%;
   display: block;
 }
+
+/* White-BG Smart Keying & Swappable Backdrop */
+.companion-backdrop-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.companion-backdrop-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.companion-backdrop-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 12, 20, 0.14) 0%, transparent 40%, rgba(10, 12, 20, 0.42) 100%);
+  pointer-events: none;
+}
+
+.companion-source-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.companion-keyed-canvas {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+  display: block;
+  filter: drop-shadow(0 8px 22px rgba(6, 8, 16, 0.45));
+}
+
+.vn-scene-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.vn-scene-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 10, 18, 0.34) 0%, rgba(8, 10, 18, 0.08) 42%, rgba(8, 10, 18, 0.68) 100%);
+  pointer-events: none;
+}
+
+.vn-portrait-frame.keyed {
+  height: min(64vh, 540px);
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+}
+
+.vn-portrait-frame.keyed:hover {
+  border-color: transparent;
+}

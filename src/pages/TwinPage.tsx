@@ -17,10 +17,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import type { CompanionMediaMap, CompanionSlot } from '../../electron/media'
+import type { CompanionMediaMap, CompanionSlot, CustomWallpaper } from '../../electron/media'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
-import { CompanionMediaStage } from '../components/CompanionMediaStage'
+import { CompanionMediaStage, type CompanionSceneBackdrop } from '../components/CompanionMediaStage'
 import { CompanionStudioModal } from '../components/CompanionStudioModal'
 import { MarkdownView } from '../components/MarkdownView'
 import {
@@ -37,6 +37,7 @@ import {
   saveCallName,
   saveCustomOc,
 } from '../constants/companions'
+import { type AmbientParticlePreset, BUILTIN_SCENES } from '../constants/focusScenes'
 import type {
   TwinAvatarId,
   TwinMemoryItem,
@@ -47,16 +48,22 @@ import type {
   TwinQuickScene,
 } from '../types/api'
 import {
+  type CompanionBackdropConfig,
+  type CompanionBackdropsMap,
   type CompanionMotionRatesMap,
   type CompanionMotionState,
+  DEFAULT_BACKDROP_CONFIG,
   hasAnyMotionVideo,
+  loadBackdrops,
   loadMotionRates,
+  saveBackdropConfig,
   saveMotionRate,
 } from '../utils/companionMotion'
 
 interface TwinPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   isActive?: boolean
+  focusSceneId?: string
 }
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -70,7 +77,7 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
 const VIEW_MODE_KEY = 'karo_twin_view_mode_v1'
 
-export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
+export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' }: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
   const [mood, setMood] = useState<TwinMood | null>(null)
   const [messages, setMessages] = useState<TwinMessage[]>([])
@@ -99,9 +106,11 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   const [studioTab, setStudioTab] = useState<'bond' | 'motion' | 'oc'>('bond')
   const [theaterDrawer, setTheaterDrawer] = useState<'none' | 'log' | 'memory'>('none')
 
-  // L2 Multi-State Video Media Map & Motion State
+  // L2 Multi-State Video Media Map, Motion Speed & Swappable Backdrop State
   const [mediaMap, setMediaMap] = useState<CompanionMediaMap>({})
+  const [customWallpapers, setCustomWallpapers] = useState<CustomWallpaper[]>([])
   const [motionRatesMap, setMotionRatesMap] = useState<CompanionMotionRatesMap>(() => loadMotionRates())
+  const [backdropsMap, setBackdropsMap] = useState<CompanionBackdropsMap>(() => loadBackdrops())
   const [pokeMotionActive, setPokeMotionActive] = useState(false)
   const [previewStateOverride, setPreviewStateOverride] = useState<CompanionMotionState | null>(null)
   const [replayToken, setReplayToken] = useState(0)
@@ -132,9 +141,37 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
   )
   const activeMediaSlots = mediaMap[currentAvatarId]
   const activeMotionRates = motionRatesMap[currentAvatarId]
+  const activeBackdropConfig: CompanionBackdropConfig =
+    backdropsMap[currentAvatarId] || DEFAULT_BACKDROP_CONFIG
   const activePosterUrl = activeMediaSlots?.poster?.url || activeChar.img
   const activeHasLiveVideo = hasAnyMotionVideo(activeMediaSlots)
   const activeCallName = callNames[currentAvatarId]?.trim() || activeChar.defaultCallName
+
+  const resolvedSceneBackdrop = useMemo<CompanionSceneBackdrop | null>(() => {
+    if (!activeBackdropConfig.whiteBgKeying) return null
+    const targetId =
+      activeBackdropConfig.sceneId === 'follow-focus'
+        ? focusSceneId || 'sanctuary'
+        : activeBackdropConfig.sceneId
+    const customWp = customWallpapers.find((w) => w.id === targetId)
+    if (customWp) {
+      return {
+        url: customWp.url,
+        kind: customWp.kind,
+        particles: 'none' as AmbientParticlePreset,
+        showParticles: false,
+        blurPx: activeBackdropConfig.bgBlur,
+      }
+    }
+    const builtin = BUILTIN_SCENES.find((s) => s.id === targetId) || BUILTIN_SCENES[0]
+    return {
+      url: builtin.url,
+      kind: 'image',
+      particles: builtin.particles,
+      showParticles: activeBackdropConfig.particles,
+      blurPx: activeBackdropConfig.bgBlur,
+    }
+  }, [activeBackdropConfig, customWallpapers, focusSceneId])
 
   const dynamicGreeting = useMemo(
     () => buildStudyAwareGreeting(activeChar, activeCallName, studySnap),
@@ -194,12 +231,16 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
     void api.reportIntimacy('daily_login').catch(() => undefined)
     if (window.karoDesktop) {
       void window.karoDesktop.listCompanionMedia().then(setMediaMap).catch(() => undefined)
+      void window.karoDesktop.listWallpapers().then(setCustomWallpapers).catch(() => undefined)
     }
   }, [loadAll, loadStudySnapshot])
 
   useEffect(() => {
     if (isActive) {
       void loadStudySnapshot()
+      if (window.karoDesktop) {
+        void window.karoDesktop.listWallpapers().then(setCustomWallpapers).catch(() => undefined)
+      }
     }
   }, [isActive, loadStudySnapshot])
 
@@ -284,6 +325,10 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
 
   function handleChangeMotionRate(slot: CompanionMotionState, rate: number) {
     setMotionRatesMap(saveMotionRate(currentAvatarId, slot, rate))
+  }
+
+  function handleChangeBackdrop(partial: Partial<CompanionBackdropConfig>) {
+    setBackdropsMap(saveBackdropConfig(currentAvatarId, partial))
   }
 
   function handlePreviewMotionState(state: CompanionMotionState) {
@@ -481,10 +526,46 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
 
     return (
       <div className="vn-stage" style={{ '--char-accent': activeChar.accent } as React.CSSProperties}>
-        {/* 角色柔焦光影背景 + 星尘微粒 */}
-        <img className="vn-backdrop" src={activePosterUrl} alt="" aria-hidden="true" />
-        <div className={`vn-atmosphere mood-${moodKey}`} />
-        <AmbientParticles preset="stars" active={isActive} />
+        {/* 剧场背景：开启白底抠图时直接铺满所选 4K 书房实景，否则柔和虚化原立绘 */}
+        {activeBackdropConfig.whiteBgKeying && resolvedSceneBackdrop ? (
+          <>
+            {resolvedSceneBackdrop.kind === 'video' ? (
+              <video
+                className="vn-scene-backdrop"
+                src={resolvedSceneBackdrop.url}
+                autoPlay
+                loop
+                muted
+                playsInline
+                style={{
+                  filter: resolvedSceneBackdrop.blurPx > 0 ? `blur(${resolvedSceneBackdrop.blurPx}px)` : undefined,
+                  transform: resolvedSceneBackdrop.blurPx > 0 ? 'scale(1.04)' : undefined,
+                }}
+              />
+            ) : (
+              <img
+                className="vn-scene-backdrop"
+                src={resolvedSceneBackdrop.url}
+                alt=""
+                aria-hidden="true"
+                style={{
+                  filter: resolvedSceneBackdrop.blurPx > 0 ? `blur(${resolvedSceneBackdrop.blurPx}px)` : undefined,
+                  transform: resolvedSceneBackdrop.blurPx > 0 ? 'scale(1.04)' : undefined,
+                }}
+              />
+            )}
+            <div className="vn-scene-vignette" />
+            {resolvedSceneBackdrop.showParticles && resolvedSceneBackdrop.particles !== 'none' && (
+              <AmbientParticles preset={resolvedSceneBackdrop.particles} active={isActive} />
+            )}
+          </>
+        ) : (
+          <>
+            <img className="vn-backdrop" src={activePosterUrl} alt="" aria-hidden="true" />
+            <div className={`vn-atmosphere mood-${moodKey}`} />
+            <AmbientParticles preset="stars" active={isActive} />
+          </>
+        )}
 
         {/* 顶部悬浮玻璃导航栏 */}
         <div className="vn-topbar">
@@ -542,10 +623,12 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
           </div>
         </div>
 
-        {/* 中央可互动二次元立绘 */}
+        {/* 中央可互动二次元立绘（开启白底抠图时去框无缝融进全屏场景） */}
         <div className="vn-stage-center">
           <div
-            className={`vn-portrait-frame mood-${moodKey} ${poking ? 'poking' : ''}`}
+            className={`vn-portrait-frame mood-${moodKey} ${poking ? 'poking' : ''} ${
+              activeBackdropConfig.whiteBgKeying ? 'keyed' : ''
+            }`}
             onClick={handlePokePortrait}
             title={`戳一戳 ${activeChar.name}`}
           >
@@ -557,6 +640,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
               motionState={currentMotionState}
               active={isActive && viewMode === 'theater'}
               replayToken={replayToken}
+              whiteBgKeying={activeBackdropConfig.whiteBgKeying}
+              backdrop={null}
               onOneShotComplete={() => setPokeMotionActive(false)}
             />
             <div className="vn-portrait-hint">戳一戳互动</div>
@@ -717,6 +802,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
           posterUrl={activePosterUrl}
           mediaSlots={activeMediaSlots}
           motionRates={activeMotionRates}
+          backdropConfig={activeBackdropConfig}
+          customWallpapers={customWallpapers}
+          onChangeBackdrop={handleChangeBackdrop}
           onChangeMotionRate={handleChangeMotionRate}
           onImportSlotMedia={handleImportSlotMedia}
           onRemoveSlotMedia={handleRemoveSlotMedia}
@@ -754,6 +842,8 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
                 motionState={currentMotionState}
                 active={isActive && viewMode === 'standard'}
                 replayToken={replayToken}
+                whiteBgKeying={activeBackdropConfig.whiteBgKeying}
+                backdrop={resolvedSceneBackdrop}
                 onOneShotComplete={() => setPokeMotionActive(false)}
               />
 
@@ -1114,6 +1204,9 @@ export function TwinPage({ onToast, isActive = true }: TwinPageProps) {
         posterUrl={activePosterUrl}
         mediaSlots={activeMediaSlots}
         motionRates={activeMotionRates}
+        backdropConfig={activeBackdropConfig}
+        customWallpapers={customWallpapers}
+        onChangeBackdrop={handleChangeBackdrop}
         onChangeMotionRate={handleChangeMotionRate}
         onImportSlotMedia={handleImportSlotMedia}
         onRemoveSlotMedia={handleRemoveSlotMedia}

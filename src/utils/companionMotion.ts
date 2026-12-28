@@ -3,7 +3,55 @@ import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 export type CompanionMotionState = 'idle' | 'thinking' | 'poke' | 'happy'
 export type CompanionMotionRatesMap = Record<string, Partial<Record<CompanionMotionState, number>>>
 
+export interface CompanionBackdropConfig {
+  whiteBgKeying: boolean
+  sceneId: string // 'follow-focus' | builtin scene id | custom wallpaper id
+  particles: boolean
+  bgBlur: number // 0..10 px
+}
+
+export type CompanionBackdropsMap = Record<string, CompanionBackdropConfig>
+
 const MOTION_RATES_KEY = 'karo_twin_motion_rates_v1'
+const BACKDROPS_KEY = 'karo_twin_backdrops_v1'
+
+export const DEFAULT_BACKDROP_CONFIG: CompanionBackdropConfig = {
+  whiteBgKeying: false,
+  sceneId: 'follow-focus',
+  particles: true,
+  bgBlur: 2,
+}
+
+export function loadBackdrops(): CompanionBackdropsMap {
+  try {
+    const raw = localStorage.getItem(BACKDROPS_KEY)
+    if (!raw) return {}
+    return JSON.parse(raw) as CompanionBackdropsMap
+  } catch {
+    return {}
+  }
+}
+
+export function saveBackdropConfig(
+  avatarId: string,
+  partial: Partial<CompanionBackdropConfig>
+): CompanionBackdropsMap {
+  const all = loadBackdrops()
+  const prev = all[avatarId] || DEFAULT_BACKDROP_CONFIG
+  const next: CompanionBackdropConfig = {
+    ...DEFAULT_BACKDROP_CONFIG,
+    ...prev,
+    ...partial,
+    bgBlur: Math.max(0, Math.min(12, Number(partial.bgBlur ?? prev.bgBlur) || 0)),
+  }
+  all[avatarId] = next
+  try {
+    localStorage.setItem(BACKDROPS_KEY, JSON.stringify(all))
+  } catch {
+    // ignore storage errors
+  }
+  return all
+}
 
 export const MIN_PLAYBACK_RATE = 0.5
 export const MAX_PLAYBACK_RATE = 2.5

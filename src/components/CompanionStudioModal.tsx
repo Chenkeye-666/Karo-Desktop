@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Film, Heart, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
-import type { CompanionMediaSlots, CompanionSlot } from '../../electron/media'
+import { Check, Film, Heart, Image as ImageIcon, ImagePlus, Lock, Play, RotateCcw, Save, Sparkles, Upload, UserCheck, X } from 'lucide-react'
+import type { CompanionMediaSlots, CompanionSlot, CustomWallpaper } from '../../electron/media'
 import type { CompanionCharacter, CustomOcProfile } from '../constants/companions'
+import { BUILTIN_SCENES } from '../constants/focusScenes'
 import {
   COMPANION_SLOT_META,
+  type CompanionBackdropConfig,
   type CompanionMotionState,
   MAX_PLAYBACK_RATE,
   MIN_PLAYBACK_RATE,
@@ -26,6 +28,9 @@ interface CompanionStudioModalProps {
   posterUrl: string
   mediaSlots?: CompanionMediaSlots
   motionRates?: Partial<Record<CompanionMotionState, number>>
+  backdropConfig: CompanionBackdropConfig
+  customWallpapers: CustomWallpaper[]
+  onChangeBackdrop: (partial: Partial<CompanionBackdropConfig>) => void
   onChangeMotionRate: (slot: CompanionMotionState, rate: number) => void
   onImportSlotMedia: (slot: CompanionSlot) => Promise<void>
   onRemoveSlotMedia: (slot: CompanionSlot) => Promise<void>
@@ -50,6 +55,9 @@ export function CompanionStudioModal({
   posterUrl,
   mediaSlots,
   motionRates,
+  backdropConfig,
+  customWallpapers,
+  onChangeBackdrop,
   onChangeMotionRate,
   onImportSlotMedia,
   onRemoveSlotMedia,
@@ -249,6 +257,83 @@ export function CompanionStudioModal({
 
           {tab === 'motion' && (
             <>
+              <div className="card-subtle col" style={{ gap: 10 }}>
+                <div className="between">
+                  <strong className="row" style={{ fontSize: 14 }}>
+                    <ImageIcon size={15} color="var(--teal)" /> 白底智能抠图 & 自由换背景
+                  </strong>
+                  <label className="row" style={{ gap: 6, cursor: 'pointer', fontSize: 12.5 }}>
+                    <input
+                      type="checkbox"
+                      checked={backdropConfig.whiteBgKeying}
+                      onChange={(e) => onChangeBackdrop({ whiteBgKeying: e.target.checked })}
+                    />
+                    <strong>{backdropConfig.whiteBgKeying ? '已开启' : '未开启'}</strong>
+                  </label>
+                </div>
+                <div className="muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+                  专为 Muse 纯白底立绘/视频打造：自动抠除纯白外背景并保护白色衣物与高光，实时叠加任意书房场景（剧场模式自动全屏铺景）。
+                </div>
+
+                {backdropConfig.whiteBgKeying && (
+                  <div className="col" style={{ gap: 10, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
+                    <div className="chips">
+                      <button
+                        className={`chip ${backdropConfig.sceneId === 'follow-focus' ? 'selected' : ''}`}
+                        onClick={() => onChangeBackdrop({ sceneId: 'follow-focus' })}
+                      >
+                        {backdropConfig.sceneId === 'follow-focus' && <Check size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
+                        跟随专注圣殿场景
+                      </button>
+                      {BUILTIN_SCENES.map((sc) => (
+                        <button
+                          key={sc.id}
+                          className={`chip ${backdropConfig.sceneId === sc.id ? 'selected' : ''}`}
+                          onClick={() => onChangeBackdrop({ sceneId: sc.id })}
+                        >
+                          {sc.name}
+                        </button>
+                      ))}
+                      {customWallpapers.map((wp) => (
+                        <button
+                          key={wp.id}
+                          className={`chip ${backdropConfig.sceneId === wp.id ? 'selected' : ''}`}
+                          onClick={() => onChangeBackdrop({ sceneId: wp.id })}
+                        >
+                          {wp.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="between" style={{ gap: 12, fontSize: 12 }}>
+                      <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={backdropConfig.particles}
+                          onChange={(e) => onChangeBackdrop({ particles: e.target.checked })}
+                        />
+                        叠加落雪 / 樱瓣 / 星尘氛围
+                      </label>
+                      <div className="row" style={{ gap: 6, width: 170 }}>
+                        <span className="muted">虚化</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={10}
+                          step={1}
+                          value={backdropConfig.bgBlur}
+                          onChange={(e) => onChangeBackdrop({ bgBlur: Number(e.target.value) })}
+                          style={{ flex: 1 }}
+                        />
+                        <span className="muted" style={{ width: 28, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                          {backdropConfig.bgBlur}px
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="card-subtle col" style={{ gap: 6 }}>
                 <div className="between">
                   <strong style={{ fontSize: 14 }}>「{character.name}」多状态循环立绘</strong>
