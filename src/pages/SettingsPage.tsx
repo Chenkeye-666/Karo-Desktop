@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Compass,
   Download,
@@ -10,12 +12,21 @@ import {
   Save,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   User,
 } from 'lucide-react'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import { api } from '../api/client'
-import { QUESTIONNAIRE } from '../constants/questionnaire'
+import {
+  hydrateAnswersFromProfile,
+  loadSavedQuestionnaireAnswers,
+  QUESTION_SECTIONS,
+  QUESTIONNAIRE,
+  type QuestionDef,
+  recommendCompanionFromAnswers,
+  saveQuestionnaireAnswers,
+} from '../constants/questionnaire'
 import type { DataRequestItem, LoginDevice, UserAccount, UserProfile } from '../types/api'
 
 interface SettingsPageProps {
@@ -71,7 +82,9 @@ export function SettingsPage({
   const [dataRequests, setDataRequests] = useState<DataRequestItem[]>([])
   const [deleteConfirm, setDeleteConfirm] = useState('')
 
-  const [answers, setAnswers] = useState<Record<string, unknown>>({})
+  const [answers, setAnswers] = useState<Record<string, unknown>>(() => loadSavedQuestionnaireAnswers())
+  const [quizMode, setQuizMode] = useState<'quick' | 'full'>('quick')
+  const [activeSectionIdx, setActiveSectionIdx] = useState(0)
   const [submittingQ, setSubmittingQ] = useState(false)
 
   useEffect(() => {
@@ -92,6 +105,18 @@ export function SettingsPage({
       setMajor(meRes.major || '')
       setGoal(meRes.goal || '')
       setProfile(profRes)
+      setAnswers((prev) => {
+        const hasLocal = Object.values(prev).some(
+          (v) => v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)
+        )
+        if (hasLocal) return prev
+        const hydrated = hydrateAnswersFromProfile(profRes)
+        if (Object.keys(hydrated).length > 0) {
+          saveQuestionnaireAnswers(hydrated)
+          return hydrated
+        }
+        return prev
+      })
       setPrivacy({
         show_online: profRes.privacy?.show_online ?? profRes.show_online ?? true,
         personalized_rec: profRes.privacy?.personalized_rec ?? profRes.personalized_rec ?? true,
@@ -197,6 +222,14 @@ export function SettingsPage({
     }
   }
 
+  function updateAnswer(qid: string, nextVal: unknown) {
+    setAnswers((prev) => {
+      const next = { ...prev, [qid]: nextVal }
+      saveQuestionnaireAnswers(next)
+      return next
+    })
+  }
+
   async function handleSubmitQuestionnaire() {
     setSubmittingQ(true)
     try {
@@ -205,8 +238,9 @@ export function SettingsPage({
         value: answers[q.id] ?? null,
       }))
       const updated = await api.submitQuestionnaire(payload)
+      saveQuestionnaireAnswers(answers)
       setProfile(updated)
-      onToast('学习画像已更新', 'success')
+      onToast('学习画像已保存，已为你更新学伴偏好', 'success')
       setTab('profile')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '提交问卷失败', 'error')
@@ -215,9 +249,19 @@ export function SettingsPage({
     }
   }
 
-  const answeredCount = Object.values(answers).filter(
-    (v) => v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)
-  ).length
+  const isAnswered = (val: unknown) =>
+    val !== null && val !== undefined && val !== '' && (!Array.isArray(val) || val.length > 0)
+
+  const quickQuestions = QUESTIONNAIRE.filter((q) => q.quickCore)
+  const activeSection = QUESTION_SECTIONS[activeSectionIdx] || QUESTION_SECTIONS[0]
+  const visibleQuestions: QuestionDef[] =
+    quizMode === 'quick'
+      ? quickQuestions
+      : QUESTIONNAIRE.filter((q) => q.sectionId === activeSection.id)
+
+  const answeredCount = QUESTIONNAIRE.filter((q) => isAnswered(answers[q.id])).length
+  const quickAnsweredCount = quickQuestions.filter((q) => isAnswered(answers[q.id])).length
+  const recommendation = recommendCompanionFromAnswers(answers, profile)
 
   const allTagGroups = [
     { label: '性格特征', list: profile?.tags?.personality ?? profile?.personality ?? [] },
@@ -420,8 +464,28 @@ export function SettingsPage({
           <div className="card col">
             <div className="card-title">
               <span>学习画像标签</span>
-              <button className="btn btn-sm btn-primary" onClick={() => setTab('questionnaire')}>填写 / 重测问卷</button>
+              <button className="btn btn-sm btn-primary" onClick={() => setTab('questionnaire')}>
+                {answeredCount > 0 ? '修改画像问卷' : '填写画像问卷'}
+              </button>
             </div>
+            {(answeredCount > 0 || allTagGroups.some((g) => g.list.length > 0)) && (
+              <div
+                className="card-subtle"
+                style={{
+                  borderColor: 'var(--accent)',
+                  background: 'var(--accent-soft)',
+                  padding: '10px 12px',
+                }}
+              >
+                <div className="row" style={{ gap: 6, marginBottom: 4 }}>
+                  <Sparkles size={13} color="var(--accent)" />
+                  <strong style={{ fontSize: 13 }}>最契合你的星页学伴：{recommendation.name}</strong>
+                </div>
+                <div className="muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
+                  {recommendation.reason}
+                </div>
+              </div>
+            )}
             {profile?.derived_tags && profile.derived_tags.length > 0 && (
               <div>
                 <div className="muted" style={{ marginBottom: 6 }}>关键派生标签</div>
@@ -443,39 +507,93 @@ export function SettingsPage({
       )}
 
       {tab === 'questionnaire' && (
-        <div className="card col">
-          <div className="between">
+        <div className="card col" style={{ gap: 14 }}>
+          <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
-              <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 17 }}>学习画像问卷</strong>
-              <div className="muted">已作答 {answeredCount} / 25 题，可跳过不想回答的题目</div>
+              <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 18 }}>定制你的学习画像</strong>
+              <div className="muted" style={{ marginTop: 2 }}>
+                已作答 {answeredCount} / 25 题（所有题目均可跳过，已选答案会自动保留）
+              </div>
             </div>
-            <button className="btn btn-primary" disabled={submittingQ} onClick={() => void handleSubmitQuestionnaire()}>
-              {submittingQ ? '提交中…' : '提交生成我的学习画像'}
-            </button>
+            <div className="row" style={{ gap: 8 }}>
+              <div className="tabs">
+                <button
+                  className={`tab ${quizMode === 'quick' ? 'active' : ''}`}
+                  onClick={() => setQuizMode('quick')}
+                >
+                  极速 8 题（{quickAnsweredCount}/8）
+                </button>
+                <button
+                  className={`tab ${quizMode === 'full' ? 'active' : ''}`}
+                  onClick={() => setQuizMode('full')}
+                >
+                  完整 25 题（分 5 章）
+                </button>
+              </div>
+              <button className="btn btn-primary" disabled={submittingQ} onClick={() => void handleSubmitQuestionnaire()}>
+                {submittingQ ? '保存中…' : '保存并生成画像'}
+              </button>
+            </div>
           </div>
 
           <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
-            <div style={{ width: `${Math.round((answeredCount / 25) * 100)}%`, height: '100%', background: 'var(--accent)', transition: 'width 0.3s ease' }} />
+            <div
+              style={{
+                width: `${Math.round(
+                  ((quizMode === 'quick' ? quickAnsweredCount : answeredCount) /
+                    (quizMode === 'quick' ? quickQuestions.length : QUESTIONNAIRE.length)) *
+                    100
+                )}%`,
+                height: '100%',
+                background: 'var(--accent)',
+                transition: 'width 0.3s ease',
+              }}
+            />
           </div>
 
+          {quizMode === 'full' && (
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {QUESTION_SECTIONS.map((sec, idx) => {
+                const secQs = QUESTIONNAIRE.filter((q) => q.sectionId === sec.id)
+                const secDone = secQs.filter((q) => isAnswered(answers[q.id])).length
+                return (
+                  <button
+                    key={sec.id}
+                    className={`chip ${activeSectionIdx === idx ? 'selected' : ''}`}
+                    onClick={() => setActiveSectionIdx(idx)}
+                  >
+                    {idx + 1}. {sec.title}（{secDone}/{secQs.length}）
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           <div className="col" style={{ gap: 12 }}>
-            {QUESTIONNAIRE.map((q) => {
+            {visibleQuestions.map((q, idx) => {
               const val = answers[q.id]
               return (
-                <div key={q.id} className="card-subtle">
-                  <div className="between" style={{ marginBottom: 9 }}>
-                    <strong>{q.id}. {q.title}</strong>
-                    <span className="muted" style={{ fontSize: 11.5 }}>{q.section}</span>
+                <div key={q.id} className="card-subtle" style={{ padding: '14px 16px' }}>
+                  <div className="between" style={{ marginBottom: 4, gap: 8 }}>
+                    <strong style={{ fontSize: 14.5 }}>
+                      {idx + 1}. {q.title}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 11.5, flexShrink: 0 }}>
+                      {q.section}
+                    </span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
+                    {q.hint}
                   </div>
                   {q.type === 'single' && (
                     <div className="chips">
                       {q.options?.map((opt) => (
                         <button
-                          key={opt}
-                          className={`chip ${val === opt ? 'selected' : ''}`}
-                          onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: val === opt ? null : opt }))}
+                          key={opt.value}
+                          className={`chip ${val === opt.value ? 'selected' : ''}`}
+                          onClick={() => updateAnswer(q.id, val === opt.value ? null : opt.value)}
                         >
-                          {opt}
+                          {opt.label}
                         </button>
                       ))}
                     </div>
@@ -484,40 +602,66 @@ export function SettingsPage({
                     <div className="chips">
                       {q.options?.map((opt) => {
                         const arr = Array.isArray(val) ? (val as string[]) : []
-                        const active = arr.includes(opt)
+                        const active = arr.includes(opt.value)
                         return (
                           <button
-                            key={opt}
+                            key={opt.value}
                             className={`chip ${active ? 'selected' : ''}`}
                             onClick={() => {
-                              const next = active ? arr.filter((x) => x !== opt) : [...arr, opt]
-                              setAnswers((prev) => ({ ...prev, [q.id]: next }))
+                              const next = active ? arr.filter((x) => x !== opt.value) : [...arr, opt.value]
+                              updateAnswer(q.id, next)
                             }}
                           >
-                            {opt}
+                            {opt.label}
                           </button>
                         )
                       })}
                     </div>
                   )}
                   {q.type === 'scale' && (
-                    <div className="row">
-                      <span className="muted">{q.scaleLabels?.[0]}</span>
-                      {[1, 2, 3, 4, 5].map((n) => (
+                    <div className="chips">
+                      {q.scaleSteps?.map((step) => (
                         <button
-                          key={n}
-                          className={`chip ${val === n ? 'selected' : ''}`}
-                          onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: n }))}
+                          key={step.value}
+                          className={`chip ${val === step.value ? 'selected' : ''}`}
+                          onClick={() => updateAnswer(q.id, val === step.value ? null : step.value)}
                         >
-                          {n}
+                          {step.label}
                         </button>
                       ))}
-                      <span className="muted">{q.scaleLabels?.[1]}</span>
                     </div>
                   )}
                 </div>
               )
             })}
+          </div>
+
+          <div className="between" style={{ paddingTop: 4 }}>
+            {quizMode === 'full' ? (
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  className="btn btn-sm"
+                  disabled={activeSectionIdx === 0}
+                  onClick={() => setActiveSectionIdx((i) => Math.max(0, i - 1))}
+                >
+                  <ChevronLeft size={14} /> 上一章
+                </button>
+                <button
+                  className="btn btn-sm"
+                  disabled={activeSectionIdx >= QUESTION_SECTIONS.length - 1}
+                  onClick={() => setActiveSectionIdx((i) => Math.min(QUESTION_SECTIONS.length - 1, i + 1))}
+                >
+                  下一章 <ChevronRight size={14} />
+                </button>
+              </div>
+            ) : (
+              <button className="btn btn-ghost btn-sm" onClick={() => setQuizMode('full')}>
+                想填得更细致？切换到完整 25 题 →
+              </button>
+            )}
+            <button className="btn btn-primary" disabled={submittingQ} onClick={() => void handleSubmitQuestionnaire()}>
+              {submittingQ ? '保存中…' : '保存并生成画像'}
+            </button>
           </div>
         </div>
       )}

@@ -392,6 +392,25 @@ def list_messages(user_id: int, params: dict) -> dict:
     }
 
 
+def clear_messages(user_id: int, params: dict) -> dict:
+    """TWN-08：清空指定学伴（默认当前激活学伴）的聊天记录；若清空的是当前学伴则同步恢复平稳心境。"""
+    account_service.ensure_active_user(user_id)
+    profile = repository.get_twin_profile(user_id)
+    raw_avatar = params.get("avatar_id") or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    target_avatar = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+
+    deleted_count = repository.clear_twin_messages(user_id, avatar_id=target_avatar)
+    if profile is not None and profile.avatar_id == target_avatar:
+        profile.emotion = "calm"
+        profile.mood_today = ""
+        profile.updated_at = utcnow_naive()
+    db.session.commit()
+    return {
+        "avatar_id": target_avatar,
+        "deleted_count": deleted_count,
+    }
+
+
 def _privacy_flag(portrait: dict, key: str, default: bool = True) -> bool:
     profile = (portrait or {}).get("profile") or {}
     privacy = profile.get("privacy") or {}
@@ -1065,9 +1084,12 @@ def get_mood(user_id: int, client_tz=None) -> dict:
     raw_emotion = (profile.emotion if profile is not None else "calm") or "calm"
     emotion = raw_emotion if raw_emotion in _EMOTION_META else "calm"
 
-    _, start_utc, end_utc = _local_today_bounds(client_tz)
-    today_emotion = repository.get_latest_user_message_emotion_between(user_id, start_utc, end_utc)
-    mood_today = today_emotion if today_emotion in _EMOTION_META else ""
+    if profile is not None and profile.mood_today == "":
+        mood_today = ""
+    else:
+        _, start_utc, end_utc = _local_today_bounds(client_tz)
+        today_emotion = repository.get_latest_user_message_emotion_between(user_id, start_utc, end_utc)
+        mood_today = today_emotion if today_emotion in _EMOTION_META else ""
 
     meta = _EMOTION_META[emotion]
     return {
@@ -1078,6 +1100,31 @@ def get_mood(user_id: int, client_tz=None) -> dict:
         "tone_guidance": _EMOTION_GUIDANCE[emotion],
         "reduce_push": meta["reduce_push"],
         "updated_at": iso_utc(profile.updated_at) if profile is not None else None,
+    }
+
+
+def reset_mood(user_id: int, payload: dict) -> dict:
+    """TWN-05：手动重置当前心境（默认恢复为 calm 平稳状态），方便随时退出测试/临时情绪状态。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    target = payload.get("emotion") or "calm"
+    if target not in _EMOTION_META:
+        target = "calm"
+    profile = _ensure_profile_row(user_id, portrait)
+    now = utcnow_naive()
+    profile.emotion = target
+    profile.mood_today = "" if target == "calm" else target
+    profile.updated_at = now
+    db.session.commit()
+
+    meta = _EMOTION_META[target]
+    return {
+        "emotion": target,
+        "label": meta["label"],
+        "mood_today": profile.mood_today,
+        "tone": meta["tone"],
+        "tone_guidance": _EMOTION_GUIDANCE[target],
+        "reduce_push": meta["reduce_push"],
+        "updated_at": iso_utc(profile.updated_at),
     }
 
 

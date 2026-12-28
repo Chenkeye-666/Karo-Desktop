@@ -734,3 +734,59 @@ def test_per_companion_chat_isolation_shared_memory_and_independent_bonds(app, c
     assert client.post("/api/v1/twin/intimacy", json={"event_type": "chat", "avatar_id": "bad_id"}, headers=auth(tok)).status_code == 422
 
 
+def test_reset_mood_and_clear_companion_messages(client):
+    """支持手动恢复平静心境与按学伴清空测试对话，绝不误删其他学伴记录、羁绊或长期记忆。"""
+    tok = _login_user(client, "13910000016")["access_token"]
+
+    # 1. 在 a1 发一条正常消息并累积羁绊
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "我今年考研目标是上岸名校，线代特征值老做错"},
+            headers=auth(tok),
+        )
+    )
+    client.post("/api/v1/twin/intimacy", json={"event_type": "chat", "avatar_id": "a1"}, headers=auth(tok))
+
+    # 2. 切到 a3 测试「求安慰」触发 crushed 状态
+    client.post("/api/v1/twin/config", json={"avatar_id": "a3"}, headers=auth(tok))
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "今天好累撑不住了快崩溃了", "quick_scene": "comfort"},
+            headers=auth(tok),
+        )
+    )
+    mood_crushed = client.get("/api/v1/twin/mood", headers=auth(tok)).get_json()["data"]
+    assert mood_crushed["emotion"] == "crushed" and mood_crushed["reduce_push"] is True
+
+    # 3. 单独重置心境 → 立刻恢复 calm，且不删聊天记录
+    reset_res = client.post("/api/v1/twin/mood/reset", json={}, headers=auth(tok))
+    assert reset_res.status_code == 200
+    reset_data = reset_res.get_json()["data"]
+    assert reset_data["emotion"] == "calm" and reset_data["reduce_push"] is False and reset_data["mood_today"] == ""
+    mood_after = client.get("/api/v1/twin/mood", headers=auth(tok)).get_json()["data"]
+    assert mood_after["emotion"] == "calm" and mood_after["mood_today"] == ""
+    assert len(client.get("/api/v1/twin/messages?avatar_id=a3", headers=auth(tok)).get_json()["data"]["items"]) == 2
+
+    # 4. 再次触发 crushed 后清空 a3 对话 → a3 对话归零且心境恢复 calm，但 a1 对话/羁绊与长期记忆完整保留
+    _parse_ndjson(
+        client.post("/api/v1/twin/messages", json={"content": "又有点崩溃学不动了"}, headers=auth(tok))
+    )
+    clr = client.delete("/api/v1/twin/messages?avatar_id=a3", headers=auth(tok))
+    assert clr.status_code == 200
+    assert clr.get_json()["data"] == {"avatar_id": "a3", "deleted_count": 4}
+    assert client.get("/api/v1/twin/messages?avatar_id=a3", headers=auth(tok)).get_json()["data"]["items"] == []
+    assert client.get("/api/v1/twin/mood", headers=auth(tok)).get_json()["data"]["emotion"] == "calm"
+
+    # a1 消息、a1 羁绊与全局长期记忆不受影响
+    assert len(client.get("/api/v1/twin/messages?avatar_id=a1", headers=auth(tok)).get_json()["data"]["items"]) == 2
+    assert client.get("/api/v1/twin/profile", headers=auth(tok)).get_json()["data"]["bonds"]["a1"]["intimacy"] == 2
+    assert client.get("/api/v1/twin/memories", headers=auth(tok)).get_json()["data"]["total"] >= 1
+
+    # 非法入参 422
+    assert client.post("/api/v1/twin/mood/reset", json={"emotion": "angry"}, headers=auth(tok)).status_code == 422
+    assert client.delete("/api/v1/twin/messages?avatar_id=bad_id", headers=auth(tok)).status_code == 422
+
+
+

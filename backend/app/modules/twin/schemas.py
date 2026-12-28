@@ -32,6 +32,12 @@ class MessageListQuerySchema(BaseSchema):
     avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
 
 
+class MessageClearQuerySchema(BaseSchema):
+    """DELETE /twin/messages（TWN-08）：清空指定学伴（默认当前选中角色）的对话记录。"""
+
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
+
+
 class CustomPersonaSchema(BaseSchema):
     """自定义二次元 OC 人设（仅当 avatar_id='custom' 时使用）。"""
 
@@ -93,6 +99,15 @@ class IntimacySchema(BaseSchema):
 
 class MoodQuerySchema(BaseSchema):
     """GET /twin/mood（TWN-05）：无入参。"""
+
+
+class MoodResetSchema(BaseSchema):
+    """POST /twin/mood/reset（TWN-05）：重置当前心境，默认恢复 calm（平稳）。"""
+
+    emotion = fields.String(
+        load_default="calm",
+        validate=validate.OneOf(["calm", "happy", "anxious", "crushed"]),
+    )
 
 
 class MemoryListQuerySchema(BaseSchema):

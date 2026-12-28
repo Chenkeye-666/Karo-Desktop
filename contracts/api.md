@@ -45,12 +45,14 @@
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
 - ★ TWN-03 POST /twin/messages — 流式对话（Sprint W3 / 规格书 §3 TWN-03）
+- TWN-08 DELETE /twin/messages — 清空指定学伴会话记录（Sprint V0.3 / 规格书 §3 TWN-08）
 - TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-04 GET /twin/memories — 长期记忆分页列表（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-04 DELETE /twin/memories/{id} — 手动删除单条长期记忆（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-06 GET /twin/proactive — 主动消息列表（Sprint V0.3 / 规格书 §3 TWN-06）
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
+- TWN-05 POST /twin/mood/reset — 重置当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 
 ## brain 智脑（学习大脑）（16 · B · W4 / V0.2 / V0.3）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）

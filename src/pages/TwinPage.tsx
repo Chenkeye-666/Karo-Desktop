@@ -105,9 +105,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
   // L2 Multi-State Video Media Map & Motion State
   const [mediaMap, setMediaMap] = useState<CompanionMediaMap>({})
   const [pokeMotionActive, setPokeMotionActive] = useState(false)
+  const [happyPulseActive, setHappyPulseActive] = useState(false)
   const [previewStateOverride, setPreviewStateOverride] = useState<CompanionMotionState | null>(null)
   const [replayToken, setReplayToken] = useState(0)
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const happyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [confirmClearChat, setConfirmClearChat] = useState(false)
+  const clearConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Poke interaction state
   const [pokeBubble, setPokeBubble] = useState<string | null>(null)
@@ -227,6 +231,8 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
     return () => {
       if (pokeTimerRef.current) clearTimeout(pokeTimerRef.current)
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
+      if (happyTimerRef.current) clearTimeout(happyTimerRef.current)
+      if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
     }
   }, [])
 
@@ -257,7 +263,9 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       setNextBeforeId(msgRes.next_before_id)
       setPokeBubble(null)
       setPokeMotionActive(false)
+      setHappyPulseActive(false)
       setPreviewStateOverride(null)
+      setConfirmClearChat(false)
       const nextChar = resolveCompanion(id, customOcs)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
 
@@ -425,6 +433,13 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       setProfile(prof)
       setMood(moodRes)
       setMemories(memRes.items || [])
+      if (moodRes.emotion === 'happy') {
+        setHappyPulseActive(true)
+        if (happyTimerRef.current) clearTimeout(happyTimerRef.current)
+        happyTimerRef.current = setTimeout(() => setHappyPulseActive(false), 10_000)
+      } else {
+        setHappyPulseActive(false)
+      }
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
       if (!textOverride) setInput(content)
@@ -437,6 +452,46 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
     } finally {
       abortRef.current = null
       setStreaming(false)
+    }
+  }
+
+  async function handleResetMood() {
+    try {
+      const nextMood = await api.resetTwinMood('calm')
+      setMood(nextMood)
+      setHappyPulseActive(false)
+      setProfile((prev) => (prev ? { ...prev, emotion: 'calm' } : prev))
+      onToast('已恢复平静待机状态', 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '恢复心境失败', 'error')
+    }
+  }
+
+  async function handleClearMessages() {
+    if (streaming) {
+      onToast('请等待当前回复完成或先点击停止', 'info')
+      return
+    }
+    if (!confirmClearChat) {
+      setConfirmClearChat(true)
+      if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+      clearConfirmTimerRef.current = setTimeout(() => setConfirmClearChat(false), 3500)
+      return
+    }
+    setConfirmClearChat(false)
+    if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+    const targetAvatarId = currentAvatarId
+    try {
+      await api.clearTwinMessages(targetAvatarId)
+      setMessages([])
+      setNextBeforeId(null)
+      setHappyPulseActive(false)
+      const nextMood = await api.getTwinMood().catch(() => null)
+      if (nextMood) setMood(nextMood)
+      setProfile((prev) => (prev ? { ...prev, emotion: 'calm' } : prev))
+      onToast(`已清空与 ${activeChar.name} 的当前对话并恢复平静状态`, 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '清空对话失败', 'error')
     }
   }
 
@@ -479,7 +534,7 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
       ? 'thinking'
       : pokeMotionActive
         ? 'poke'
-        : moodKey === 'happy'
+        : happyPulseActive
           ? 'happy'
           : 'idle'
 
@@ -706,11 +761,21 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
             <div className="studio-drawer" style={{ width: 440 }} onClick={(e) => e.stopPropagation()}>
               <div className="between" style={{ marginBottom: 14 }}>
                 <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 18 }}>
-                  {theaterDrawer === 'log' ? '对话回顾' : `长期记忆（${memories.length}）`}
+                  {theaterDrawer === 'log' ? `${activeChar.name} 的对话回顾` : `长期记忆（${memories.length}）`}
                 </strong>
-                <button className="btn btn-ghost btn-sm" onClick={() => setTheaterDrawer('none')}>
-                  <X size={16} />
-                </button>
+                <div className="row" style={{ gap: 6 }}>
+                  {theaterDrawer === 'log' && messages.length > 0 && (
+                    <button
+                      className={`btn btn-sm ${confirmClearChat ? 'btn-danger' : 'btn-ghost'}`}
+                      onClick={() => void handleClearMessages()}
+                    >
+                      <Trash2 size={13} /> {confirmClearChat ? '再点确认清空' : '清空对话'}
+                    </button>
+                  )}
+                  <button className="btn btn-ghost btn-sm" onClick={() => setTheaterDrawer('none')}>
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
 
               {theaterDrawer === 'log' ? (
@@ -1046,7 +1111,23 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
                 <span className="badge" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                   {activeChar.archetype}
                 </span>
-                {mood?.reduce_push && <span className="badge badge-warning">温和陪伴中</span>}
+                {mood && mood.emotion !== 'calm' && (
+                  <button
+                    className={`badge ${mood.reduce_push ? 'badge-warning' : ''}`}
+                    style={{
+                      cursor: 'pointer',
+                      border: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                    title="点击退出当前情绪状态，恢复平静待机"
+                    onClick={() => void handleResetMood()}
+                  >
+                    <span>{mood.reduce_push ? '温和陪伴中' : `心境：${mood.label}`}</span>
+                    <X size={11} />
+                  </button>
+                )}
               </div>
               <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
                 {mood?.label ? `当前心境：${mood.label}` : activeChar.roleTitle} · 称呼你「{activeCallName}」
@@ -1054,6 +1135,15 @@ export function TwinPage({ onToast, isActive = true, focusSceneId = 'sanctuary' 
             </div>
 
             <div className="row" style={{ gap: 8 }}>
+              {messages.length > 0 && (
+                <button
+                  className={`btn btn-sm ${confirmClearChat ? 'btn-danger' : 'btn-ghost'}`}
+                  title="仅清空当前学伴的聊天记录并恢复平静心境，不扣羁绊也不删长期记忆"
+                  onClick={() => void handleClearMessages()}
+                >
+                  <Trash2 size={13} /> {confirmClearChat ? '确认清空？' : '清空对话'}
+                </button>
+              )}
               <button className="btn btn-sm" onClick={openMotionModal}>
                 <Film size={13} color="var(--teal)" /> 动态立绘
               </button>

@@ -471,9 +471,17 @@ class KaroApiClient {
   getTwinMood() {
     return this.requestRaw<TwinMood>('GET', '/twin/mood')
   }
+  resetTwinMood(emotion: 'calm' | 'happy' | 'anxious' | 'crushed' = 'calm') {
+    return this.requestRaw<TwinMood>('POST', '/twin/mood/reset', { body: { emotion } })
+  }
   getTwinMessages(beforeId?: number, limit = 30, avatarId?: TwinAvatarId) {
     return this.requestRaw<{ items: TwinMessage[]; next_before_id: number | null }>('GET', '/twin/messages', {
       query: { before_id: beforeId, limit, avatar_id: avatarId },
+    })
+  }
+  clearTwinMessages(avatarId?: TwinAvatarId) {
+    return this.requestRaw<{ avatar_id: TwinAvatarId; deleted_count: number }>('DELETE', '/twin/messages', {
+      query: { avatar_id: avatarId },
     })
   }
   sendTwinMessageStream(

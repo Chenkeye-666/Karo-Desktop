@@ -234,6 +234,17 @@ def add_twin_message_pair(
     return user_msg, assistant_msg
 
 
+def clear_twin_messages(user_id, *, avatar_id):
+    """清空本人指定学伴的全部对话记录（不影响其他学伴、羁绊与长期学习记忆；不 commit）。"""
+    res = db.session.execute(
+        db.delete(TwinMessage).where(
+            TwinMessage.user_id == user_id,
+            TwinMessage.avatar_id == avatar_id,
+        )
+    )
+    return int(res.rowcount or 0)
+
+
 def get_latest_message_time(user_id):
     """查询用户最近一条消息的 UTC 时间（对齐 idx_msg_user_time 索引，供 TWN-06 间隔评估）。"""
     return db.session.execute(

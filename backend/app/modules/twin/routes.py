@@ -11,7 +11,9 @@ from app.modules.twin.schemas import (
     IntimacySchema,
     MemoryListQuerySchema,
     MemorySearchSchema,
+    MessageClearQuerySchema,
     MessageListQuerySchema,
+    MoodResetSchema,
     TwinConfigSchema,
     TwinMessageSchema,
 )
@@ -47,6 +49,13 @@ def send_message():
     return stream_ndjson(events)
 
 
+@bp.delete("/messages")
+@auth_required
+def clear_messages():
+    params = MessageClearQuerySchema().load(request.args)
+    return success(service.clear_messages(g.user_id, params))
+
+
 @bp.post("/memory/search")
 @auth_required
 def search_memory():
@@ -71,6 +80,13 @@ def add_intimacy():
 @auth_required
 def get_mood():
     return success(service.get_mood(g.user_id, client_tz=g.client_tz))
+
+
+@bp.post("/mood/reset")
+@auth_required
+def reset_mood():
+    payload = MoodResetSchema().load(get_json_object(allow_empty=True))
+    return success(service.reset_mood(g.user_id, payload))
 
 
 @bp.get("/memories")
