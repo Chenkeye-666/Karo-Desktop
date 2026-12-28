@@ -12,6 +12,7 @@ import {
   LampDesk,
   Lightbulb,
   LightbulbOff,
+  List,
   Lock,
   Move,
   Palette,
@@ -79,6 +80,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
 
   const [pendingReward, setPendingReward] = useState<PalaceRewardItem | null>(null)
   const [showRewards, setShowRewards] = useState(false)
+  const [showInventory, setShowInventory] = useState(false)
   const [showCompanion, setShowCompanion] = useState(true)
   const [companionStandee, setCompanionStandee] = useState<PalaceCompanionStandee | null>(null)
 
@@ -95,9 +97,9 @@ export function PalacePage({ onToast }: PalacePageProps) {
       const [roomRes, rewardRes, fileRes, noteRes, wrongRes, twinRes] = await Promise.all([
         api.getPalaceRoom(),
         api.getPalaceRewards().catch(() => ({ items: [] as PalaceRewardItem[] })),
-        api.listBrainFiles({ page: 1, page_size: 80 }),
-        api.listBrainNotes({ page: 1, page_size: 80 }),
-        api.listWrongs(),
+        api.listBrainFiles({ page: 1, page_size: 50 }).catch(() => ({ items: [] as BrainFile[] })),
+        api.listBrainNotes({ page: 1, page_size: 50 }).catch(() => ({ items: [] as BrainNote[] })),
+        api.listWrongs().catch(() => ({ items: [] as WrongQuestion[] })),
         api.getTwinProfile().catch(() => null),
       ])
       setRoom(roomRes.room)
@@ -256,19 +258,23 @@ export function PalacePage({ onToast }: PalacePageProps) {
     }
   }
 
-  async function handleDelete() {
-    if (!selectedItem) return
+  async function handleDeleteItemById(target: PalaceItem) {
     try {
-      await api.deletePalaceItem(selectedItem.id)
-      setItems((prev) => prev.filter((it) => it.id !== selectedItem.id))
-      if (cabinetItemId === selectedItem.id) setCabinetItemId(null)
-      setSelectedId(null)
+      await api.deletePalaceItem(target.id)
+      setItems((prev) => prev.filter((it) => it.id !== target.id))
+      if (cabinetItemId === target.id) setCabinetItemId(null)
+      if (selectedId === target.id) setSelectedId(null)
       const r = await api.getPalaceRewards().catch(() => null)
       if (r) setRewards(r.items)
       onToast('已移出书房（原笔记与资料不受影响）', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error')
     }
+  }
+
+  async function handleDelete() {
+    if (!selectedItem) return
+    await handleDeleteItemById(selectedItem)
   }
 
   async function handleAddBookToCabinet(payload: {
@@ -363,6 +369,12 @@ export function PalacePage({ onToast }: PalacePageProps) {
             }}
           >
             <Compass size={13} /> {tourActive ? '退出漫步' : '宫殿漫步复习'}
+          </button>
+          <button
+            className={`btn btn-sm ${showInventory ? 'btn-gold' : ''}`}
+            onClick={() => setShowInventory((v) => !v)}
+          >
+            <List size={13} /> 物品清单 ({items.length}/20)
           </button>
           <button
             className={`btn btn-sm ${showRewards ? 'btn-gold' : ''}`}
@@ -592,6 +604,68 @@ export function PalacePage({ onToast }: PalacePageProps) {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {showInventory && (
+            <div className="card col" style={{ gap: 8 }}>
+              <div className="between">
+                <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
+                  <List size={15} color="var(--accent)" /> 房间全部家具 ({items.length}/20)
+                </span>
+                <button className="btn btn-sm" onClick={() => setShowInventory(false)}>
+                  收起
+                </button>
+              </div>
+              {items.length === 0 ? (
+                <div className="muted" style={{ fontSize: 12 }}>
+                  房间里还没有家具，点击地板任意位置即可摆放。
+                </div>
+              ) : (
+                <div className="col" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                  {items.map((it) => {
+                    const Icon = ITEM_META[it.item_type]?.icon || Box
+                    const active = it.id === selectedId
+                    return (
+                      <div
+                        key={it.id}
+                        className="row"
+                        style={{
+                          gap: 8,
+                          padding: '6px 9px',
+                          borderRadius: 10,
+                          border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                          background: active ? 'var(--accent-soft)' : 'var(--bg-card-subtle)',
+                          cursor: 'pointer',
+                        }}
+                        onClick={() => setSelectedId(it.id)}
+                      >
+                        <Icon size={14} color="var(--accent)" />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {it.name || ITEM_META[it.item_type]?.label}
+                          </div>
+                          <div className="muted" style={{ fontSize: 11 }}>
+                            ({it.grid_x}, {it.grid_y}) · {it.books?.length || 0} 本书
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-sm btn-danger"
+                          style={{ padding: '3px 7px' }}
+                          disabled={it.is_reward}
+                          title={it.is_reward ? '纪念奖励不可删除' : '移出书房'}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleDeleteItemById(it)
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           )}
 
