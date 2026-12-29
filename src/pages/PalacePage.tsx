@@ -7,6 +7,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Coffee,
   Compass,
   Crosshair,
   DoorOpen,
@@ -21,10 +22,13 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoonStar,
   Move,
   Pencil,
   RotateCcw,
+  Snowflake,
   Sparkles,
+  Sun,
   Trash2,
   UserRound,
   Wrench,
@@ -59,6 +63,19 @@ import {
   resolvePalaceTheme,
   sortPalaceItemsByDepth,
 } from '../utils/palaceIso'
+
+function renderPalaceRoomIcon(theme: PalaceRoomTheme, size = 13) {
+  switch (theme) {
+    case 'library':
+      return <MoonStar size={size} strokeWidth={2} />
+    case 'warm_study':
+      return <Sun size={size} strokeWidth={2} />
+    case 'snow_cabin':
+      return <Snowflake size={size} strokeWidth={2} />
+    case 'cuphead_parlor':
+      return <Coffee size={size} strokeWidth={2} />
+  }
+}
 
 interface PalacePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
@@ -739,12 +756,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   if (!active) void enterRoom(rs.theme)
                 }}
               >
-                <span
-                  className="palace-theme-swatch"
-                  style={{
-                    background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
-                  }}
-                />
+                <span className="palace-room-icon" aria-hidden="true">
+                  {renderPalaceRoomIcon(rs.theme, 13)}
+                </span>
                 <span className="palace-theme-pill-label">{rs.name}</span>
                 <span className="palace-room-meta">{statusText}</span>
               </button>
@@ -1273,14 +1287,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                       if (!active) void enterRoom(rs.theme)
                     }}
                   >
-                    <span
-                      className="palace-theme-swatch"
-                      style={{
-                        width: 12,
-                        height: 12,
-                        background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
-                      }}
-                    />
+                    <span className="palace-immersive-room-icon" aria-hidden="true">
+                      {renderPalaceRoomIcon(rs.theme, 13)}
+                    </span>
                     <span>{rs.name}</span>
                   </button>
                 )

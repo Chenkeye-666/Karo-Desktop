@@ -1,6 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronUp, Moon, Palette, Sun } from 'lucide-react'
+import { Check, ChevronUp, Coffee, Gem, LampDesk, Moon, MoonStar, Palette, Sun, Trees } from 'lucide-react'
 import { APP_THEMES, type AppThemeId, type AppThemeMeta, resolveAppTheme } from '../constants/themes'
+
+function renderThemeIcon(themeId: AppThemeId, size = 14) {
+  switch (themeId) {
+    case 'light':
+      return <Sun size={size} strokeWidth={2} />
+    case 'cuphead':
+      return <Coffee size={size} strokeWidth={2} />
+    case 'espresso':
+      return <LampDesk size={size} strokeWidth={2} />
+    case 'twilight':
+      return <MoonStar size={size} strokeWidth={2} />
+    case 'matcha':
+      return <Trees size={size} strokeWidth={2} />
+    case 'obsidian':
+      return <Gem size={size} strokeWidth={2} />
+  }
+}
 
 interface ThemeMiniPreviewProps {
   theme: AppThemeMeta
@@ -131,14 +148,11 @@ export function SidebarThemePicker({ currentTheme, onSelectTheme }: SidebarTheme
         type="button"
         className={`btn btn-ghost theme-trigger-btn ${open ? 'open' : ''}`}
         onClick={() => setOpen((v) => !v)}
-        title="切换日间宣纸或 4 套精选深色主题"
+        title="切换日间宣纸、茶杯绘本或 4 套精选深色主题"
       >
-        <span
-          className="theme-trigger-swatch"
-          style={{
-            background: `linear-gradient(135deg, ${active.swatch[0]} 0%, ${active.swatch[1]} 55%, ${active.swatch[2]} 100%)`,
-          }}
-        />
+        <span className="theme-trigger-icon" aria-hidden="true">
+          {renderThemeIcon(active.id, 13)}
+        </span>
         <span className="theme-trigger-label">{active.label}</span>
         <ChevronUp
           size={13}
