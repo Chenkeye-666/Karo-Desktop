@@ -1,19 +1,26 @@
 """twin 服务层：全部 10 个端点（TWN-01~08，含 V0.3 长期记忆检索/管理与主动关怀）已实现。"""
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+import json
+import logging
 import re
 
+from flask import current_app, has_app_context
 from sqlalchemy.exc import IntegrityError
 
 from app.common import ai_client
 from app.common.errors import ApiError
 from app.common.response import iso_utc
-from app.common.streaming import ndjson_delta, ndjson_done
+from app.common.streaming import ndjson_delta, ndjson_done, ndjson_tool_call, ndjson_tool_result
 from app.extensions import db
 from app.modules.account import service as account_service
+from app.modules.twin import agent_tools
 from app.modules.twin import memory as memory_engine
 from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_AVATAR_ID = "a1"
 CUSTOM_OC_ID_RE = re.compile(r"^oc_[a-z0-9]{1,20}$")
@@ -36,11 +43,45 @@ def _get_preset(avatar_id: str | None) -> dict:
 MAX_INT64 = (1 << 63) - 1
 TWIN_CHAT_MAX_TOKENS = 2048
 TWIN_MEMORY_CHAT_TOP_K = 5
-PROACTIVE_DAILY_LIMIT = 2
-PROACTIVE_COOLDOWN_HOURS = 24
+PROACTIVE_DAILY_LIMIT = 6
+PROACTIVE_COOLDOWN_HOURS = 6
+PROACTIVE_ROLLING_DAY_HOURS = 24
 PROACTIVE_INACTIVE_HOURS = 24
 PROACTIVE_ACTIVE_START_MINUTE = 7 * 60 + 30   # 07:30
 PROACTIVE_ACTIVE_END_MINUTE = 22 * 60 + 30    # 22:30
+
+PROACTIVE_CRUSHED_FORBIDDEN = (
+    "打卡",
+    "刷题",
+    "刷错题",
+    "抓紧",
+    "赶紧",
+    "必须",
+    "拖延",
+    "偷懒",
+    "快学",
+    "冲刺",
+    "欠账",
+    "硬扛",
+    "别歇",
+)
+PROACTIVE_META_LEAK_WORDS = (
+    "作为ai",
+    "语言模型",
+    "system prompt",
+    "提示词",
+    "```",
+)
+_PROACTIVE_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_PROACTIVE_CTRL_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]+")
+
+_PROACTIVE_SCENE_HINTS = {
+    "care_crushed": "对方当前情绪偏低落/疲惫。只做极温柔的私密安抚与共情，递一杯热饮或陪歇一会儿；严禁提刷题、错题压力、打卡、抓紧、快学等任何催促内容。",
+    "encourage_anxious": "对方当前有些焦虑或卡壳。温柔稳住心态，可轻轻提及眼前最顺手的一小步（如从 1 个小点或 5–10 分钟热身开始），不要施压。",
+    "celebrate_happy": "对方当前状态很积极开心。真心夸夸对方、呼应近期专注成果或小进步，顺手给一句轻松的巩固小提醒。",
+    "welcome": "这是你第一次给对方递小纸条。用你的角色口吻打个温柔有趣的招呼，若对方已有学习目标/记录可以自然轻轻带到一句，没有就不要编造。",
+    "check_in": "距离上次聊天已超过 24 小时。像挂念老朋友一样轻轻问候近况，可自然提起对方近期在学的内容或记忆里的小习惯，邀请对方有空回来坐坐。",
+}
 
 AVATAR_PRESETS = {
     "a1": {
@@ -554,7 +595,10 @@ def _build_llm_messages(
         "回复准则：\n"
         "1. 始终保持鲜活的二次元角色感，可在句首偶尔加一句简短自然的神态动作（用中文圆括号包裹，如（轻叹了一口气）），不要过度刷屏。\n"
         "2. 既要有情绪陪伴感，也要真的帮到学习——给出具体、可落地的小步骤，杜绝空泛说教。\n"
-        "3. 篇幅自然精炼，避免长篇大论。"
+        "3. 篇幅自然精炼，避免长篇大论。\n"
+        "4. 【自主工具协同】你配备了真实的星页跨模块工具（查全景/查错题/搜笔记/批量制闪卡/写笔记/收入记忆宫殿书架/预设专注番茄钟）。"
+        "当对方明确要求整理错题、制作闪卡、写笔记、把资料放进宫殿书架、查询学习数据或开启/预约番茄钟时，请直接自主连续调用所需工具完成操作，再在最后用角色口吻汇报真实结果；"
+        "若是普通闲聊、情绪安慰或纯概念问答，直接自然回复，不要画蛇添足乱调工具。"
     )
     messages = [{"role": "system", "content": system_prompt}]
     for item in history_items:
@@ -712,25 +756,151 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
         study_snapshot=study_snapshot,
     )
 
-    # 立即触发单用户日额度校验（超限抛 429，在流开始前返回标准 HTTP 429）
+    # 立即触发单用户日额度校验（超限抛 429，在流开始前返回标准 HTTP 429；多步 Agent 工具链整轮仅记 1 次对话额度）
     user_ts = utcnow_naive()
-    chunk_iter = ai_client.stream_chat(
-        llm_messages,
-        user_id=user_id,
-        client_tz=client_tz,
-        mock_reply=mock_reply,
-        max_tokens=TWIN_CHAT_MAX_TOKENS,
-    )
+    use_agent_tools = _is_real_llm_configured()
+    if use_agent_tools:
+        ai_client.check_and_consume_quota(user_id, client_tz=client_tz, scope=ai_client.QUOTA_SCOPE_LLM)
+        chunk_iter = None
+    else:
+        chunk_iter = ai_client.stream_chat(
+            llm_messages,
+            user_id=user_id,
+            client_tz=client_tz,
+            mock_reply=mock_reply,
+            max_tokens=TWIN_CHAT_MAX_TOKENS,
+        )
 
     def _events():
-        collected = []
-        for delta in chunk_iter:
-            if not delta:
-                continue
-            collected.append(delta)
-            yield ndjson_delta(delta)
+        collected: list[str] = []
+        tool_runs: list[dict] = []
+        client_actions: list[dict] = []
+
+        if not use_agent_tools:
+            for delta in chunk_iter:
+                if not delta:
+                    continue
+                collected.append(delta)
+                yield ndjson_delta(delta)
+        else:
+            loop_messages = list(llm_messages)
+            total_calls = 0
+            tools_supported = True
+
+            for round_idx in range(agent_tools.MAX_AGENT_TOOL_ROUNDS + 1):
+                allow_tools = (
+                    tools_supported
+                    and round_idx < agent_tools.MAX_AGENT_TOOL_ROUNDS
+                    and total_calls < agent_tools.MAX_TOTAL_TOOL_CALLS
+                )
+                round_text_parts: list[str] = []
+                round_tool_calls: list[dict] = []
+
+                try:
+                    step_iter = ai_client.stream_chat_step(
+                        loop_messages,
+                        tools=agent_tools.AGENT_TOOL_SCHEMAS if allow_tools else None,
+                        max_tokens=TWIN_CHAT_MAX_TOKENS,
+                    )
+                    for ev in step_iter:
+                        ev_type = ev.get("type")
+                        if ev_type == "delta":
+                            piece = ev.get("text") or ""
+                            if piece:
+                                round_text_parts.append(piece)
+                                collected.append(piece)
+                                yield ndjson_delta(piece)
+                        elif ev_type == "tool_calls":
+                            round_tool_calls = list(ev.get("tool_calls") or [])
+                except ai_client.ToolCallingUnsupportedError:
+                    # 兼容不支持 OpenAI tools 参数的上游中转/旧模型：自动静默退回纯文本流式回复
+                    tools_supported = False
+                    fallback_iter = ai_client.stream_chat_step(
+                        loop_messages,
+                        tools=None,
+                        max_tokens=TWIN_CHAT_MAX_TOKENS,
+                    )
+                    for ev in fallback_iter:
+                        if ev.get("type") == "delta" and ev.get("text"):
+                            piece = ev["text"]
+                            round_text_parts.append(piece)
+                            collected.append(piece)
+                            yield ndjson_delta(piece)
+                    break
+
+                if not round_tool_calls:
+                    break
+
+                remaining_budget = max(0, agent_tools.MAX_TOTAL_TOOL_CALLS - total_calls)
+                exec_calls = round_tool_calls[:remaining_budget]
+                if not exec_calls:
+                    break
+
+                loop_messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "".join(round_text_parts) or None,
+                        "tool_calls": exec_calls,
+                    }
+                )
+
+                for tc in exec_calls:
+                    total_calls += 1
+                    call_id = str(tc.get("id") or f"call_{total_calls}")
+                    fn = tc.get("function") or {}
+                    fn_name = str(fn.get("name") or "").strip()
+                    fn_args_raw = fn.get("arguments")
+                    parsed_args = agent_tools._parse_tool_args(fn_args_raw)
+                    label = agent_tools.TOOL_LABELS.get(fn_name, fn_name or "执行工具")
+
+                    yield ndjson_tool_call(call_id, fn_name, label, parsed_args)
+
+                    res = agent_tools.execute_agent_tool(
+                        user_id,
+                        fn_name,
+                        fn_args_raw,
+                        client_tz=client_tz,
+                    )
+                    # 工具执行完毕立即释放 DB 会话，绝不跨下一轮 LLM HTTP 流持锁
+                    db.session.remove()
+
+                    ok = bool(res.get("ok"))
+                    summary = str(res.get("summary") or "")
+                    action = res.get("client_action")
+                    tool_runs.append(
+                        {
+                            "call_id": call_id,
+                            "name": fn_name,
+                            "label": label,
+                            "ok": ok,
+                            "summary": summary,
+                            **({"client_action": action} if action else {}),
+                        }
+                    )
+                    if action:
+                        client_actions.append(action)
+
+                    yield ndjson_tool_result(
+                        call_id,
+                        fn_name,
+                        label,
+                        ok,
+                        summary,
+                        client_action=action,
+                    )
+                    loop_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": agent_tools.serialize_tool_output_for_llm(res),
+                        }
+                    )
 
         full_reply = "".join(collected).strip()
+        if not full_reply and tool_runs:
+            done_summaries = [r["summary"] for r in tool_runs if r.get("summary")]
+            full_reply = "已经帮你办好啦：" + "；".join(done_summaries) + "。"
+            yield ndjson_delta(full_reply)
         if not full_reply:
             raise ai_client.AIClientError()
 
@@ -785,12 +955,15 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             db.session.rollback()
             raise
 
-        yield ndjson_done(
-            {
-                "user_message": user_dict,
-                "message": assistant_dict,
-            }
-        )
+        done_payload: dict = {
+            "user_message": user_dict,
+            "message": assistant_dict,
+        }
+        if tool_runs:
+            done_payload["tool_runs"] = tool_runs
+        if client_actions:
+            done_payload["client_actions"] = client_actions
+        yield ndjson_done(done_payload)
 
     return _events()
 
@@ -1015,8 +1188,302 @@ def _evaluate_proactive_candidate(
     return None
 
 
-def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = None) -> dict:
-    """TWN-06：主动关怀消息列表（懒评估 + push_enabled 开关 + 本地 07:30-22:30 静默 + 日上限 2 条 + 同类 24h 冷却）。"""
+def _is_real_llm_configured() -> bool:
+    if not has_app_context():
+        return False
+    return bool(str(current_app.config.get("LLM_API_KEY", "") or "").strip())
+
+
+def encode_proactive_ai_status(avatar_id: str | None) -> str:
+    """将 AI 亲笔小纸条标记与作者角色编码进 notification_log.status（VARCHAR(16) 安全兼容）。"""
+    clean = str(avatar_id or DEFAULT_AVATAR_ID).strip() or DEFAULT_AVATAR_ID
+    if not is_valid_avatar_id(clean):
+        clean = DEFAULT_AVATAR_ID
+    return f"ai:{clean[:13]}"
+
+
+def _clean_proactive_text(raw, max_len: int) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = " ".join(_PROACTIVE_CTRL_RE.sub(" ", raw).split()).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rstrip("，、； ") + "…"
+    return cleaned
+
+
+def parse_ai_proactive_note(raw: str, *, scene: str) -> tuple[str, str] | None:
+    """严格解析并校验 AI 生成的私密小纸条 JSON；格式异常、空输出或触碰疲惫违禁词时返回 None 降级模板。"""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = _PROACTIVE_CODE_FENCE_RE.sub("", raw.strip()).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(text[start : end + 1])
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+
+    title = _clean_proactive_text(parsed.get("title"), 28)
+    content = _clean_proactive_text(parsed.get("content"), 160)
+    if len(title) < 2 or len(content) < 10:
+        return None
+
+    combined = f"{title} {content}"
+    lowered = combined.lower()
+    if any(word in lowered for word in PROACTIVE_META_LEAK_WORDS):
+        return None
+    if scene == "care_crushed" and any(word in combined for word in PROACTIVE_CRUSHED_FORBIDDEN):
+        return None
+    return title, content
+
+
+def _collect_proactive_study_context(
+    user_id: int,
+    now_utc: datetime,
+    client_tz=None,
+    *,
+    include_memories: bool = True,
+) -> dict:
+    """只读收集最近专注、错题、闪卡与学伴长期记忆，供 AI 现写私密小纸条（绝不写库）。"""
+    tz = client_tz or timezone.utc
+    now_local = now_utc.replace(tzinfo=timezone.utc).astimezone(tz)
+    local_day_start_utc = (
+        datetime(now_local.year, now_local.month, now_local.day, tzinfo=tz)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+    cutoff_7d = now_utc - timedelta(days=7)
+
+    today_focus_min = 0
+    recent_7d_sessions = 0
+    recent_focus_subject = ""
+    try:
+        from app.modules.timer.models import TimerSession, TimerStatus
+
+        sessions = (
+            db.session.execute(
+                db.select(TimerSession)
+                .where(
+                    TimerSession.user_id == user_id,
+                    TimerSession.status == TimerStatus.COMPLETED,
+                )
+                .order_by(TimerSession.id.desc())
+                .limit(25)
+            )
+            .scalars()
+            .all()
+        )
+        if sessions:
+            recent_focus_subject = _clean_prompt_field(sessions[0].subject_tag, "", max_len=24)
+        for s in sessions:
+            ref_dt = s.end_at or s.start_at or s.created_at
+            if ref_dt is None:
+                continue
+            if ref_dt.tzinfo is not None:
+                ref_dt = ref_dt.astimezone(timezone.utc).replace(tzinfo=None)
+            if ref_dt >= cutoff_7d:
+                recent_7d_sessions += 1
+            if ref_dt >= local_day_start_utc:
+                today_focus_min += max(int(s.duration_sec or 0), 0) // 60
+    except Exception:
+        logger.debug("twin proactive context: timer query skipped", exc_info=True)
+
+    unmastered_wrongs = 0
+    top_wrong_subject = ""
+    top_wrong_count = 0
+    recent_wrong_tags: list[str] = []
+    try:
+        from app.modules.solve.models import REVIEW_STATUS_MASTERED, WrongQuestion
+
+        wrong_rows = (
+            db.session.execute(
+                db.select(WrongQuestion.subject_tag, WrongQuestion.knowledge_tags)
+                .where(
+                    WrongQuestion.user_id == user_id,
+                    WrongQuestion.review_status != REVIEW_STATUS_MASTERED,
+                )
+                .order_by(WrongQuestion.id.desc())
+                .limit(50)
+            )
+            .all()
+        )
+        unmastered_wrongs = len(wrong_rows)
+        if wrong_rows:
+            subj_counter: Counter[str] = Counter()
+            for subj, tags in wrong_rows:
+                clean_s = _clean_prompt_field(subj, "未分类", max_len=24)
+                subj_counter[clean_s] += 1
+                if len(recent_wrong_tags) < 2 and isinstance(tags, list):
+                    for tag in tags:
+                        ct = _clean_prompt_field(tag, "", max_len=16)
+                        if ct and ct not in recent_wrong_tags:
+                            recent_wrong_tags.append(ct)
+                            if len(recent_wrong_tags) >= 2:
+                                break
+            top_wrong_subject, top_wrong_count = sorted(
+                subj_counter.items(),
+                key=lambda kv: (-kv[1], kv[0]),
+            )[0]
+    except Exception:
+        logger.debug("twin proactive context: solve query skipped", exc_info=True)
+
+    due_flashcards = 0
+    due_top_subject = ""
+    try:
+        from app.modules.brain.models import BrainFlashcard
+
+        due_rows = (
+            db.session.execute(
+                db.select(BrainFlashcard.subject_tag).where(
+                    BrainFlashcard.user_id == user_id,
+                    BrainFlashcard.deleted_at.is_(None),
+                    BrainFlashcard.due_at <= now_utc,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        due_flashcards = len(due_rows)
+        if due_rows:
+            due_counter = Counter(_clean_prompt_field(s, "未分类", max_len=24) for s in due_rows)
+            due_top_subject = sorted(due_counter.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    except Exception:
+        logger.debug("twin proactive context: brain query skipped", exc_info=True)
+
+    memories: list[str] = []
+    if include_memories:
+        try:
+            mem_rows = repository.list_twin_memories(user_id, limit=5)
+            for m in mem_rows:
+                clean_m = _clean_prompt_field(m.content, "", max_len=64)
+                if clean_m:
+                    memories.append(clean_m)
+        except Exception:
+            logger.debug("twin proactive context: memory query skipped", exc_info=True)
+
+    return {
+        "today_focus_min": today_focus_min,
+        "recent_7d_sessions": recent_7d_sessions,
+        "recent_focus_subject": recent_focus_subject,
+        "unmastered_wrongs": unmastered_wrongs,
+        "top_wrong_subject": top_wrong_subject,
+        "top_wrong_count": top_wrong_count,
+        "recent_wrong_tags": recent_wrong_tags,
+        "due_flashcards": due_flashcards,
+        "due_top_subject": due_top_subject,
+        "memories": memories,
+    }
+
+
+def _generate_ai_proactive_note(
+    user_id: int,
+    *,
+    scene: str,
+    portrait: dict,
+    profile,
+    study_ctx: dict,
+    client_tz=None,
+    call_name: str | None = None,
+    companion_name: str | None = None,
+    companion_style: str | None = None,
+) -> tuple[str, str] | None:
+    """在已配置真实 API Key 且开启个性化时，由 AI 结合学习事实与记忆现写一张角色专属私密小纸条。"""
+    if not _is_real_llm_configured():
+        return None
+
+    avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
+    if not is_valid_avatar_id(avatar_id):
+        avatar_id = DEFAULT_AVATAR_ID
+    preset = _get_preset(avatar_id)
+
+    char_name = _clean_prompt_field(companion_name, preset["label"], max_len=24) if is_custom_avatar_id(avatar_id) else preset["label"]
+    char_style = _clean_prompt_field(companion_style, preset["style"], max_len=220) if is_custom_avatar_id(avatar_id) else preset["style"]
+    speech_rules = preset.get("speech_rules", "自然真诚、贴合角色性格。")
+    safe_call = _clean_prompt_field(call_name, preset.get("default_call_name", "你"), max_len=16)
+
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    intimacy = int(bond.intimacy or 0) if bond is not None else (int(getattr(profile, "intimacy", 0) or 0) if profile is not None else 0)
+    level, _ = compute_level(intimacy)
+    intimacy_hint = _INTIMACY_TONE_HINTS.get(level, _INTIMACY_TONE_HINTS[1])
+
+    user_info = (portrait or {}).get("user") or {}
+    goal = _clean_prompt_field(user_info.get("goal"), "", max_len=40)
+    scene_hint = _PROACTIVE_SCENE_HINTS.get(scene, "自然温和地给对方递一张贴心的小纸条。")
+
+    facts_lines: list[str] = []
+    if goal:
+        facts_lines.append(f"- 学习目标：{goal}")
+    if study_ctx.get("today_focus_min", 0) > 0:
+        subj = f"（最近科目：{study_ctx['recent_focus_subject']}）" if study_ctx.get("recent_focus_subject") else ""
+        facts_lines.append(f"- 今日已专注：{study_ctx['today_focus_min']} 分钟{subj}")
+    elif study_ctx.get("recent_7d_sessions", 0) > 0:
+        subj = f"（最近科目：{study_ctx['recent_focus_subject']}）" if study_ctx.get("recent_focus_subject") else ""
+        facts_lines.append(f"- 近 7 天完成专注：{study_ctx['recent_7d_sessions']} 次{subj}")
+
+    # 疲惫安抚场景绝不把积压错题/到期闪卡喂给模型，防止 AI 不自觉产生压力暗示
+    if scene != "care_crushed":
+        if study_ctx.get("unmastered_wrongs", 0) > 0:
+            tags_str = f"，涉及知识点：{'、'.join(study_ctx['recent_wrong_tags'])}" if study_ctx.get("recent_wrong_tags") else ""
+            facts_lines.append(
+                f"- 待攻克错题：共 {study_ctx['unmastered_wrongs']} 道（{study_ctx['top_wrong_subject']} {study_ctx['top_wrong_count']} 道{tags_str}）"
+            )
+        if study_ctx.get("due_flashcards", 0) > 0:
+            due_subj = f"（{study_ctx['due_top_subject']}为主）" if study_ctx.get("due_top_subject") else ""
+            facts_lines.append(f"- 到期闪卡：{study_ctx['due_flashcards']} 张{due_subj}")
+
+    memories = study_ctx.get("memories") or []
+    if memories:
+        facts_lines.append("- 你记得的关于对方的小事：" + "；".join(memories[:4]))
+
+    facts_block = "\n".join(facts_lines) if facts_lines else "- 暂无具体学习数据，围绕当前场景与角色日常自然发挥即可。"
+
+    sys_prompt = (
+        f"你是二次元伴学伙伴「{char_name}」（{preset.get('role_title', '伴学伙伴')}）。\n"
+        f"【人设与语气】{char_style} {speech_rules}\n"
+        f"【关系与称呼】{intimacy_hint} 称呼对方为「{safe_call}」。\n"
+        f"【本次纸条场景：{scene}】{scene_hint}\n"
+        "【硬性要求】\n"
+        "1. 写一张贴在书桌上的独一无二的私密手写小纸条：title 简短有角色感（4-12字），content 自然口语有温度（28-88字），只挑 1-2 个最贴切的小细节融入，不要像数据报表一样罗列数字。\n"
+        "2. 严禁凭空编造下面未提供的科目、错题数、专注时长或记忆。\n"
+        "3. 严格只输出 JSON，不要包含 Markdown 代码块或任何多余说明：\n"
+        '{"title":"...","content":"..."}'
+    )
+    user_prompt = f"以下是对方此刻的真实近况：\n{facts_block}\n请以「{char_name}」的第一人称写这张小纸条。"
+
+    try:
+        raw = ai_client.complete_chat(
+            [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            user_id=user_id,
+            client_tz=client_tz,
+            max_tokens=220,
+            temperature=0.75,
+            mock_reply="",
+        )
+        return parse_ai_proactive_note(raw, scene=scene)
+    except (ai_client.AIClientError, ApiError):
+        logger.info("twin proactive AI note fell back to template (quota/upstream)")
+    except Exception:
+        logger.warning("twin proactive AI note unexpected failure, falling back", exc_info=True)
+    return None
+
+
+def list_proactive(
+    user_id: int,
+    client_tz=None,
+    *,
+    now_utc: datetime | None = None,
+    call_name: str | None = None,
+    companion_name: str | None = None,
+    companion_style: str | None = None,
+) -> dict:
+    """TWN-06：主动关怀小纸条（规则决定何时触发 + 配有 API Key 时 AI 现写私密纸条 + 无 Key/异常自动兜底模板）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
     if not push_enabled:
@@ -1041,9 +1508,11 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
             "suppressed_reason": "quiet_hours",
         }
 
+    # 第一阶段（无写锁只读预判）：先由规则判定是否触发及是否受日上限/冷却约束，命中拦截时绝不消耗 LLM
     profile = repository.get_twin_profile(user_id)
     latest_msg_at = repository.get_latest_message_time(user_id)
-    if _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now) is None:
+    pre_candidate = _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now)
+    if pre_candidate is None:
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
             "items": [item.to_dict() for item in items],
@@ -1051,12 +1520,57 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
             "suppressed_reason": "no_trigger",
         }
 
-    # 确保 twin_profile 存在并开启新事务加行锁串行化同用户并发拉取，在锁内重读最新状态防过期或双击重发
+    rolling_day_start = utc_now - timedelta(hours=PROACTIVE_ROLLING_DAY_HOURS)
+    scene_cooldown_start = utc_now - timedelta(hours=PROACTIVE_COOLDOWN_HOURS)
+    pre_scene = pre_candidate[0]
+    if (
+        repository.count_notifications_for_day(user_id, local_date) >= PROACTIVE_DAILY_LIMIT
+        or repository.count_notifications_since(user_id, rolling_day_start) >= PROACTIVE_DAILY_LIMIT
+    ):
+        items = repository.list_proactive_messages(user_id, limit=20)
+        return {
+            "items": [item.to_dict() for item in items],
+            "push_enabled": True,
+            "suppressed_reason": "daily_limit",
+        }
+    if repository.has_recent_notification_for_scene(user_id, pre_scene, scene_cooldown_start):
+        items = repository.list_proactive_messages(user_id, limit=20)
+        return {
+            "items": [item.to_dict() for item in items],
+            "push_enabled": True,
+            "suppressed_reason": "cooldown",
+        }
+
+    # 在持锁写库前完成可选 AI 亲笔生成，避免长耗时 HTTP 请求阻塞 DB 行锁
+    ai_note: tuple[str, str] | None = None
+    ai_author_avatar = (
+        profile.avatar_id if (profile is not None and is_valid_avatar_id(profile.avatar_id)) else DEFAULT_AVATAR_ID
+    )
+    personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+    if personalized_rec and _is_real_llm_configured():
+        study_ctx = _collect_proactive_study_context(
+            user_id,
+            utc_now,
+            client_tz=tz,
+            include_memories=True,
+        )
+        ai_note = _generate_ai_proactive_note(
+            user_id,
+            scene=pre_scene,
+            portrait=portrait,
+            profile=profile,
+            study_ctx=study_ctx,
+            client_tz=tz,
+            call_name=call_name,
+            companion_name=companion_name,
+            companion_style=companion_style,
+        )
+
+    # 第二阶段（短事务行锁串行化落库，防并发双击重发）
     _ensure_profile_row(user_id, portrait)
     db.session.commit()
 
     suppressed_reason = None
-    window_start = utc_now - timedelta(hours=PROACTIVE_COOLDOWN_HOURS)
     try:
         locked_profile = repository.get_twin_profile(user_id, for_update=True)
         latest_msg_at = repository.get_latest_message_time(user_id)
@@ -1066,19 +1580,28 @@ def list_proactive(user_id: int, client_tz=None, *, now_utc: datetime | None = N
         else:
             scene, title, content = candidate
             day_cnt = repository.count_notifications_for_day(user_id, local_date)
-            rolling_cnt = repository.count_notifications_since(user_id, window_start)
+            rolling_cnt = repository.count_notifications_since(user_id, rolling_day_start)
             if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
                 suppressed_reason = "daily_limit"
-            elif repository.has_recent_notification_for_scene(user_id, scene, window_start):
+            elif repository.has_recent_notification_for_scene(user_id, scene, scene_cooldown_start):
                 suppressed_reason = "cooldown"
             else:
+                locked_avatar = (
+                    locked_profile.avatar_id
+                    if (locked_profile is not None and is_valid_avatar_id(locked_profile.avatar_id))
+                    else DEFAULT_AVATAR_ID
+                )
+                use_ai = ai_note is not None and scene == pre_scene and locked_avatar == ai_author_avatar
+                final_title = ai_note[0] if use_ai else title
+                final_content = ai_note[1] if use_ai else content
+                final_status = encode_proactive_ai_status(locked_avatar) if use_ai else "delivered"
                 repository.create_notification_log(
                     user_id,
                     scene=scene,
-                    title=title,
-                    content=content,
+                    title=final_title,
+                    content=final_content,
                     local_date=local_date,
-                    status="delivered",
+                    status=final_status,
                     now=utc_now,
                 )
         items = repository.list_proactive_messages(user_id, limit=20)

@@ -59,6 +59,10 @@ class AIClientError(ApiError):
         super().__init__(code=code, message=message, status=status)
 
 
+class ToolCallingUnsupportedError(AIClientError):
+    """上游模型或中转接口不支持 OpenAI tools 参数时抛出，调用方可安全降级为纯文本流式回复。"""
+
+
 def clear_quota_store():
     """测试专用：清空进程内兜底计数与当前库中的 ai_daily_quota 记录。"""
     global _LAST_PRUNED_DAY
@@ -403,6 +407,157 @@ def stream_chat(
         payload,
         chosen_timeout,
         max_stream_seconds,
+    )
+
+
+def _iter_openai_sse_step(
+    url: str,
+    api_key: str,
+    payload: dict,
+    timeout: float,
+    max_stream_seconds: float,
+    *,
+    has_tools: bool = False,
+):
+    """请求 OpenAI 兼容 /chat/completions 流式接口，支持同时解析 delta.content 与 delta.tool_calls。
+
+    - 普通文本增量：即时 yield {"type": "delta", "text": "..."}
+    - 工具调用组装完成（在流结束时）：yield {"type": "tool_calls", "tool_calls": [...]}
+    - 若携带 tools 导致上游返回 HTTP 400/422（且尚未产出任何增量），抛 ToolCallingUnsupportedError 供安全降级。
+    """
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    deadline = time.monotonic() + max(float(max_stream_seconds or 120), float(timeout))
+    tool_acc: dict[int, dict] = {}
+    emitted_any_delta = False
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw_line in resp:
+                if time.monotonic() > deadline:
+                    logger.warning("upstream LLM tool stream exceeded max deadline (%.1fs)", max_stream_seconds)
+                    raise AIClientError()
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[len("data:") :].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data_str)
+                except json.JSONDecodeError as exc:
+                    logger.warning("upstream LLM returned malformed SSE JSON")
+                    raise AIClientError() from exc
+                if not isinstance(event, dict):
+                    continue
+                choices = event.get("choices") or []
+                if not isinstance(choices, list) or not choices:
+                    continue
+                first_choice = choices[0] if isinstance(choices[0], dict) else {}
+                delta = first_choice.get("delta") or {}
+                if not isinstance(delta, dict):
+                    continue
+
+                content = delta.get("content")
+                if isinstance(content, str) and content:
+                    emitted_any_delta = True
+                    yield {"type": "delta", "text": content}
+
+                raw_tcs = delta.get("tool_calls")
+                if isinstance(raw_tcs, list):
+                    for tc in raw_tcs:
+                        if not isinstance(tc, dict):
+                            continue
+                        idx = int(tc.get("index") or 0)
+                        entry = tool_acc.setdefault(
+                            idx,
+                            {
+                                "id": "",
+                                "type": "function",
+                                "function": {"name": "", "arguments": ""},
+                            },
+                        )
+                        if isinstance(tc.get("id"), str) and tc["id"]:
+                            entry["id"] = tc["id"]
+                        fn = tc.get("function")
+                        if isinstance(fn, dict):
+                            if isinstance(fn.get("name"), str) and fn["name"]:
+                                entry["function"]["name"] += fn["name"]
+                            if isinstance(fn.get("arguments"), str) and fn["arguments"]:
+                                entry["function"]["arguments"] += fn["arguments"]
+    except AIClientError:
+        raise
+    except urllib.error.HTTPError as exc:
+        logger.warning("upstream LLM tool HTTP error: status=%s", exc.code)
+        if has_tools and not emitted_any_delta and exc.code in (400, 422):
+            raise ToolCallingUnsupportedError() from exc
+        raise AIClientError() from exc
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+        logger.warning("upstream LLM tool transport error: %s: %s", type(exc).__name__, exc)
+        raise AIClientError() from exc
+
+    if tool_acc:
+        assembled = []
+        for idx in sorted(tool_acc.keys()):
+            entry = tool_acc[idx]
+            fn_name = str(entry["function"].get("name") or "").strip()
+            if not fn_name:
+                continue
+            if not entry["id"]:
+                entry["id"] = f"call_{idx}_{int(time.time() * 1000)}"
+            assembled.append(entry)
+        if assembled:
+            yield {"type": "tool_calls", "tool_calls": assembled}
+
+
+def stream_chat_step(
+    messages: list[dict],
+    *,
+    tools: list[dict] | None = None,
+    model: str | None = None,
+    temperature: float = 0.7,
+    max_tokens: int | None = None,
+    timeout: float | None = None,
+):
+    """单轮支持 Function Calling 的流式 LLM 调用（不重复扣配额，由外层 ReAct 对话入口统一扣减 1 次额度）。"""
+    api_key = str(current_app.config.get("LLM_API_KEY", "") or "").strip()
+    if not api_key:
+        return iter(())
+    base_url = str(current_app.config.get("LLM_BASE_URL", "https://api.deepseek.com/v1") or "").rstrip("/")
+    chosen_model = model or str(current_app.config.get("LLM_MODEL", "deepseek-chat") or "deepseek-chat")
+    chosen_timeout = float(timeout if timeout is not None else current_app.config.get("LLM_TIMEOUT_SECONDS", 30))
+    max_stream_seconds = float(current_app.config.get("LLM_STREAM_MAX_SECONDS", 120))
+    safe_base = _validate_base_url(base_url)
+
+    payload: dict = {
+        "model": chosen_model,
+        "messages": messages,
+        "stream": True,
+        "temperature": temperature,
+    }
+    if max_tokens is not None:
+        payload["max_tokens"] = int(max_tokens)
+    has_tools = bool(tools)
+    if has_tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
+    return _iter_openai_sse_step(
+        f"{safe_base}/chat/completions",
+        api_key,
+        payload,
+        chosen_timeout,
+        max_stream_seconds,
+        has_tools=has_tools,
     )
 
 

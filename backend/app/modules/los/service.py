@@ -999,6 +999,57 @@ def _build_adoption_stats(user_id: int, now_utc: datetime) -> dict:
     }
 
 
+def _build_preference_profile(user_id: int, now_utc: datetime, *, personalized_rec: bool) -> dict:
+    """只读采集近 30 天按规则反馈与番茄专注习惯，计算自学习偏好权重画像。"""
+    if not personalized_rec:
+        return engine.compute_preference_profile({}, [], enabled=False)
+
+    since_utc = now_utc - timedelta(days=engine.ADOPTION_WINDOW_DAYS)
+    feedback_by_rule = repository.get_feedback_counts_by_rule_since(user_id, since_utc)
+
+    focus_sessions_30d: list[dict] = []
+    try:
+        from app.modules.timer.models import TimerSession, TimerStatus
+
+        rows = (
+            db.session.execute(
+                db.select(TimerSession)
+                .where(
+                    TimerSession.user_id == user_id,
+                    TimerSession.status.in_([TimerStatus.COMPLETED, TimerStatus.ABORTED]),
+                )
+                .order_by(TimerSession.id.desc())
+                .limit(60)
+            )
+            .scalars()
+            .all()
+        )
+        for s in rows:
+            ref_dt = _to_utc_naive(s.end_at or s.start_at or s.created_at)
+            if ref_dt is None or ref_dt < since_utc:
+                continue
+            planned_min = max(0, int(s.planned_sec or 0) // 60)
+            if planned_min <= 0 and s.duration_sec:
+                planned_min = max(0, int(s.duration_sec or 0) // 60)
+            focus_sessions_30d.append(
+                {
+                    "planned_min": planned_min,
+                    "status": "completed" if s.status == TimerStatus.COMPLETED else "aborted",
+                    "interrupted": bool(
+                        s.interrupted or s.cutoff_by_max_duration or int(s.interrupt_count or 0) >= 2
+                    ),
+                }
+            )
+    except Exception:
+        logger.debug("los preference focus history skipped", exc_info=True)
+
+    return engine.compute_preference_profile(
+        feedback_by_rule,
+        focus_sessions_30d,
+        enabled=True,
+    )
+
+
 def _build_guardrail_state(
     *,
     push_enabled: bool,
@@ -1034,6 +1085,7 @@ def _enhance_candidates_with_ai(
     facts: dict,
     *,
     emotion_guard_active: bool,
+    preferences: dict | None = None,
 ) -> tuple[list[dict], bool]:
     """LOS-04：有 API 密钥时自动调用 LLM 增强排序与学伴口吻文案，任何异常/配额不足/解析失败无缝降级规则。"""
     if not candidates or not _is_real_llm_configured():
@@ -1055,6 +1107,8 @@ def _enhance_candidates_with_ai(
         for c in candidates
     ]
 
+    pref_summary = str((preferences or {}).get("summary") or "").strip()
+    pref_clause = f"【已学习的用户偏好】{pref_summary}，排序时请尊重用户偏好的模块与时长。\n" if pref_summary else ""
     guard_clause = (
         "【最高优先级疲惫保护】用户当前处于疲惫/崩溃状态，严禁出现「刷题/刷错题/打卡/抓紧/赶紧/必须/拖延/偷懒/快学/冲刺」等任何催促词，只能极温柔地安抚和给低门槛轻热身。"
         if emotion_guard_active
@@ -1062,7 +1116,7 @@ def _enhance_candidates_with_ai(
     )
     sys_prompt = (
         f"你是星页桌面端的 Learning OS 总智能体决策文案助手，当前联动学伴为「{companion_name}」（风格：{companion_style}）。"
-        f"用户当前情绪基调为 {current_emotion}。{guard_clause}\n"
+        f"用户当前情绪基调为 {current_emotion}。{guard_clause}\n{pref_clause}"
         "请只基于下方提供的真实候选建议列表，给出更合理的先后排序，并用学伴的口吻润色每条建议的 title（6-22字）与 reason（20-75字），"
         "绝不编造不存在的 rule_code 或虚构数字。\n"
         "严格输出如下 JSON 对象，不要包含额外解释或 Markdown：\n"
@@ -1110,11 +1164,13 @@ def list_signals(user_id: int, query: dict, client_tz=None, *, now_utc: datetime
     cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
     daily_generated = repository.count_signals_for_local_date(user_id, local_date)
     adoption_stats = _build_adoption_stats(user_id, now)
+    preference_profile = _build_preference_profile(user_id, now, personalized_rec=personalized_rec)
 
     if not push_enabled:
         return {
             "items": [],
             "adoption_stats": adoption_stats,
+            "preference_profile": preference_profile,
             "guardrail_state": _build_guardrail_state(
                 push_enabled=False,
                 personalized_rec=personalized_rec,
@@ -1157,6 +1213,7 @@ def list_signals(user_id: int, query: dict, client_tz=None, *, now_utc: datetime
     return {
         "items": visible_items,
         "adoption_stats": adoption_stats,
+        "preference_profile": preference_profile,
         "guardrail_state": _build_guardrail_state(
             push_enabled=True,
             personalized_rec=personalized_rec,
@@ -1179,13 +1236,14 @@ def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: da
     push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
     personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
     use_ai = bool(payload.get("use_ai", True))
-    max_signals = max(1, min(5, int(payload.get("max_signals") or 3)))
+    max_signals = max(1, min(8, int(payload.get("max_signals") or 5)))
     companion_name_override = str(payload.get("companion_name") or "").strip()[:24]
     companion_style_override = str(payload.get("companion_style") or "").strip()[:160]
 
     cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
     daily_generated = repository.count_signals_for_local_date(user_id, local_date)
     adoption_stats = _build_adoption_stats(user_id, now)
+    preference_profile = _build_preference_profile(user_id, now, personalized_rec=personalized_rec)
 
     if not push_enabled:
         twin_info = _detect_live_emotion_and_companion(user_id, now)
@@ -1195,6 +1253,7 @@ def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: da
             "created_count": 0,
             "updated_count": 0,
             "adoption_stats": adoption_stats,
+            "preference_profile": preference_profile,
             "guardrail_state": _build_guardrail_state(
                 push_enabled=False,
                 personalized_rec=personalized_rec,
@@ -1215,7 +1274,7 @@ def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: da
         companion_name_override=companion_name_override,
         companion_style_override=companion_style_override,
     )
-    candidates, rule_guard = engine.evaluate_rules(facts)
+    candidates, rule_guard = engine.evaluate_rules(facts, preferences=preference_profile)
     emotion_guard_active = bool(rule_guard["emotion_guard_active"])
     emotion_suppressed_count = int(rule_guard["suppressed_count"])
     all_candidate_codes = {c["rule_code"] for c in candidates}
@@ -1260,6 +1319,7 @@ def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: da
             selected_candidates,
             facts,
             emotion_guard_active=emotion_guard_active,
+            preferences=preference_profile,
         )
 
     expires_at = now + timedelta(hours=engine.SIGNAL_TTL_HOURS)
@@ -1354,6 +1414,7 @@ def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: da
         "created_count": created_count,
         "updated_count": updated_count,
         "adoption_stats": final_adoption,
+        "preference_profile": preference_profile,
         "guardrail_state": _build_guardrail_state(
             push_enabled=True,
             personalized_rec=personalized_rec,
@@ -1448,11 +1509,13 @@ def submit_signal_feedback(
 
     push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
     personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+    preference_profile = _build_preference_profile(user_id, now, personalized_rec=personalized_rec)
     return {
         "signal": sig_dict,
         "feedback": fb_dict,
         "duplicate": duplicate,
         "adoption_stats": adoption_stats,
+        "preference_profile": preference_profile,
         "guardrail_state": _build_guardrail_state(
             push_enabled=push_enabled,
             personalized_rec=personalized_rec,

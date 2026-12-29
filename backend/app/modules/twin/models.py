@@ -121,11 +121,15 @@ class NotificationLog(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
 
     def to_dict(self):
+        raw_status = str(self.status or "delivered")
+        is_ai = raw_status.startswith("ai:")
         return {
             "id": self.id,
             "scene": self.scene,
             "title": self.title,
             "content": self.content,
-            "status": self.status,
+            "status": "delivered" if is_ai else raw_status,
+            "ai_generated": is_ai,
+            "author_avatar_id": raw_status[3:] if is_ai else None,
             "created_at": iso_utc(self.created_at),
         }

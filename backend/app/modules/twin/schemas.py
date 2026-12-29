@@ -87,7 +87,26 @@ class MemorySearchSchema(BaseSchema):
 
 
 class ProactiveQuerySchema(BaseSchema):
-    """GET /twin/proactive（TWN-06）：无入参。"""
+    """GET /twin/proactive（TWN-06）：可选传入当前称呼与自定义角色人设，供混合 AI 亲笔小纸条使用。"""
+
+    call_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=240))
+
+    @pre_load
+    def strip_optional_hints(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        for key in ("call_name", "companion_name", "companion_style"):
+            raw = data.get(key)
+            if isinstance(raw, str):
+                val = raw.strip()
+                data[key] = val or None
+        return data
 
 
 class IntimacySchema(BaseSchema):

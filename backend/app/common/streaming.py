@@ -30,6 +30,40 @@ def ndjson_delta(text: str) -> dict:
     return {"type": "delta", "text": text}
 
 
+def ndjson_tool_call(call_id: str, name: str, label: str, args: dict | None = None) -> dict:
+    """构造 Agent 自主调用工具开始帧（供前端实时展示工具执行卡片）。"""
+    return {
+        "type": "tool_call",
+        "call_id": call_id,
+        "name": name,
+        "label": label,
+        "args": dict(args or {}),
+    }
+
+
+def ndjson_tool_result(
+    call_id: str,
+    name: str,
+    label: str,
+    ok: bool,
+    summary: str,
+    *,
+    client_action: dict | None = None,
+) -> dict:
+    """构造 Agent 工具执行结果帧（含可选跨模块快捷跳转指令）。"""
+    payload = {
+        "type": "tool_result",
+        "call_id": call_id,
+        "name": name,
+        "label": label,
+        "ok": bool(ok),
+        "summary": summary,
+    }
+    if client_action:
+        payload["client_action"] = client_action
+    return payload
+
+
 def ndjson_done(data: dict) -> dict:
     """构造成功结束帧（服务端落库成功后仅发一次）。"""
     return {"type": "done", "data": data}

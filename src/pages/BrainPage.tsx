@@ -786,12 +786,19 @@ export function BrainPage({
       if (targetTab === 'flashcards') {
         setDueOnly(p.due_only !== false)
         void loadFlashcards()
-        onToast('已为你打开到期闪卡复习队列', 'success')
+        onToast(p.due_only === false ? '已为你打开闪卡复习库' : '已为你打开到期闪卡复习队列', 'success')
+      } else if (targetTab === 'notes') {
+        void loadNotes()
+        const noteId = Number(p.note_id)
+        if (Number.isFinite(noteId) && noteId > 0) {
+          void handleSelectNote(noteId)
+        }
+        onToast('已为你打开刚创建的学习笔记', 'success')
       }
     }
     window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
     return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
-  }, [loadFlashcards, onToast])
+  }, [loadFlashcards, loadNotes, onToast])
 
   return (
     <div className="page-full" onMouseDown={() => setSelPop(null)}>

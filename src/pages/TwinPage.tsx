@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from '@floating-ui/react'
 import {
+  AlertCircle,
+  ArrowRight,
   Bell,
   BookMarked,
+  CheckCircle2,
   Clock,
   Film,
   Flame,
@@ -10,12 +13,14 @@ import {
   History,
   Layers,
   LayoutPanelLeft,
+  Loader2,
   Plus,
   Search,
   Send,
   Sparkles,
   Square,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -51,12 +56,14 @@ import type {
   LosFeedbackAction,
   LosSignal,
   TwinAvatarId,
+  TwinAgentClientAction,
   TwinMemoryItem,
   TwinMessage,
   TwinMood,
   TwinProactiveItem,
   TwinProfile,
   TwinQuickScene,
+  TwinToolRunItem,
 } from '../types/api'
 import {
   type CompanionMotionState,
@@ -73,6 +80,7 @@ interface TwinPageProps {
   losCompanion?: CompanionBrief
   onExecuteLosSignal?: (signal: LosSignal) => void
   onFeedbackLosSignal?: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
+  onExecuteAgentAction?: (action: TwinAgentClientAction) => void
 }
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -95,6 +103,7 @@ export function TwinPage({
   losCompanion,
   onExecuteLosSignal,
   onFeedbackLosSignal,
+  onExecuteAgentAction,
 }: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
   const [mood, setMood] = useState<TwinMood | null>(null)
@@ -168,6 +177,8 @@ export function TwinPage({
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [streamDraft, setStreamDraft] = useState('')
+  const [liveToolRuns, setLiveToolRuns] = useState<TwinToolRunItem[]>([])
+  const [msgToolRuns, setMsgToolRuns] = useState<Record<number, TwinToolRunItem[]>>({})
   const abortRef = useRef<AbortController | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
   const switchSeqRef = useRef(0)
@@ -252,22 +263,46 @@ export function TwinPage({
     })
   }, [])
 
+  const clickedProactiveIdsRef = useRef<Set<number>>(new Set())
+  const callNamesRef = useRef(callNames)
+  callNamesRef.current = callNames
+  const customOcsRef = useRef(customOcs)
+  customOcsRef.current = customOcs
+
+  const fetchProactiveNotes = useCallback(async (avatarId: TwinAvatarId) => {
+    const ocs = customOcsRef.current
+    const char = resolveCompanion(avatarId, ocs)
+    const callName = (callNamesRef.current[avatarId] || char.defaultCallName || '').trim()
+    const customOc = isCustomAvatarId(avatarId) ? ocs.find((c) => c.id === avatarId) : undefined
+    try {
+      const proRes = await api.getTwinProactive({
+        call_name: callName || undefined,
+        companion_name: customOc?.name?.trim() || undefined,
+        companion_style: customOc?.style?.trim() || undefined,
+      })
+      setProactive(filterCleanProactive(proRes.items || []))
+    } catch {
+      // 小纸条为后台增强提醒，拉取失败不阻断学伴主页面
+    }
+  }, [])
+
   const loadAll = useCallback(async () => {
     try {
-      const [prof, moodRes, msgRes, proRes, memRes] = await Promise.all([
+      const [prof, moodRes, msgRes, memRes] = await Promise.all([
         api.getTwinProfile(),
         api.getTwinMood(),
         api.getTwinMessages(undefined, 30),
-        api.getTwinProactive(),
         api.listTwinMemories(undefined, 1, 30),
       ])
       setProfile(prof)
       setMood(moodRes)
       setMessages([...(msgRes.items || [])].reverse())
       setNextBeforeId(msgRes.next_before_id)
-      setProactive(filterCleanProactive(proRes.items || []))
       setMemories(memRes.items || [])
       setPersonalizedEnabled(memRes.personalized_enabled)
+
+      // 异步拉取混合机制小纸条（不阻塞首屏渲染，同时带上当前称呼与自定义人设）
+      void fetchProactiveNotes(prof.avatar_id)
 
       // 为当前激活学伴登记今日首次问候羁绊（每角色每日幂等一次），若有加分立即刷新展示
       const loginRes = await api.reportIntimacy('daily_login', prof.avatar_id).catch(() => null)
@@ -278,7 +313,7 @@ export function TwinPage({
     } catch (err) {
       onToast(err instanceof Error ? err.message : '加载学伴数据失败', 'error')
     }
-  }, [onToast])
+  }, [fetchProactiveNotes, onToast])
 
   useEffect(() => {
     void loadAll()
@@ -295,10 +330,13 @@ export function TwinPage({
   useEffect(() => {
     if (isActive) {
       void loadStudySnapshot()
+      if (profile?.avatar_id) {
+        void fetchProactiveNotes(profile.avatar_id)
+      }
     } else {
       setPokeBubble(null)
     }
-  }, [isActive, loadStudySnapshot])
+  }, [isActive, loadStudySnapshot, fetchProactiveNotes, profile?.avatar_id])
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -348,6 +386,7 @@ export function TwinPage({
       const nextChar = resolveCompanion(id, customOcs)
       notifyCompanionChanged(id)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
+      void fetchProactiveNotes(id)
 
       const loginRes = await api.reportIntimacy('daily_login', id).catch(() => null)
       if (switchSeqRef.current === seq && loginRes && (loginRes.delta ?? 0) > 0) {
@@ -473,6 +512,7 @@ export function TwinPage({
     abortRef.current = ctrl
     setStreaming(true)
     setStreamDraft('')
+    setLiveToolRuns([])
     if (!textOverride) setInput('')
 
     const optimisticUser: TwinMessage = {
@@ -494,6 +534,33 @@ export function TwinPage({
             acc += chunk
             setStreamDraft(acc)
           },
+          onToolCall: (ev) => {
+            setLiveToolRuns((prev) => [
+              ...prev,
+              {
+                call_id: ev.call_id,
+                name: ev.name,
+                label: ev.label,
+                status: 'running',
+              },
+            ])
+          },
+          onToolResult: (ev) => {
+            setLiveToolRuns((prev) => {
+              const exists = prev.some((r) => r.call_id === ev.call_id)
+              const updated: TwinToolRunItem = {
+                call_id: ev.call_id,
+                name: ev.name,
+                label: ev.label,
+                status: ev.ok ? 'done' : 'error',
+                ok: ev.ok,
+                summary: ev.summary,
+                client_action: ev.client_action || null,
+              }
+              if (!exists) return [...prev, updated]
+              return prev.map((r) => (r.call_id === ev.call_id ? updated : r))
+            })
+          },
         },
         {
           avatar_id: targetAvatarId,
@@ -509,7 +576,22 @@ export function TwinPage({
         done.user_message,
         done.message,
       ])
+      if (done.tool_runs && done.tool_runs.length > 0) {
+        const finalizedRuns: TwinToolRunItem[] = done.tool_runs.map((r) => ({
+          ...r,
+          status: r.ok === false ? 'error' : 'done',
+        }))
+        setMsgToolRuns((prev) => ({ ...prev, [done.message.id]: finalizedRuns }))
+        void loadStudySnapshot()
+        const autoTimerAction = (done.client_actions || []).find(
+          (act) => act.target_module === 'timer' && Boolean(act.payload?.auto_start)
+        )
+        if (autoTimerAction && onExecuteAgentAction) {
+          onExecuteAgentAction(autoTimerAction)
+        }
+      }
       setStreamDraft('')
+      setLiveToolRuns([])
 
       await api.reportIntimacy('chat', targetAvatarId).catch(() => undefined)
       const [prof, moodRes, memRes] = await Promise.all([
@@ -528,10 +610,12 @@ export function TwinPage({
         setHappyPulseActive(false)
       }
       requestLosRefresh({ useAi: false, silent: true })
+      void fetchProactiveNotes(targetAvatarId)
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
       if (!textOverride) setInput(content)
       setStreamDraft('')
+      setLiveToolRuns([])
       if ((err as Error).name !== 'AbortError') {
         onToast(err instanceof Error ? err.message : '发送失败', 'error')
       } else {
@@ -1162,18 +1246,53 @@ export function TwinPage({
             </div>
           </div>
 
-          {/* 主动关怀 */}
+          {/* 主动关怀小纸条（规则触发 + 有 Key 时 AI 结合近况与记忆亲笔撰写） */}
           {displayProactive.length > 0 && (
             <div className="card" style={{ padding: 12, flexShrink: 0, background: 'var(--gold-soft)', borderColor: 'var(--border-strong)' }}>
-              <div className="row" style={{ marginBottom: 4, color: 'var(--accent)', fontWeight: 600, fontSize: 12.5 }}>
-                <Bell size={13} /> {activeChar.name} 的小纸条
+              <div className="between" style={{ marginBottom: 6, gap: 6 }}>
+                <div className="row" style={{ color: 'var(--accent)', fontWeight: 600, fontSize: 12.5, gap: 5 }}>
+                  <Bell size={13} /> {activeChar.name} 的小纸条
+                  <span className="muted" style={{ fontSize: 11, fontWeight: 500 }}>({displayProactive.length})</span>
+                </div>
+                {displayProactive.some((p) => p.aiGenerated) && (
+                  <span className="badge badge-gold" style={{ fontSize: 10, padding: '1px 6px' }}>
+                    <Sparkles size={9} /> AI 亲笔
+                  </span>
+                )}
               </div>
-              <div className="col" style={{ gap: 5, maxHeight: 84, overflowY: 'auto' }}>
+              <div className="col" style={{ gap: 6, maxHeight: 176, overflowY: 'auto' }}>
                 {displayProactive.map((p) => (
-                  <div key={p.id} style={{ fontSize: 12 }}>
-                    <strong>{p.title}：</strong>
-                    <span style={{ color: 'var(--text-secondary)' }}>{p.content}</span>
-                  </div>
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="twin-proactive-note"
+                    title="点击回信并增加羁绊"
+                    onClick={() => {
+                      setInput((prev) => (prev.trim() ? prev : `收到你的小纸条「${p.title}」啦，`))
+                      if (!clickedProactiveIdsRef.current.has(p.id)) {
+                        clickedProactiveIdsRef.current.add(p.id)
+                        void api
+                          .reportIntimacy('proactive_click', currentAvatarId)
+                          .then((res) => {
+                            if (res && (res.delta ?? 0) > 0) {
+                              onToast(`收到 ${activeChar.name} 的小纸条，羁绊 +${res.delta}`, 'success')
+                              void api.getTwinProfile().then(setProfile).catch(() => undefined)
+                            }
+                          })
+                          .catch(() => undefined)
+                      }
+                    }}
+                  >
+                    <div className="row" style={{ gap: 5, alignItems: 'center', marginBottom: 2 }}>
+                      <strong style={{ fontSize: 12 }}>{p.title}</strong>
+                      {p.aiGenerated && (
+                        <Sparkles size={10} color="var(--accent)" aria-label="AI 亲笔" />
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.8, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                      {p.content}
+                    </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -1366,7 +1485,14 @@ export function TwinPage({
                 </div>
               </div>
 
-              {messages.map((m) => (
+              {messages.map((m) => {
+                const runs = m.role === 'assistant' ? msgToolRuns[m.id] : undefined
+                const quickActions = runs
+                  ? runs
+                      .map((r) => r.client_action)
+                      .filter((a): a is TwinAgentClientAction => Boolean(a))
+                  : []
+                return (
                 <motion.div
                   key={m.id}
                   className={`bubble-row ${m.role}`}
@@ -1380,6 +1506,41 @@ export function TwinPage({
                     </div>
                   )}
                   <div className="bubble">
+                    {runs && runs.length > 0 && (
+                      <div className="twin-tool-trace">
+                        <div className="twin-tool-trace-head">
+                          <Wrench size={11} color="var(--accent)" />
+                          <span>{activeChar.name} 自主协同执行了 {runs.length} 步工具</span>
+                        </div>
+                        <div className="twin-tool-trace-list">
+                          {runs.map((r) => (
+                            <div key={r.call_id} className="twin-tool-step">
+                              {r.status === 'error' ? (
+                                <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
+                              ) : (
+                                <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
+                              )}
+                              <span className="twin-tool-step-label">{r.label}</span>
+                              {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
+                            </div>
+                          ))}
+                        </div>
+                        {quickActions.length > 0 && onExecuteAgentAction && (
+                          <div className="twin-tool-actions">
+                            {quickActions.map((act, idx) => (
+                              <button
+                                key={`${act.target_module}-${idx}`}
+                                type="button"
+                                className="btn btn-sm twin-tool-action-btn"
+                                onClick={() => onExecuteAgentAction(act)}
+                              >
+                                {act.label} <ArrowRight size={11} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <MarkdownView content={m.content} />
                     <div
                       style={{
@@ -1393,7 +1554,8 @@ export function TwinPage({
                     </div>
                   </div>
                 </motion.div>
-              ))}
+                )
+              })}
 
               {streaming && (
                 <motion.div
@@ -1406,7 +1568,35 @@ export function TwinPage({
                     <img src={activePosterUrl} alt={activeChar.name} />
                   </div>
                   <div className="bubble">
-                    <MarkdownView content={streamDraft || '正在想怎么回复你…'} />
+                    {liveToolRuns.length > 0 && (
+                      <div className="twin-tool-trace is-live">
+                        <div className="twin-tool-trace-head">
+                          <Wrench size={11} color="var(--accent)" />
+                          <span>正在跨模块执行学习工具…</span>
+                        </div>
+                        <div className="twin-tool-trace-list">
+                          {liveToolRuns.map((r) => (
+                            <div key={r.call_id} className="twin-tool-step">
+                              {r.status === 'running' ? (
+                                <Loader2 size={12} className="spin" color="var(--accent)" style={{ flexShrink: 0 }} />
+                              ) : r.status === 'error' ? (
+                                <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
+                              ) : (
+                                <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
+                              )}
+                              <span className="twin-tool-step-label">{r.label}</span>
+                              {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <MarkdownView
+                      content={
+                        streamDraft ||
+                        (liveToolRuns.length > 0 ? '工具执行完毕，正在整理汇报…' : '正在想怎么回复你…')
+                      }
+                    />
                   </div>
                 </motion.div>
               )}

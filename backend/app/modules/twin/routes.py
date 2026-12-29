@@ -14,6 +14,7 @@ from app.modules.twin.schemas import (
     MessageClearQuerySchema,
     MessageListQuerySchema,
     MoodResetSchema,
+    ProactiveQuerySchema,
     TwinConfigSchema,
     TwinMessageSchema,
 )
@@ -66,7 +67,16 @@ def search_memory():
 @bp.get("/proactive")
 @auth_required
 def list_proactive():
-    return success(service.list_proactive(g.user_id, client_tz=g.client_tz))
+    params = ProactiveQuerySchema().load(request.args)
+    return success(
+        service.list_proactive(
+            g.user_id,
+            client_tz=g.client_tz,
+            call_name=params.get("call_name"),
+            companion_name=params.get("companion_name"),
+            companion_style=params.get("companion_style"),
+        )
+    )
 
 
 @bp.post("/intimacy")

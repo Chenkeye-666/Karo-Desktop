@@ -114,7 +114,7 @@ class LosSignalEvaluateSchema(BaseSchema):
     """POST /los/signals/evaluate（LOS-03/04/07）：运行规则引擎、AI 增强与护栏评估。"""
 
     use_ai = fields.Boolean(load_default=True)
-    max_signals = fields.Integer(load_default=3, validate=validate.Range(min=1, max=5))
+    max_signals = fields.Integer(load_default=5, validate=validate.Range(min=1, max=8))
     companion_name = fields.String(load_default="", validate=validate.Length(max=24))
     companion_style = fields.String(load_default="", validate=validate.Length(max=160))
 
@@ -124,7 +124,7 @@ class LosSignalEvaluateSchema(BaseSchema):
             return data
         data = dict(data)
         if "max_signals" in data and isinstance(data["max_signals"], bool):
-            raise ValidationError({"max_signals": ["max_signals 必须为 1–5 的整数"]})
+            raise ValidationError({"max_signals": ["max_signals 必须为 1–8 的整数"]})
         if "use_ai" in data and not isinstance(data["use_ai"], bool):
             if data["use_ai"] is None:
                 data["use_ai"] = True

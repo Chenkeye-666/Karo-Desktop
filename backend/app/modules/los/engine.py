@@ -12,7 +12,7 @@ import re
 LOS_SIGNAL_MODULES = ("timer", "twin", "brain", "solve", "palace")
 LOS_FEEDBACK_ACTIONS = ("accepted", "snoozed", "dismissed")
 
-DAILY_SIGNAL_LIMIT = 5
+DAILY_SIGNAL_LIMIT = 10
 DISMISS_COOLDOWN_HOURS = 12
 SNOOZE_COOLDOWN_HOURS = 2
 ACCEPT_COOLDOWN_HOURS = 2
@@ -67,18 +67,147 @@ def _contains_crushed_forbidden(text: str) -> bool:
     return any(word in text for word in CRUSHED_FORBIDDEN_WORDS)
 
 
+_SHORT_COMPANION_NAMES = {
+    "柳木诗梦": "诗梦",
+    "柳木叶梦": "叶梦",
+    "鸿纱由美": "由美",
+    "斯卡蕾特": "斯卡蕾特",
+}
+
+
 def _short_companion_name(name: str) -> str:
     cleaned = _clean_text(name, 12)
     if not cleaned:
         return "学伴"
-    # 常见四字中文名（如 柳木诗梦 / 柳木叶梦 / 鸿纱由美）取后两字更自然，否则保留前 4 字
-    if len(cleaned) == 4 and all("\u4e00" <= ch <= "\u9fff" for ch in cleaned):
-        return cleaned[2:]
+    if cleaned in _SHORT_COMPANION_NAMES:
+        return _SHORT_COMPANION_NAMES[cleaned]
     return cleaned[:4]
 
 
-def evaluate_rules(facts: dict) -> tuple[list[dict], dict]:
-    """LOS-03 + LOS-07 规则评估引擎：基于只读跨模块事实生成候选建议列表与护栏摘要。"""
+_RULE_LABEL_MAP = {
+    "flashcards_due": "闪卡复习",
+    "wrongs_backlog": "错题攻克",
+    "focus_interrupt_high": "短番茄调整",
+    "palace_stale_review": "宫殿巡礼",
+    "twin_anxious_checkin": "学伴拆任务",
+    "twin_rhythm_checkin": "学伴排节奏",
+    "emotion_care_chat": "疲惫安抚",
+    "emotion_light_warmup": "轻热身番茄",
+}
+
+PREFERENCE_MIN_FOCUS_SAMPLES = 3
+PREFERENCE_WEIGHT_PRIOR = 2.0
+PREFERENCE_WEIGHT_SCALE = 22.0
+PREFERENCE_WEIGHT_CLAMP = 16
+
+
+def compute_preference_profile(
+    feedback_by_rule: dict[str, dict[str, int]] | None,
+    focus_sessions_30d: list[dict] | None,
+    *,
+    enabled: bool = True,
+) -> dict:
+    """偏好权重自学习引擎（纯函数）：
+    1. 基于近 30 天各规则的 accepted / snoozed / dismissed 历史，采用拉普拉斯平滑计算每条规则的优先级偏移 [-16, +16]；
+    2. 基于近 30 天番茄钟完成率与中断情况，自动学习用户最稳的理想专注时长（preferred_focus_min）；
+    3. 关闭 personalized_rec 时自动归零停用，绝不强行记忆偏好。
+    """
+    if not enabled:
+        return {
+            "active": False,
+            "rule_weights": {},
+            "preferred_focus_min": None,
+            "preferred_rules": [],
+            "avoided_rules": [],
+            "sample_feedback": 0,
+            "sample_focus": 0,
+            "summary": "",
+        }
+
+    rule_weights: dict[str, int] = {}
+    sample_feedback = 0
+    for code, counts in (feedback_by_rule or {}).items():
+        if not isinstance(counts, dict):
+            continue
+        acc = max(int(counts.get("accepted") or 0), 0)
+        snz = max(int(counts.get("snoozed") or 0), 0)
+        dis = max(int(counts.get("dismissed") or 0), 0)
+        total = acc + snz + dis
+        if total <= 0:
+            continue
+        sample_feedback += total
+        net = acc * 1.0 - dis * 0.85 - snz * 0.2
+        raw_delta = (net / (total + PREFERENCE_WEIGHT_PRIOR)) * PREFERENCE_WEIGHT_SCALE
+        delta = int(round(max(-PREFERENCE_WEIGHT_CLAMP, min(PREFERENCE_WEIGHT_CLAMP, raw_delta))))
+        if delta != 0:
+            rule_weights[str(code)] = delta
+
+    # 专注时长偏好学习：统计不同 planned_min 档位的顺畅完成得分
+    bucket_scores: dict[int, float] = {}
+    bucket_counts: dict[int, int] = {}
+    completed_samples = 0
+    for sess in focus_sessions_30d or []:
+        if not isinstance(sess, dict):
+            continue
+        planned_min = int(sess.get("planned_min") or 0)
+        if planned_min < 10 or planned_min > 60:
+            continue
+        snapped = max(10, min(60, int(round(planned_min / 5.0) * 5)))
+        status = str(sess.get("status") or "").lower()
+        interrupted = bool(sess.get("interrupted", False))
+        if status == "completed":
+            completed_samples += 1
+            score = 0.5 if interrupted else 1.5
+        elif status == "aborted":
+            score = -0.8
+        else:
+            continue
+        bucket_scores[snapped] = bucket_scores.get(snapped, 0.0) + score
+        bucket_counts[snapped] = bucket_counts.get(snapped, 0) + 1
+
+    preferred_focus_min: int | None = None
+    if completed_samples >= PREFERENCE_MIN_FOCUS_SAMPLES and bucket_scores:
+        best_min, best_score = max(
+            bucket_scores.items(),
+            key=lambda kv: (kv[1], bucket_counts.get(kv[0], 0), -abs(kv[0] - 25)),
+        )
+        if best_score > 0:
+            preferred_focus_min = int(best_min)
+
+    preferred_rules = [
+        _RULE_LABEL_MAP.get(code, code)
+        for code, delta in sorted(rule_weights.items(), key=lambda kv: (-kv[1], kv[0]))
+        if delta >= 4
+    ][:2]
+    avoided_rules = [
+        _RULE_LABEL_MAP.get(code, code)
+        for code, delta in sorted(rule_weights.items(), key=lambda kv: (kv[1], kv[0]))
+        if delta <= -4
+    ][:2]
+
+    summary_parts: list[str] = []
+    if preferred_focus_min is not None:
+        summary_parts.append(f"常稳 {preferred_focus_min} 分钟番茄")
+    if preferred_rules:
+        summary_parts.append(f"偏爱{'/'.join(preferred_rules)}")
+    if avoided_rules and len(summary_parts) < 2:
+        summary_parts.append(f"少推{'/'.join(avoided_rules)}")
+
+    active = bool(rule_weights or preferred_focus_min is not None)
+    return {
+        "active": active,
+        "rule_weights": rule_weights,
+        "preferred_focus_min": preferred_focus_min,
+        "preferred_rules": preferred_rules,
+        "avoided_rules": avoided_rules,
+        "sample_feedback": sample_feedback,
+        "sample_focus": completed_samples,
+        "summary": " · ".join(summary_parts),
+    }
+
+
+def evaluate_rules(facts: dict, *, preferences: dict | None = None) -> tuple[list[dict], dict]:
+    """LOS-03 + LOS-07 规则评估引擎：基于只读跨模块事实与自学习偏好权重生成候选建议列表与护栏摘要。"""
     current_emotion = str(facts.get("current_emotion") or "calm").strip().lower()
     if current_emotion not in ("calm", "happy", "anxious", "crushed"):
         current_emotion = "calm"
@@ -158,9 +287,19 @@ def evaluate_rules(facts: dict) -> tuple[list[dict], dict]:
             }
         )
 
-    # 规则 3：连续专注中断偏高 / 放弃偏多 → 推缩短番茄时长
+    # 规则 3：连续专注中断偏高 / 放弃偏多 → 推缩短番茄时长（结合偏好学习到的理想专注时长自适应）
+    pref_focus_min = (
+        int(preferences["preferred_focus_min"])
+        if isinstance(preferences, dict) and preferences.get("active") and preferences.get("preferred_focus_min")
+        else None
+    )
     if (recent_focus_count >= 2 and (disrupted_focus_count >= 2 or total_interrupts >= 3)) or latest_interrupts >= 3:
-        suggested_min = 15 if avg_planned_min <= 25 else 20
+        if pref_focus_min is not None and 10 <= pref_focus_min <= 25:
+            suggested_min = pref_focus_min
+            pref_hint = f"（结合你平时完成度最高的 {pref_focus_min} 分钟节奏）"
+        else:
+            suggested_min = 15 if avg_planned_min <= 25 else 20
+            pref_hint = ""
         priority = 82 if (disrupted_focus_count >= 3 or total_interrupts >= 5) else 74
         subj_tip = f"（最近主攻 {recent_focus_subject}）" if recent_focus_subject else ""
         normal_candidates.append(
@@ -169,7 +308,7 @@ def evaluate_rules(facts: dict) -> tuple[list[dict], dict]:
                 "target_module": "timer",
                 "priority": priority,
                 "title": f"试试 {suggested_min} 分钟短番茄找回手感",
-                "reason": f"近期专注中断/提前结束偏多（近 {max(recent_focus_count, 1)} 轮中断 {total_interrupts} 次、波动 {disrupted_focus_count} 次）{subj_tip}，先缩短单轮时长更容易进入心流。",
+                "reason": f"近期专注中断/提前结束偏多（近 {max(recent_focus_count, 1)} 轮中断 {total_interrupts} 次、波动 {disrupted_focus_count} 次）{subj_tip}{pref_hint}，先缩短单轮时长更容易进入心流。",
                 "action_label": f"预设 {suggested_min} 分钟番茄",
                 "action_payload": {
                     "mode": "pomodoro",
@@ -273,6 +412,22 @@ def evaluate_rules(facts: dict) -> tuple[list[dict], dict]:
             "emotion_guard_active": True,
             "suppressed_count": suppressed_count,
         }
+
+    # 偏好权重自学习调权（严禁突破疲惫保护，只调整正常候选相对优先级并安全夹紧至 [10, 99]）
+    rule_weights = (
+        preferences.get("rule_weights")
+        if isinstance(preferences, dict) and preferences.get("active") and isinstance(preferences.get("rule_weights"), dict)
+        else {}
+    )
+    if rule_weights:
+        for cand in normal_candidates:
+            delta = int(rule_weights.get(cand["rule_code"]) or 0)
+            if delta != 0:
+                cand["priority"] = max(10, min(99, int(cand["priority"]) + delta))
+                cand["action_payload"] = {
+                    **dict(cand.get("action_payload") or {}),
+                    "preference_delta": delta,
+                }
 
     normal_candidates.sort(key=lambda item: (-int(item["priority"]), item["rule_code"]))
     return normal_candidates, {

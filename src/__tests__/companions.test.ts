@@ -75,17 +75,20 @@ describe('Anime companions & proactive notes', () => {
     }
   })
 
-  it('filters legacy persona entries and deduplicates repeated proactive scenes', () => {
+  it('filters legacy persona entries, deduplicates templates, and keeps up to 5 proactive notes', () => {
     const items: TwinProactiveItem[] = [
       makeProactive({ id: 1, scene: 'welcome', title: '星空学者上线啦', content: '我是星空学者' }),
       makeProactive({ id: 2, scene: 'welcome', title: '新同桌报到', content: 'A' }),
       makeProactive({ id: 3, scene: 'welcome', title: '新同桌报到2', content: 'B' }),
       makeProactive({ id: 4, scene: 'check_in', title: '好久不见', content: 'C' }),
-      makeProactive({ id: 5, scene: 'celebrate_happy', title: '干得不错', content: 'D' }),
+      makeProactive({ id: 5, scene: 'celebrate_happy', title: '干得不错', content: 'D', ai_generated: true, author_avatar_id: 'a1' }),
+      makeProactive({ id: 6, scene: 'celebrate_happy', title: '又进步啦', content: 'E', ai_generated: true, author_avatar_id: 'a1' }),
+      makeProactive({ id: 7, scene: 'encourage_anxious', title: '稳住节奏', content: 'F' }),
+      makeProactive({ id: 8, scene: 'care_crushed', title: '歇一会儿', content: 'G' }),
     ]
     const cleaned = filterCleanProactive(items)
-    expect(cleaned).toHaveLength(2)
-    expect(cleaned.map((x) => x.id)).toEqual([2, 4])
+    expect(cleaned).toHaveLength(5)
+    expect(cleaned.map((x) => x.id)).toEqual([2, 4, 5, 6, 7])
   })
 
   it('adapts study-aware greetings to focus minutes, late-night hours, and custom call name', () => {
@@ -132,5 +135,30 @@ describe('Anime companions & proactive notes', () => {
     list = removeCustomOcFromList(list, id1)
     expect(list).toHaveLength(1)
     expect(list[0].id).toBe(id2)
+  })
+
+  it('preserves authentic AI-written proactive notes for matching author and prevents cross-character bleed', () => {
+    const a1 = resolveCompanion('a1', DEFAULT_CUSTOM_OC)
+    const a3 = resolveCompanion('a3', DEFAULT_CUSTOM_OC)
+    const aiItem = makeProactive({
+      id: 99,
+      scene: 'welcome',
+      title: '小雪海豹留话',
+      content: '小陈，泡杯热乌龙茶再慢慢看高数中值定理哦。',
+      ai_generated: true,
+      author_avatar_id: 'a1',
+    })
+
+    // Active companion matches AI author -> keep AI handwritten text verbatim
+    const sameChar = resolveProactiveNote(a1, '小陈', aiItem)
+    expect(sameChar.aiGenerated).toBe(true)
+    expect(sameChar.title).toBe('小雪海豹留话')
+    expect(sameChar.content).toContain('热乌龙茶')
+
+    // Switched to another companion -> fall back to active companion template voice so a1's props don't leak under a3
+    const otherChar = resolveProactiveNote(a3, '小陈', aiItem)
+    expect(otherChar.aiGenerated).toBe(false)
+    expect(otherChar.title).toBe('冰雪监督令')
+    expect(otherChar.content).not.toContain('热乌龙茶')
   })
 })

@@ -178,12 +178,30 @@ export interface TwinMemoryItem {
   updated_at?: string
 }
 
+export interface TwinAgentClientAction {
+  target_module: LosSignalModule
+  label: string
+  payload: Record<string, unknown>
+}
+
+export interface TwinToolRunItem {
+  call_id: string
+  name: string
+  label: string
+  status?: 'running' | 'done' | 'error'
+  ok?: boolean
+  summary?: string
+  client_action?: TwinAgentClientAction | null
+}
+
 export interface TwinProactiveItem {
   id: number
   scene: string
   title: string
   content: string
   status: string
+  ai_generated?: boolean
+  author_avatar_id?: string | null
   created_at: string
 }
 
@@ -448,9 +466,21 @@ export interface LosGuardrailState {
   suppressed_count: number
 }
 
+export interface LosPreferenceProfile {
+  active: boolean
+  rule_weights: Record<string, number>
+  preferred_focus_min: number | null
+  preferred_rules: string[]
+  avoided_rules: string[]
+  sample_feedback: number
+  sample_focus: number
+  summary: string
+}
+
 export interface LosSignalListResult {
   items: LosSignal[]
   adoption_stats: LosAdoptionStats
+  preference_profile?: LosPreferenceProfile
   guardrail_state: LosGuardrailState
 }
 
@@ -474,5 +504,6 @@ export interface LosSignalFeedbackResult {
   }
   duplicate: boolean
   adoption_stats: LosAdoptionStats
+  preference_profile?: LosPreferenceProfile
   guardrail_state: LosGuardrailState
 }

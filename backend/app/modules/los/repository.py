@@ -252,3 +252,27 @@ def get_feedback_counts_since(user_id: int, since_utc) -> dict[str, int]:
         if action in counts:
             counts[action] = int(cnt or 0)
     return counts
+
+
+def get_feedback_counts_by_rule_since(user_id: int, since_utc) -> dict[str, dict[str, int]]:
+    """按 rule_code 聚合近 N 天三态反馈计数，供偏好权重自学习使用。"""
+    rows = db.session.execute(
+        db.select(
+            LosSignalFeedback.rule_code,
+            LosSignalFeedback.action,
+            func.count(LosSignalFeedback.id),
+        )
+        .where(
+            LosSignalFeedback.user_id == user_id,
+            LosSignalFeedback.created_at >= since_utc,
+        )
+        .group_by(LosSignalFeedback.rule_code, LosSignalFeedback.action)
+    ).all()
+    by_rule: dict[str, dict[str, int]] = {}
+    for rule_code, action, cnt in rows:
+        code = str(rule_code or "").strip()
+        if not code or action not in ("accepted", "snoozed", "dismissed"):
+            continue
+        bucket = by_rule.setdefault(code, {"accepted": 0, "snoozed": 0, "dismissed": 0})
+        bucket[action] = int(cnt or 0)
+    return by_rule

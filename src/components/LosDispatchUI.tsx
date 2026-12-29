@@ -18,6 +18,7 @@ import type {
   LosAdoptionStats,
   LosFeedbackAction,
   LosGuardrailState,
+  LosPreferenceProfile,
   LosSignal,
   LosSignalModule,
 } from '../types/api'
@@ -47,6 +48,7 @@ interface LosDispatchCardProps {
   signals: LosSignal[]
   guardrail: LosGuardrailState | null
   adoption: LosAdoptionStats | null
+  preference?: LosPreferenceProfile | null
   busy: boolean
   companion: CompanionBrief
   onRefresh: () => void
@@ -56,12 +58,13 @@ interface LosDispatchCardProps {
 }
 
 /**
- * 专注圣殿右侧主调度卡：展示 LOS-03/04/05/06/07 跨模块智能建议、情绪护栏、采纳率与一键直达执行。
+ * 专注圣殿右侧主调度卡：展示 LOS-03/04/05/06/07 跨模块智能建议、情绪护栏、偏好权重自学习与一键直达执行。
  */
 export function LosDispatchCard({
   signals,
   guardrail,
   adoption,
+  preference = null,
   busy,
   companion,
   onRefresh,
@@ -74,7 +77,7 @@ export function LosDispatchCard({
   const hasAiSignal = signals.some((s) => s.ai_enhanced)
   const hasEnoughAdoptionSample = Boolean(adoption && adoption.total_feedback >= 3)
   const dailyUsed = guardrail?.daily_generated ?? 0
-  const dailyLimit = guardrail?.daily_limit ?? 5
+  const dailyLimit = guardrail?.daily_limit ?? 10
   const suppressHint = formatSuppressionHint(guardrail?.suppressed_reason, dailyLimit)
 
   return (
@@ -125,6 +128,13 @@ export function LosDispatchCard({
         <div className="los-guard-banner">
           <ShieldCheck size={14} color="var(--teal)" style={{ flexShrink: 0 }} />
           <span>检测到近期有些疲惫，已自动收起高压催题提醒，只保留轻松的陪伴与热身选项。</span>
+        </div>
+      )}
+
+      {!pushDisabled && preference?.active && preference.summary && (
+        <div className="los-pref-strip" title="已根据你的近 30 天采纳/忽略反馈与番茄完成率自动调节建议优先级">
+          <Sparkles size={11} color="var(--accent)" style={{ flexShrink: 0 }} />
+          <span>偏好自学习：{preference.summary}</span>
         </div>
       )}
 

@@ -254,7 +254,7 @@ def test_los_signals_full_lifecycle_five_rules_idempotency_and_night_owl(app, cl
     d_init = r_init.get_json()["data"]
     assert d_init["items"] == []
     assert d_init["guardrail_state"]["quiet_hours_enabled"] is False
-    assert d_init["guardrail_state"]["daily_limit"] == 5
+    assert d_init["guardrail_state"]["daily_limit"] == 10
     assert d_init["guardrail_state"]["dismiss_cooldown_hours"] == 12
     assert d_init["adoption_stats"]["total_feedback"] == 0
 
@@ -269,7 +269,7 @@ def test_los_signals_full_lifecycle_five_rules_idempotency_and_night_owl(app, cl
     assert len(d1["items"]) == 5
     assert {it["target_module"] for it in d1["items"]} == {"brain", "solve", "timer", "palace", "twin"}
     assert d1["guardrail_state"]["daily_generated"] == 5
-    assert d1["guardrail_state"]["daily_remaining"] == 0
+    assert d1["guardrail_state"]["daily_remaining"] == 5
 
     # 核对各模块上下文 action_payload
     by_code = {it["rule_code"]: it for it in d1["items"]}
@@ -431,7 +431,10 @@ def test_feedback_12h_dismiss_cooldown_snooze_idempotency_and_daily_limit(app, c
         assert fb3["signal"]["status"] == "snoozed"
         assert fb3["adoption_stats"]["snoozed"] == 1
 
-        # 4. 6 小时后评估：被忽略的规则仍在 12h 冷却中不会重出；另 2 条空缺规则补位，日生成达 5/5 上限
+        assert los_engine._short_companion_name("柳木诗梦") == "诗梦"
+        assert los_engine._short_companion_name("斯卡蕾特") == "斯卡蕾特"
+
+        # 4. 6 小时后评估：被忽略的规则仍在 12h 冷却中不会重出；其余 4 条非冷却规则全数生成，日生成达 7/10
         res_6h = los_service.evaluate_signals(
             uid,
             {"use_ai": False, "max_signals": 5},
@@ -440,10 +443,30 @@ def test_feedback_12h_dismiss_cooldown_snooze_idempotency_and_daily_limit(app, c
         )
         codes_6h = {it["rule_code"] for it in res_6h["items"]}
         assert sig_dismiss["rule_code"] not in codes_6h
-        assert res_6h["guardrail_state"]["daily_generated"] == 5
-        assert res_6h["guardrail_state"]["daily_remaining"] == 0
+        assert res_6h["guardrail_state"]["daily_generated"] == 7
+        assert res_6h["guardrail_state"]["daily_remaining"] == 3
 
-        # 5. 同日第 10 小时再尝试触发第 6 条新规则（比如切换焦虑情绪）：因今日已达 5 条上限被阻断
+        # 5. 同日补足至 10/10 上限后再尝试触发新规则（切换焦虑情绪）：因今日已达 10 条上限被阻断
+        from app.modules.los.models import LosSignal
+
+        local_day = base_now.replace(tzinfo=timezone.utc).astimezone(tz_sh).date().isoformat()
+        for k in range(3):
+            db.session.add(
+                LosSignal(
+                    user_id=uid,
+                    rule_code=f"extra_rule_{k}",
+                    target_module="timer",
+                    priority=50,
+                    title=f"额外建议{k}",
+                    reason="日上限验证",
+                    action_label="去看看",
+                    action_payload={},
+                    status="dismissed",
+                    local_date=local_day,
+                    created_at=base_now + timedelta(hours=7, minutes=k),
+                    updated_at=base_now + timedelta(hours=7, minutes=k),
+                )
+            )
         tprof = db.session.execute(db.select(TwinProfile).where(TwinProfile.user_id == uid)).scalar_one()
         tprof.emotion = "anxious"
         tprof.updated_at = base_now + timedelta(hours=10)
@@ -563,3 +586,132 @@ def test_ai_enhancement_fallback_privacy_and_cross_user_isolation(app, client, m
     r_off_eval = client.post("/api/v1/los/signals/evaluate", json={}, headers=h_a).get_json()["data"]
     assert r_off_eval["items"] == []
     assert r_off_eval["guardrail_state"]["suppressed_reason"] == "push_disabled"
+
+
+def test_preference_weight_self_learning_reranks_and_adapts_focus_duration(app, client):
+    """偏好权重自学习：高频采纳/忽略反馈反向调权排序、自动学习最稳番茄时长、尊重疲惫护栏与隐私开关。"""
+    from app.modules.los.models import LosSignalFeedback
+
+    # 1. 纯引擎单测：高频采纳 palace_stale_review + 高频忽略 flashcards_due -> 排序反转
+    pref = los_engine.compute_preference_profile(
+        {
+            "palace_stale_review": {"accepted": 6, "snoozed": 0, "dismissed": 0},
+            "flashcards_due": {"accepted": 0, "snoozed": 0, "dismissed": 5},
+        },
+        [
+            {"planned_min": 20, "status": "completed", "interrupted": False},
+            {"planned_min": 20, "status": "completed", "interrupted": False},
+            {"planned_min": 20, "status": "completed", "interrupted": False},
+            {"planned_min": 45, "status": "aborted", "interrupted": True},
+        ],
+        enabled=True,
+    )
+    assert pref["active"] is True
+    assert pref["rule_weights"]["palace_stale_review"] > 10
+    assert pref["rule_weights"]["flashcards_due"] < -10
+    assert pref["preferred_focus_min"] == 20
+    assert "20 分钟番茄" in pref["summary"]
+
+    facts = {
+        "current_emotion": "calm",
+        "companion_name": "柳木诗梦",
+        "due_flashcards": 3,
+        "due_flashcards_top_subject": "英语",
+        "due_flashcards_top_count": 3,
+        "total_unmastered_wrongs": 0,
+        "top_wrong_subject": "",
+        "top_wrong_count": 0,
+        "top_wrong_new_count": 0,
+        "recent_focus_count": 3,
+        "disrupted_focus_count": 2,
+        "total_recent_interrupts": 4,
+        "latest_session_interrupts": 2,
+        "avg_planned_min": 25,
+        "recent_focus_subject": "数学",
+        "stale_palace_count": 2,
+        "stale_palace_days": 8,
+        "stale_palace_room_theme": "snow_cabin",
+        "stale_palace_room_name": "雪夜木屋",
+        "stale_palace_item_id": 1,
+        "stale_palace_item_name": "书架",
+        "has_study_activity": True,
+        "hours_since_last_chat": 2.0,
+    }
+    base_cands, _ = los_engine.evaluate_rules(facts)
+    learned_cands, _ = los_engine.evaluate_rules(facts, preferences=pref)
+    base_order = [c["rule_code"] for c in base_cands]
+    learned_order = [c["rule_code"] for c in learned_cands]
+    assert base_order.index("flashcards_due") < base_order.index("palace_stale_review")
+    assert learned_order.index("palace_stale_review") < learned_order.index("flashcards_due")
+    # 番茄时长建议自动采纳学习到的 20 分钟节奏
+    focus_cand = next(c for c in learned_cands if c["rule_code"] == "focus_interrupt_high")
+    assert focus_cand["action_payload"]["planned_min"] == 20
+
+    # 疲惫护栏永远高于偏好权重
+    crushed_cands, crushed_guard = los_engine.evaluate_rules({**facts, "current_emotion": "crushed"}, preferences=pref)
+    assert crushed_guard["emotion_guard_active"] is True
+    assert crushed_cands[0]["rule_code"] == "emotion_care_chat"
+
+    # 关闭 personalized_rec 时停用学习
+    disabled_pref = los_engine.compute_preference_profile(
+        {"palace_stale_review": {"accepted": 10, "snoozed": 0, "dismissed": 0}},
+        [{"planned_min": 20, "status": "completed", "interrupted": False}] * 5,
+        enabled=False,
+    )
+    assert disabled_pref["active"] is False and disabled_pref["rule_weights"] == {} and disabled_pref["preferred_focus_min"] is None
+
+    # 2. 端到端 HTTP 闭环：注入历史反馈与番茄记录，evaluate 返回 preference_profile 且生效
+    tok, uid = _login(client, "13900138909")
+    h = _auth(tok)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    _seed_five_module_backlog(app, uid, now_utc=now)
+    with app.app_context():
+        for i in range(5):
+            db.session.add(
+                LosSignalFeedback(
+                    user_id=uid,
+                    signal_id=100 + i,
+                    rule_code="palace_stale_review",
+                    action="accepted",
+                    note="",
+                    local_date=now.date().isoformat(),
+                    created_at=now - timedelta(days=i + 1),
+                )
+            )
+            db.session.add(
+                LosSignalFeedback(
+                    user_id=uid,
+                    signal_id=200 + i,
+                    rule_code="flashcards_due",
+                    action="dismissed",
+                    note="",
+                    local_date=now.date().isoformat(),
+                    created_at=now - timedelta(days=i + 1),
+                )
+            )
+        for i in range(4):
+            db.session.add(
+                TimerSession(
+                    user_id=uid,
+                    mode=TimerMode.POMODORO,
+                    planned_sec=1200,
+                    subject_tag="数学",
+                    status=TimerStatus.COMPLETED,
+                    start_at=now - timedelta(days=i + 2, hours=1),
+                    end_at=now - timedelta(days=i + 2),
+                    duration_sec=1200,
+                    interrupted=False,
+                    interrupt_count=0,
+                )
+            )
+        db.session.commit()
+
+    resp = client.post("/api/v1/los/signals/evaluate", json={"use_ai": False, "max_signals": 5}, headers=h)
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["preference_profile"]["active"] is True
+    assert data["preference_profile"]["preferred_focus_min"] == 20
+    assert data["preference_profile"]["rule_weights"]["palace_stale_review"] > 0
+    assert data["preference_profile"]["rule_weights"]["flashcards_due"] < 0
+    item_codes = [it["rule_code"] for it in data["items"]]
+    assert item_codes.index("palace_stale_review") < item_codes.index("flashcards_due")

@@ -37,8 +37,10 @@ import type {
   LosAdoptionStats,
   LosFeedbackAction,
   LosGuardrailState,
+  LosPreferenceProfile,
   LosSignal,
   LosSignalModule,
+  TwinAgentClientAction,
   TwinAvatarId,
   UserAccount,
 } from './types/api'
@@ -83,6 +85,7 @@ export function App() {
   const [losSignals, setLosSignals] = useState<LosSignal[]>([])
   const [losGuardrail, setLosGuardrail] = useState<LosGuardrailState | null>(null)
   const [losAdoption, setLosAdoption] = useState<LosAdoptionStats | null>(null)
+  const [losPreference, setLosPreference] = useState<LosPreferenceProfile | null>(null)
   const [losEvalBusy, setLosEvalBusy] = useState(false)
   const losEvalInFlightRef = useRef(false)
   const [losCompanion, setLosCompanion] = useState<CompanionBrief>(() => ({
@@ -142,13 +145,14 @@ export function App() {
         const compInfo = await syncLosCompanion()
         const res = await api.evaluateLosSignals({
           use_ai: options?.useAi ?? true,
-          max_signals: 3,
+          max_signals: 5,
           companion_name: compInfo.name,
           companion_style: compInfo.style,
         })
         setLosSignals(res.items || [])
         setLosGuardrail(res.guardrail_state || null)
         setLosAdoption(res.adoption_stats || null)
+        if (res.preference_profile) setLosPreference(res.preference_profile)
         if (!options?.silent) {
           if (res.guardrail_state?.push_enabled === false) {
             pushToast('智能建议已在隐私设置中暂停', 'info')
@@ -182,6 +186,7 @@ export function App() {
         const res = await api.submitLosSignalFeedback(signal.id, { action: 'accepted' })
         setLosAdoption(res.adoption_stats || null)
         setLosGuardrail(res.guardrail_state || null)
+        if (res.preference_profile) setLosPreference(res.preference_profile)
       } catch {
         // non-blocking feedback failure still honors navigation
       }
@@ -201,6 +206,7 @@ export function App() {
         const res = await api.submitLosSignalFeedback(signal.id, { action })
         setLosAdoption(res.adoption_stats || null)
         setLosGuardrail(res.guardrail_state || null)
+        if (res.preference_profile) setLosPreference(res.preference_profile)
         pushToast(
           action === 'snoozed' ? '已延后 2 小时再提醒' : '已收起，12 小时内不再重复此类建议',
           'info'
@@ -211,6 +217,31 @@ export function App() {
     },
     [pushToast]
   )
+
+  const handleExecuteAgentAction = useCallback((action: TwinAgentClientAction) => {
+    const syntheticSignal: LosSignal = {
+      id: -Date.now(),
+      rule_code: 'twin_agent_tool',
+      target_module: action.target_module,
+      priority: 100,
+      title: action.label,
+      reason: '',
+      action_label: action.label,
+      action_payload: action.payload || {},
+      status: 'accepted',
+      ai_enhanced: true,
+      local_date: new Date().toISOString().slice(0, 10),
+      cooldown_until: null,
+      expires_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }
+    setImmersive(false)
+    setNav(action.target_module)
+    requestAnimationFrame(() => {
+      emitLosDispatch(syntheticSignal)
+    })
+  }, [])
 
   useEffect(() => {
     if (!ready) return
@@ -508,6 +539,7 @@ export function App() {
             losSignals={losSignals}
             losGuardrail={losGuardrail}
             losAdoption={losAdoption}
+            losPreference={losPreference}
             losEvalBusy={losEvalBusy}
             losCompanion={losCompanion}
             onRefreshLosSignals={() => void evaluateLos({ useAi: true, silent: false })}
@@ -532,6 +564,7 @@ export function App() {
             losCompanion={losCompanion}
             onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
             onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
+            onExecuteAgentAction={handleExecuteAgentAction}
           />
         </motion.div>
         <motion.div

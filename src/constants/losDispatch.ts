@@ -40,7 +40,7 @@ export const LOS_MODULE_META: Record<
   twin: { label: 'AI 学伴', shortLabel: '陪伴', accentVar: 'var(--accent)' },
 }
 
-export function formatSuppressionHint(reason: string | null | undefined, dailyLimit = 5): string {
+export function formatSuppressionHint(reason: string | null | undefined, dailyLimit = 10): string {
   switch (reason) {
     case 'push_disabled':
       return '智能学习建议已在「设置 → 隐私与数据」中暂停'

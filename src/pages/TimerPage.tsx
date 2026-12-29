@@ -55,6 +55,7 @@ import type {
   LosAdoptionStats,
   LosFeedbackAction,
   LosGuardrailState,
+  LosPreferenceProfile,
   LosProfile,
   LosSignal,
   TimerMode,
@@ -83,6 +84,7 @@ interface TimerPageProps {
   losSignals: LosSignal[]
   losGuardrail: LosGuardrailState | null
   losAdoption: LosAdoptionStats | null
+  losPreference?: LosPreferenceProfile | null
   losEvalBusy: boolean
   losCompanion: CompanionBrief
   onRefreshLosSignals: () => void
@@ -116,6 +118,7 @@ export function TimerPage({
   losSignals,
   losGuardrail,
   losAdoption,
+  losPreference = null,
   losEvalBusy,
   losCompanion,
   onRefreshLosSignals,
@@ -597,19 +600,24 @@ export function TimerPage({
       if (Number.isFinite(plannedMin) && plannedMin >= 5 && plannedMin <= 120) {
         setPomodoroMin(Math.round(plannedMin))
       }
-      if (subj && selectableSubjects.includes(subj)) {
-        handleSelectSubject(subj)
+      if (subj) {
+        if (selectableSubjects.includes(subj)) {
+          handleSelectSubject(subj)
+        } else {
+          const added = onAddSubject(subj)
+          if (added) handleSelectSubject(added)
+        }
       }
       onToast(
         Number.isFinite(plannedMin) && plannedMin >= 5
-          ? `已为你预设 ${Math.round(plannedMin)} 分钟番茄钟，点击开始即可专注`
+          ? `已为你预设 ${Math.round(plannedMin)} 分钟${subj ? `「${subj}」` : ''}番茄钟，点击开始即可专注`
           : '已为你准备好专注圣殿，随时点击开始',
         'success'
       )
     }
     window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
     return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
-  }, [active, handleSelectSubject, onToast, selectableSubjects])
+  }, [active, handleSelectSubject, onAddSubject, onToast, selectableSubjects])
 
   // 监听悬浮小窗 / 系统托盘指令
   useEffect(() => {
@@ -1418,6 +1426,7 @@ export function TimerPage({
             signals={losSignals}
             guardrail={losGuardrail}
             adoption={losAdoption}
+            preference={losPreference}
             busy={losEvalBusy}
             companion={losCompanion}
             onRefresh={onRefreshLosSignals}

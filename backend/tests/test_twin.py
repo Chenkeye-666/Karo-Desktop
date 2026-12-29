@@ -379,7 +379,7 @@ def test_twn04_long_term_memory_extract_search_injection_privacy_cap_and_isolati
 
 def test_twn06_proactive_rules_quiet_hours_limits_cooldown_privacy_and_isolation(app, client):
     """TWN-06：push_enabled 开关、本地 07:30-22:30 夜间静默、crushed 安抚不催促、24h 同类冷却、日上限 2 条与跨时区防刷。"""
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     from zoneinfo import ZoneInfo
 
     u1 = _login_user(client, "13910000015")
@@ -416,11 +416,11 @@ def test_twn06_proactive_rules_quiet_hours_limits_cooldown_privacy_and_isolation
         for pushy in ("打卡", "刷题", "抓紧", "快学"):
             assert pushy not in msg1["content"]
 
-        # 4. 同类 24h 冷却：1 小时后再次拉取不重复生成
+        # 4. 同类 6h 冷却：1 小时后再次拉取不重复生成
         p_cool = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(hours=1))
         assert p_cool["suppressed_reason"] == "cooldown" and len(p_cool["items"]) == 1
 
-    # 5. 情绪转为 anxious → 同日触发第 2 条（encourage_anxious）；再转 happy 企图触发第 3 条 → 命中日上限 2 条
+    # 5. 情绪转为 anxious → 触发第 2 条（encourage_anxious）；再转 happy → 触发第 3 条；补足至 6/6 日上限后再触发 → 命中 daily_limit
     _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "我好焦虑总是记不住公式"}, headers=auth(t1)))
     with app.app_context():
         p2 = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(hours=2))
@@ -430,11 +430,33 @@ def test_twn06_proactive_rules_quiet_hours_limits_cooldown_privacy_and_isolation
     _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "终于搞定了这道大题，太棒了！"}, headers=auth(t1)))
     with app.app_context():
         p3 = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(hours=3))
-        assert p3["suppressed_reason"] == "daily_limit" and len(p3["items"]) == 2
+        assert p3["suppressed_reason"] is None and len(p3["items"]) == 3
+        assert p3["items"][0]["scene"] == "celebrate_happy"
+
+        # 补足当日剩余 3 条名额至日上限 6 条后，再切回 anxious 企图触发第 7 条 → 命中 daily_limit
+        local_day = t_day.replace(tzinfo=timezone.utc).astimezone(shanghai).date().isoformat()
+        for k in range(3):
+            db.session.add(
+                NotificationLog(
+                    user_id=uid1,
+                    scene=f"extra_scene_{k}",
+                    title=f"纸条{k}",
+                    content=f"测试日上限计数{k}",
+                    local_date=local_day,
+                    status="delivered",
+                    created_at=t_day + timedelta(hours=3, minutes=k + 1),
+                )
+            )
+        db.session.commit()
+
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "好紧张怕考不好怎么办"}, headers=auth(t1)))
+    with app.app_context():
+        p_cap = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(hours=4))
+        assert p_cap["suppressed_reason"] == "daily_limit" and len(p_cap["items"]) == 6
 
         # 6. 跨时区切回前一天（Pacific/Honolulu = UTC-10）企图绕过日上限 → 被滚动 24h 双重上限拦住
-        p_tz_bypass = twin_service.list_proactive(uid1, client_tz=honolulu, now_utc=t_day + timedelta(hours=3))
-        assert p_tz_bypass["suppressed_reason"] == "daily_limit" and len(p_tz_bypass["items"]) == 2
+        p_tz_bypass = twin_service.list_proactive(uid1, client_tz=honolulu, now_utc=t_day + timedelta(hours=4))
+        assert p_tz_bypass["suppressed_reason"] == "daily_limit" and len(p_tz_bypass["items"]) == 6
 
         # 7. 跨用户隔离：u2 看不到 u1 的主动消息；u2 新用户触发 welcome，平静刚聊完返回 no_trigger，24h 未聊触发 check_in
         assert db.session.query(NotificationLog).filter_by(user_id=uid2).count() == 0
@@ -787,6 +809,346 @@ def test_reset_mood_and_clear_companion_messages(client):
     # 非法入参 422
     assert client.post("/api/v1/twin/mood/reset", json={"emotion": "angry"}, headers=auth(tok)).status_code == 422
     assert client.delete("/api/v1/twin/messages?avatar_id=bad_id", headers=auth(tok)).status_code == 422
+
+
+def test_twn06_hybrid_ai_proactive_note_context_guardrails_and_fallback(app, client, monkeypatch):
+    """TWN-06 混合机制：规则决定何时写，配 Key 时结合专注/错题/记忆由 AI 亲笔生成；无 Key/违禁词/关闭个性化/异常无缝兜底模板。"""
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.common import ai_client
+    from app.modules.solve.models import WrongQuestion
+    from app.modules.timer.models import TimerSession, TimerStatus
+
+    shanghai = ZoneInfo("Asia/Shanghai")
+    t_day = datetime(2026, 12, 23, 2, 0, 0)  # 上海 10:00
+
+    # 1. 有 API Key + 有专注记录、错题、长期记忆 → AI 拿到真实上下文并亲笔落库（ai_generated=True）
+    u1 = _login_user(client, "13910000021")
+    tok1, uid1 = u1["access_token"], u1["user"]["id"]
+    with app.app_context():
+        db.session.add(
+            TimerSession(
+                user_id=uid1,
+                subject_tag="高等数学",
+                planned_sec=1800,
+                duration_sec=1800,
+                status=TimerStatus.COMPLETED,
+                start_at=t_day - timedelta(minutes=45),
+                end_at=t_day - timedelta(minutes=15),
+                created_at=t_day - timedelta(minutes=45),
+            )
+        )
+        db.session.add(
+            WrongQuestion(
+                user_id=uid1,
+                session_id=1,
+                question_text="证明中值定理应用题",
+                subject_tag="高等数学",
+                answer="略",
+                knowledge_tags=["拉格朗日中值定理"],
+                wrong_reason="构造辅助函数卡壳",
+                review_status="new",
+                created_at=t_day - timedelta(hours=2),
+            )
+        )
+        db.session.add(
+            TwinMemory(
+                user_id=uid1,
+                memory_type="habit",
+                content="晚上学高数前喜欢先泡一杯热乌龙茶",
+                content_hash="hash_oolong_test_1",
+                created_at=t_day - timedelta(hours=3),
+                updated_at=t_day - timedelta(hours=3),
+            )
+        )
+        db.session.commit()
+
+    captured_prompts: list[list[dict]] = []
+
+    def fake_complete_ok(messages, **kwargs):
+        captured_prompts.append(messages)
+        return '{"title":"小雪海豹留话","content":"小陈，刚看你高数专注了30分钟呢……那道中值定理先放一放，泡杯热乌龙茶歇会儿再慢慢拆哦。"}'
+
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-test-proactive-hybrid")
+    monkeypatch.setattr(ai_client, "complete_chat", fake_complete_ok)
+
+    with app.app_context():
+        res_ai = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day, call_name="小陈")
+        assert res_ai["suppressed_reason"] is None
+        assert len(res_ai["items"]) == 1
+        note = res_ai["items"][0]
+        assert note["scene"] == "welcome"
+        assert note["status"] == "delivered"
+        assert note["ai_generated"] is True
+        assert note["author_avatar_id"] == "a1"
+        assert "热乌龙茶" in note["content"]
+        # 验证真实专注/错题/长期记忆与称呼确实注入到了 AI 提示词
+        assert len(captured_prompts) == 1
+        joined = "\n".join(m["content"] for m in captured_prompts[0])
+        assert "高等数学" in joined and "拉格朗日中值定理" in joined and "热乌龙茶" in joined and "小陈" in joined
+
+        # 冷却期内再次拉取绝对不重复调用 AI
+        res_cool = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(minutes=20))
+        assert res_cool["suppressed_reason"] == "cooldown"
+        assert len(captured_prompts) == 1
+
+    # 2. care_crushed 场景下若 AI 违规夹带催促词（如「抓紧刷题」）→ 严格拦截并无缝降级到温和模板
+    with app.app_context():
+        prof = db.session.query(TwinProfile).filter_by(user_id=uid1).one()
+        prof.emotion = "crushed"
+        db.session.commit()
+
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda messages, **kwargs: '{"title":"打起精神","content":"别难过了，抓紧刷题把高数欠账补回来！"}',
+    )
+    with app.app_context():
+        res_crushed = twin_service.list_proactive(uid1, client_tz=shanghai, now_utc=t_day + timedelta(hours=1))
+        assert res_crushed["suppressed_reason"] is None
+        latest = res_crushed["items"][0]
+        assert latest["scene"] == "care_crushed"
+        assert latest["ai_generated"] is False
+        assert latest["author_avatar_id"] is None
+        for bad in twin_service.PROACTIVE_CRUSHED_FORBIDDEN:
+            assert bad not in latest["content"]
+
+    # 3. 关闭 personalized_rec 隐私开关 → 不调用 AI，直接走安全预置模板
+    u2 = _login_user(client, "13910000022")
+    tok2, uid2 = u2["access_token"], u2["user"]["id"]
+    assert client.put("/api/v1/account/privacy", json={"personalized_rec": False}, headers=auth(tok2)).status_code == 200
+    ai_calls_u2 = []
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda messages, **kwargs: (ai_calls_u2.append(1), '{"title":"不应出现","content":"不应调用AI生成个性化纸条"}')[1],
+    )
+    with app.app_context():
+        res_priv = twin_service.list_proactive(uid2, client_tz=shanghai, now_utc=t_day)
+        assert res_priv["suppressed_reason"] is None
+        assert res_priv["items"][0]["ai_generated"] is False
+        assert ai_calls_u2 == []
+
+    # 4. 超长自定义 OC ID（oc_...）与未配 Key / 上游异常场景：编码严格 <= 16 字节且异常降级不抛 500
+    assert len(twin_service.encode_proactive_ai_status("oc_m5z1abcde1234567")) <= 16
+    assert twin_service.parse_ai_proactive_note("not json at all", scene="welcome") is None
+    assert twin_service.parse_ai_proactive_note('{"title":"OK","content":"作为AI语言模型我来回复你"}', scene="welcome") is None
+
+
+def test_twin_multistep_agent_tool_calling_end_to_end_and_guardrails(app, client, monkeypatch):
+    """对话内自主多步调工具（ReAct）：查错题 → 批量制闪卡 + 写笔记 → 放入雪屋书架 + 预设番茄钟，且跨用户严格隔离与降级无损。"""
+    import json
+    from app.common import ai_client
+    from app.modules.brain.models import BrainFlashcard, BrainNote
+    from app.modules.palace.models import PalaceItem, PalaceShelfBook
+    from app.modules.solve.models import WrongQuestion
+    from app.modules.twin import agent_tools
+
+    u1 = _login_user(client, "13910000031")
+    u2 = _login_user(client, "13910000032")
+    tok1, uid1 = u1["access_token"], u1["user"]["id"]
+    uid2 = u2["user"]["id"]
+
+    with app.app_context():
+        db.session.add(
+            WrongQuestion(
+                user_id=uid1,
+                session_id=1,
+                question_text="设 f(x) 在 [a,b] 连续，求证拉格朗日中值定理变形题",
+                subject_tag="高等数学",
+                answer="构造辅助函数 g(x)",
+                knowledge_tags=["拉格朗日中值定理"],
+                wrong_reason="漏构造辅助函数",
+                review_status="new",
+            )
+        )
+        # u2 的私有错题与私有笔记：严禁被 u1 的 Agent 工具读到或越权入柜
+        db.session.add(
+            WrongQuestion(
+                user_id=uid2,
+                session_id=2,
+                question_text="u2 机密错题绝不可泄露",
+                subject_tag="高等数学",
+                answer="secret",
+                knowledge_tags=["机密"],
+                wrong_reason="secret",
+                review_status="new",
+            )
+        )
+        u2_note = BrainNote(user_id=uid2, title="u2机密笔记", content_md="secret", tags=["机密"])
+        db.session.add(u2_note)
+        db.session.commit()
+        u2_note_id = u2_note.id
+
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-test-agent-tools")
+
+    round_counter = {"n": 0}
+    created_note_holder = {"id": None}
+
+    def fake_stream_chat_step(messages, *, tools=None, **kwargs):
+        round_counter["n"] += 1
+        step = round_counter["n"]
+        if step == 1:
+            assert tools and len(tools) == 7
+            yield {
+                "type": "tool_calls",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "list_recent_wrongs", "arguments": '{"subject_tag":"高数","limit":5}'},
+                    }
+                ],
+            }
+        elif step == 2:
+            # 验证上一轮工具输出只包含 u1 的错题，不包含 u2 机密错题
+            last_tool_msg = messages[-1]
+            assert last_tool_msg["role"] == "tool"
+            assert "拉格朗日中值定理" in last_tool_msg["content"]
+            assert "u2 机密错题" not in last_tool_msg["content"]
+            yield {
+                "type": "tool_calls",
+                "tool_calls": [
+                    {
+                        "id": "call_2",
+                        "type": "function",
+                        "function": {
+                            "name": "create_flashcards",
+                            "arguments": json.dumps(
+                                {
+                                    "cards": [
+                                        {
+                                            "front": "拉格朗日中值定理变形题核心破题口？",
+                                            "back": "构造辅助函数 g(x) 后对区间应用罗尔定理",
+                                            "subject_tag": "高等数学",
+                                        },
+                                        {
+                                            "front": "应用罗尔定理需核对哪三个条件？",
+                                            "back": "闭区间连续、开区间可导、两端点函数值相等",
+                                            "subject_tag": "高等数学",
+                                        },
+                                    ]
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                    },
+                    {
+                        "id": "call_3",
+                        "type": "function",
+                        "function": {
+                            "name": "create_study_note",
+                            "arguments": json.dumps(
+                                {
+                                    "title": "高数中值定理错题复盘",
+                                    "content_md": "## 辅助函数构造思路\n先移项使等式右侧为 0，再积分反推辅助函数。",
+                                    "tags": ["高等数学", "拉格朗日中值定理"],
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                    },
+                ],
+            }
+        elif step == 3:
+            # 读取第 2 轮创建的 note_id，自主串联第 3 轮：收入雪屋书架 + 预设 20 分钟番茄
+            note_res = json.loads(messages[-1]["content"])
+            note_id = note_res["data"]["note_id"]
+            created_note_holder["id"] = note_id
+            yield {
+                "type": "tool_calls",
+                "tool_calls": [
+                    {
+                        "id": "call_4",
+                        "type": "function",
+                        "function": {
+                            "name": "shelve_to_palace",
+                            "arguments": json.dumps(
+                                {"link_type": "note", "link_id": note_id, "room_theme": "雪屋"},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    },
+                    {
+                        "id": "call_5",
+                        "type": "function",
+                        "function": {
+                            "name": "start_focus_timer",
+                            "arguments": json.dumps(
+                                {"planned_min": 20, "subject_tag": "高等数学", "auto_start": False},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    },
+                ],
+            }
+        else:
+            yield {"type": "delta", "text": "已经帮你把高数错题做成 2 张闪卡、"}
+            yield {"type": "delta", "text": "写好复盘笔记放进雪屋书架，并预设好 20 分钟番茄钟啦！"}
+
+    monkeypatch.setattr(ai_client, "stream_chat_step", fake_stream_chat_step)
+
+    resp = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "帮我查一下高数错题，做成2张闪卡写篇笔记放进雪屋，再开个20分钟番茄"},
+        headers={**auth(tok1), "Accept": "application/x-ndjson"},
+    )
+    assert resp.status_code == 200
+    events = _parse_ndjson(resp)
+    tool_calls_ev = [e for e in events if e.get("type") == "tool_call"]
+    tool_results_ev = [e for e in events if e.get("type") == "tool_result"]
+    done_ev = [e for e in events if e.get("type") == "done"]
+    assert len(tool_calls_ev) == 5
+    assert len(tool_results_ev) == 5
+    assert all(e["ok"] is True for e in tool_results_ev)
+    assert len(done_ev) == 1
+    done_data = done_ev[0]["data"]
+    assert len(done_data["tool_runs"]) == 5
+    assert any(a["target_module"] == "palace" and a["payload"]["room_theme"] == "snow_cabin" for a in done_data["client_actions"])
+    assert any(a["target_module"] == "timer" and a["payload"]["planned_min"] == 20 for a in done_data["client_actions"])
+
+    # 验证数据库真实落库：2 张闪卡 + 1 篇笔记 + 雪屋自动摆书架放进该书
+    with app.app_context():
+        from app.modules.palace.models import PalaceRoom
+
+        assert db.session.query(BrainFlashcard).filter_by(user_id=uid1).count() == 2
+        assert db.session.query(BrainNote).filter_by(user_id=uid1, id=created_note_holder["id"]).count() == 1
+        snow_room = db.session.query(PalaceRoom).filter_by(user_id=uid1, theme="snow_cabin").one()
+        snow_shelf = db.session.query(PalaceItem).filter_by(user_id=uid1, room_id=snow_room.id, item_type="bookshelf").one()
+        assert (
+            db.session.query(PalaceShelfBook)
+            .filter_by(user_id=uid1, item_id=snow_shelf.id, link_type="note", link_id=created_note_holder["id"])
+            .count()
+            == 1
+        )
+
+        # 越权工具调用保护：u1 试图把 u2 的笔记放进自己宫殿 -> 安全拒绝 ok=False
+        cross_res = agent_tools.execute_agent_tool(
+            uid1,
+            "shelve_to_palace",
+            {"link_type": "note", "link_id": u2_note_id},
+        )
+        assert cross_res["ok"] is False
+        # 未知工具与畸形参数 -> 安全拒绝不抛异常
+        assert agent_tools.execute_agent_tool(uid1, "drop_database", "{bad")["ok"] is False
+
+    # 2. 不支持 Function Calling 的上游模型（HTTP 400）自动静默降级纯文本流，绝不报错
+    def fake_unsupported_then_plain(messages, *, tools=None, **kwargs):
+        if tools:
+            raise ai_client.ToolCallingUnsupportedError()
+        yield {"type": "delta", "text": "已自动切换普通模式回复你啦！"}
+
+    monkeypatch.setattr(ai_client, "stream_chat_step", fake_unsupported_then_plain)
+    r_deg = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "普通聊聊今天计划"},
+        headers={**auth(tok1), "Accept": "application/x-ndjson"},
+    )
+    assert r_deg.status_code == 200
+    e_deg = _parse_ndjson(r_deg)
+    assert any(e.get("type") == "done" and "普通模式" in e["data"]["message"]["content"] for e in e_deg)
+
 
 
 

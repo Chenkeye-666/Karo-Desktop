@@ -32,12 +32,14 @@ import type {
   TimerSession,
   TimerStats,
   TwinAvatarId,
+  TwinAgentClientAction,
   TwinMemoryItem,
   TwinMessage,
   TwinMood,
   TwinProactiveItem,
   TwinProfile,
   TwinQuickScene,
+  TwinToolRunItem,
   CustomPersonaPayload,
   UserAccount,
   UserProfile,
@@ -82,6 +84,15 @@ function getClientTimezone(): string {
 
 export interface StreamHandlers<TDone = unknown> {
   onDelta: (text: string) => void
+  onToolCall?: (ev: { call_id: string; name: string; label: string; args?: Record<string, unknown> }) => void
+  onToolResult?: (ev: {
+    call_id: string
+    name: string
+    label: string
+    ok: boolean
+    summary: string
+    client_action?: TwinAgentClientAction
+  }) => void
   onDone?: (data: TDone) => void
   signal?: AbortSignal
 }
@@ -336,6 +347,22 @@ class KaroApiClient {
         }
         if (obj.type === 'delta' && typeof obj.text === 'string') {
           handlers.onDelta(obj.text)
+        } else if (obj.type === 'tool_call') {
+          handlers.onToolCall?.({
+            call_id: String(obj.call_id || ''),
+            name: String(obj.name || ''),
+            label: String(obj.label || obj.name || '执行工具'),
+            args: obj.args && typeof obj.args === 'object' ? obj.args : undefined,
+          })
+        } else if (obj.type === 'tool_result') {
+          handlers.onToolResult?.({
+            call_id: String(obj.call_id || ''),
+            name: String(obj.name || ''),
+            label: String(obj.label || obj.name || '执行工具'),
+            ok: Boolean(obj.ok),
+            summary: String(obj.summary || ''),
+            client_action: obj.client_action || undefined,
+          })
         } else if (obj.type === 'done') {
           gotDone = true
           donePayload = obj.data as TDone
@@ -497,7 +524,12 @@ class KaroApiClient {
   }
   sendTwinMessageStream(
     content: string,
-    handlers: StreamHandlers<{ user_message: TwinMessage; message: TwinMessage }>,
+    handlers: StreamHandlers<{
+      user_message: TwinMessage
+      message: TwinMessage
+      tool_runs?: TwinToolRunItem[]
+      client_actions?: TwinAgentClientAction[]
+    }>,
     options?: {
       avatar_id?: TwinAvatarId
       user_call_name?: string
@@ -505,7 +537,12 @@ class KaroApiClient {
       custom_persona?: CustomPersonaPayload
     }
   ) {
-    return this.streamNdjson<{ user_message: TwinMessage; message: TwinMessage }>(
+    return this.streamNdjson<{
+      user_message: TwinMessage
+      message: TwinMessage
+      tool_runs?: TwinToolRunItem[]
+      client_actions?: TwinAgentClientAction[]
+    }>(
       '/twin/messages',
       {
         content,
@@ -522,12 +559,22 @@ class KaroApiClient {
       body: { event_type: eventType, ...(avatarId ? { avatar_id: avatarId } : {}) },
     })
   }
-  getTwinProactive() {
+  getTwinProactive(options?: {
+    call_name?: string
+    companion_name?: string
+    companion_style?: string
+  }) {
     return this.requestRaw<{
       items: TwinProactiveItem[]
       push_enabled: boolean
       suppressed_reason: string | null
-    }>('GET', '/twin/proactive')
+    }>('GET', '/twin/proactive', {
+      query: {
+        call_name: options?.call_name,
+        companion_name: options?.companion_name,
+        companion_style: options?.companion_style,
+      },
+    })
   }
   searchTwinMemories(query: string, topK = 5) {
     return this.requestRaw<{ items: TwinMemoryItem[]; personalized_enabled: boolean }>(

@@ -3180,6 +3180,102 @@ input[type='range'] {
   animation: starmap-ring-pulse 2.4s ease-in-out infinite;
 }
 
+.twin-proactive-note {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.twin-proactive-note:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--border-strong);
+}
+
+/* LOS Preference Self-Learning Strip & Twin Multi-Step Agent Tool Trace */
+.los-pref-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  margin-bottom: 9px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border: 1px dashed var(--border-strong);
+}
+
+.twin-tool-trace {
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.twin-tool-trace.is-live {
+  border-style: dashed;
+}
+
+.twin-tool-trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.twin-tool-trace-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.twin-tool-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.8px;
+  line-height: 1.45;
+  flex-wrap: wrap;
+}
+
+.twin-tool-step-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.twin-tool-step-summary {
+  color: var(--text-secondary);
+}
+
+.twin-tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.twin-tool-action-btn {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
 /* White-BG Smart Keying & Swappable Backdrop */
 .companion-backdrop-layer {
   position: absolute;

@@ -529,7 +529,7 @@ const LEGACY_AVATAR_NAMES = [
 ]
 
 export function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveItem[] {
-  const seenScenes = new Set<string>()
+  const seenTemplateScenes = new Set<string>()
   const seenContent = new Set<string>()
   const result: TwinProactiveItem[] = []
   for (const item of items) {
@@ -537,11 +537,13 @@ export function filterCleanProactive(items: TwinProactiveItem[]): TwinProactiveI
     if (LEGACY_AVATAR_NAMES.some((old) => combined.includes(old))) continue
     const sceneKey = (item.scene || '').trim()
     const contentKey = `${item.title}|${item.content}`
-    if ((sceneKey && seenScenes.has(sceneKey)) || seenContent.has(contentKey)) continue
-    if (sceneKey) seenScenes.add(sceneKey)
+    if (seenContent.has(contentKey)) continue
+    // 预置模板纸条按场景去重；AI 亲笔纸条每张内容独一无二，允许保留同场景不同日期/近况的历史亲笔纸条
+    if (!item.ai_generated && sceneKey && seenTemplateScenes.has(sceneKey)) continue
+    if (!item.ai_generated && sceneKey) seenTemplateScenes.add(sceneKey)
     seenContent.add(contentKey)
     result.push(item)
-    if (result.length >= 2) break
+    if (result.length >= 5) break
   }
   return result
 }
@@ -640,13 +642,31 @@ const PROACTIVE_SCENE_VOICE: Record<
   },
 }
 
-/** 按当前学伴人设与专属称呼实时渲染小纸条，避免切换角色时文案串台 */
+/** 按当前学伴人设与专属称呼实时渲染小纸条：AI 亲笔纸条且作者匹配时原样保留，切换角色或模板兜底时按当前人设渲染防串台 */
 export function resolveProactiveNote(
   char: CompanionCharacter,
   callName: string,
   item: TwinProactiveItem
-): { id: number; title: string; content: string; scene: string } {
+): { id: number; title: string; content: string; scene: string; aiGenerated: boolean } {
   const safeCall = callName.trim() || char.defaultCallName
+  const cleanTitle = (item.title || '').trim()
+  const cleanContent = (item.content || '').trim()
+  const authorId = (item.author_avatar_id || '').trim()
+  const authorMatches =
+    !authorId ||
+    authorId === char.id ||
+    (isCustomAvatarId(char.id) && char.id.startsWith(authorId))
+
+  if (item.ai_generated && authorMatches && cleanTitle && cleanContent) {
+    return {
+      id: item.id,
+      scene: item.scene,
+      title: cleanTitle,
+      content: cleanContent,
+      aiGenerated: true,
+    }
+  }
+
   if (isCustomAvatarId(char.id)) {
     const customMap: Record<string, { title: string; content: string }> = {
       welcome: {
@@ -672,9 +692,9 @@ export function resolveProactiveNote(
     }
     const matched = customMap[item.scene]
     if (matched) {
-      return { id: item.id, scene: item.scene, title: matched.title, content: matched.content }
+      return { id: item.id, scene: item.scene, title: matched.title, content: matched.content, aiGenerated: false }
     }
-    return { id: item.id, scene: item.scene, title: item.title, content: item.content }
+    return { id: item.id, scene: item.scene, title: item.title, content: item.content, aiGenerated: false }
   }
 
   const presetNotes = PROACTIVE_SCENE_VOICE[char.id as TwinPresetAvatarId]
@@ -685,7 +705,8 @@ export function resolveProactiveNote(
       scene: item.scene,
       title: matched.title,
       content: matched.content(safeCall),
+      aiGenerated: false,
     }
   }
-  return { id: item.id, scene: item.scene, title: item.title, content: item.content }
+  return { id: item.id, scene: item.scene, title: item.title, content: item.content, aiGenerated: false }
 }
