@@ -2,6 +2,18 @@ import bookshelfEmptyImg from '../assets/palace/sprites/bookshelf-empty.webp'
 import bookshelfFullImg from '../assets/palace/sprites/bookshelf-full.webp'
 import bookshelfHalfImg from '../assets/palace/sprites/bookshelf-half.webp'
 import boxImg from '../assets/palace/sprites/box.webp'
+import cupheadBookshelfEmptyImg from '../assets/palace/sprites/cuphead/bookshelf-empty.webp'
+import cupheadBookshelfFullImg from '../assets/palace/sprites/cuphead/bookshelf-full.webp'
+import cupheadBookshelfHalfImg from '../assets/palace/sprites/cuphead/bookshelf-half.webp'
+import cupheadBoxImg from '../assets/palace/sprites/cuphead/box.webp'
+import cupheadDeskImg from '../assets/palace/sprites/cuphead/desk.webp'
+import cupheadFrameEaselImg from '../assets/palace/sprites/cuphead/frame-easel.webp'
+import cupheadLampImg from '../assets/palace/sprites/cuphead/lamp.webp'
+import cupheadPlantImg from '../assets/palace/sprites/cuphead/plant.webp'
+import cupheadRewardGramophoneImg from '../assets/palace/sprites/cuphead/reward-gramophone.webp'
+import cupheadRewardOrreryImg from '../assets/palace/sprites/cuphead/reward-orrery.webp'
+import cupheadRewardSealImg from '../assets/palace/sprites/cuphead/reward-seal.webp'
+import cupheadRewardTrophyImg from '../assets/palace/sprites/cuphead/reward-trophy.webp'
 import deskImg from '../assets/palace/sprites/desk.webp'
 import frameEaselImg from '../assets/palace/sprites/frame-easel.webp'
 import lampImg from '../assets/palace/sprites/lamp.webp'
@@ -10,6 +22,11 @@ import rewardGramophoneImg from '../assets/palace/sprites/reward-gramophone.webp
 import rewardOrreryImg from '../assets/palace/sprites/reward-orrery.webp'
 import rewardSealImg from '../assets/palace/sprites/reward-seal.webp'
 import rewardTrophyImg from '../assets/palace/sprites/reward-trophy.webp'
+import {
+  getBaseRewardSkin,
+  getFurnitureSkinPack,
+  isLampLit,
+} from '../constants/palaceSkins'
 import type { PalaceItem } from '../types/api'
 import { detectWallPlacement, isoToScreen } from '../utils/palaceIso'
 
@@ -40,15 +57,18 @@ export function PalaceFurnitureSprite({
   const { x, y } = isoToScreen(item.grid_x, item.grid_y)
   const wallSide = detectWallPlacement(item.grid_x, item.grid_y)
   const books = item.books || []
-  const isLitLamp = item.item_type === 'lamp' && item.skin_id !== 'off'
+  const skinPack = getFurnitureSkinPack(item.skin_id)
+  const isCuphead = skinPack === 'cuphead'
+  const baseReward = getBaseRewardSkin(item.skin_id)
+  const isLitLamp = isLampLit(item)
 
   const renderRewardSculpture = () => {
-    if (item.skin_id === 'reward_seal') {
+    if (baseReward === 'reward_seal') {
       return (
         <g>
           <ellipse cx="0" cy="6" rx="22" ry="10.5" fill="rgba(0,0,0,0.34)" />
           <image
-            href={rewardSealImg}
+            href={isCuphead ? cupheadRewardSealImg : rewardSealImg}
             x="-26"
             y="-33"
             width="52"
@@ -59,13 +79,13 @@ export function PalaceFurnitureSprite({
       )
     }
 
-    if (item.skin_id === 'reward_orrery') {
+    if (baseReward === 'reward_orrery') {
       return (
         <g>
           <ellipse cx="0" cy="6" rx="19" ry="9.5" fill="rgba(0,0,0,0.36)" />
           <circle cx="0" cy="-36" r="34" fill="url(#lamp-warm-glow)" opacity="0.48" pointerEvents="none" />
           <image
-            href={rewardOrreryImg}
+            href={isCuphead ? cupheadRewardOrreryImg : rewardOrreryImg}
             x="-23"
             y="-60"
             width="46"
@@ -76,13 +96,13 @@ export function PalaceFurnitureSprite({
       )
     }
 
-    if (item.skin_id === 'reward_gramophone') {
+    if (baseReward === 'reward_gramophone') {
       const flip = wallSide === 'right-wall' ? -1 : 1
       return (
         <g transform={`scale(${flip}, 1)`}>
           <ellipse cx="0" cy="6" rx="20" ry="10" fill="rgba(0,0,0,0.36)" />
           <image
-            href={rewardGramophoneImg}
+            href={isCuphead ? cupheadRewardGramophoneImg : rewardGramophoneImg}
             x="-22.5"
             y="-57"
             width="45"
@@ -93,12 +113,12 @@ export function PalaceFurnitureSprite({
       )
     }
 
-    if (item.skin_id === 'reward_trophy') {
+    if (baseReward === 'reward_trophy') {
       return (
         <g>
           <ellipse cx="0" cy="6" rx="18" ry="9" fill="rgba(0,0,0,0.35)" />
           <image
-            href={rewardTrophyImg}
+            href={isCuphead ? cupheadRewardTrophyImg : rewardTrophyImg}
             x="-21"
             y="-50"
             width="42"
@@ -119,9 +139,14 @@ export function PalaceFurnitureSprite({
       case 'bookshelf': {
         // 贴图正面向右下（贴左墙），贴右墙时镜像翻转朝左下
         const flip = wallSide === 'right-wall' ? -1 : 1
-        // 3 态手绘书架：0 本空柜 / 1~5 本半满 / 6~12 本满载，100% 零穿模
-        const shelfSrc =
-          books.length === 0
+        // 3 态手绘书架（两套皮肤均完整具备 0 本空柜 / 1~5 本半满 / 6~12 本满载，100% 零穿模）
+        const shelfSrc = isCuphead
+          ? books.length === 0
+            ? cupheadBookshelfEmptyImg
+            : books.length <= 5
+              ? cupheadBookshelfHalfImg
+              : cupheadBookshelfFullImg
+          : books.length === 0
             ? bookshelfEmptyImg
             : books.length <= 5
               ? bookshelfHalfImg
@@ -132,9 +157,9 @@ export function PalaceFurnitureSprite({
             <polygon points="0,15 30,0 2,-14 -28,1" fill="rgba(0,0,0,0.34)" />
             <image
               href={shelfSrc}
-              x="-32"
+              x={isCuphead ? '-36.52' : '-32'}
               y="-95"
-              width="64"
+              width={isCuphead ? '73.05' : '64'}
               height="110"
               preserveAspectRatio="xMidYMid meet"
             />
@@ -170,7 +195,7 @@ export function PalaceFurnitureSprite({
             )}
             <ellipse cx="0" cy="5.5" rx="15" ry="7.5" fill="rgba(0,0,0,0.36)" pointerEvents="none" />
             <image
-              href={lampImg}
+              href={isCuphead ? cupheadLampImg : lampImg}
               x="-16"
               y="-79"
               width="32"
@@ -187,18 +212,19 @@ export function PalaceFurnitureSprite({
       }
 
       case 'desk': {
-        // 书桌贴图抽屉与正面朝左下（天然贴右墙），贴左墙时水平翻转朝右下
+        // 书桌贴图原为 30° 轴测（斜率 0.56），按 0.878 纵向微校精确对齐 2:1 地板网格（斜率 0.500），
+        // 四条桌腿保持严格垂直；单格宽度精确对齐 34px 步长，多张书桌连排摆放成一条笔直长桌零错位
         const flip = wallSide === 'left-wall' ? -1 : 1
         return (
           <g transform={`scale(${flip}, 1)`}>
-            <polygon points="0,17 34,0 0,-17 -34,0" fill="rgba(0,0,0,0.32)" />
+            <polygon points="-23.3,-3.2 -7.2,-11.5 23.3,3.2 7.2,11.4" fill="rgba(0,0,0,0.32)" pointerEvents="none" />
             <image
-              href={deskImg}
-              x="-37"
-              y="-60"
-              width="74"
-              height="77"
-              preserveAspectRatio="xMidYMid meet"
+              href={isCuphead ? cupheadDeskImg : deskImg}
+              x="-26.9"
+              y="-37.2"
+              width="53.33"
+              height="49"
+              preserveAspectRatio="none"
             />
           </g>
         )
@@ -210,7 +236,7 @@ export function PalaceFurnitureSprite({
           <g transform={`scale(${flip}, 1)`}>
             <ellipse cx="0" cy="7" rx="24" ry="12" fill="rgba(0,0,0,0.35)" />
             <image
-              href={boxImg}
+              href={isCuphead ? cupheadBoxImg : boxImg}
               x="-28"
               y="-42"
               width="56"
@@ -251,7 +277,7 @@ export function PalaceFurnitureSprite({
           <g>
             <ellipse cx="0" cy="7" rx="18" ry="9" fill="rgba(0,0,0,0.34)" />
             <image
-              href={frameEaselImg}
+              href={isCuphead ? cupheadFrameEaselImg : frameEaselImg}
               x="-22"
               y="-70"
               width="44"
@@ -269,7 +295,7 @@ export function PalaceFurnitureSprite({
             <ellipse cx="0" cy="6.5" rx="17" ry="8.5" fill="rgba(0,0,0,0.34)" />
             <g className="palace-plant-sway">
               <image
-                href={plantImg}
+                href={isCuphead ? cupheadPlantImg : plantImg}
                 x="-24"
                 y="-65"
                 width="48"
@@ -284,20 +310,20 @@ export function PalaceFurnitureSprite({
   }
 
   const labelY =
-    item.skin_id === 'reward_seal'
+    baseReward === 'reward_seal'
       ? -38
-      : item.skin_id === 'reward_orrery'
+      : baseReward === 'reward_orrery'
         ? -66
-        : item.skin_id === 'reward_gramophone'
+        : baseReward === 'reward_gramophone'
           ? -63
-          : item.skin_id === 'reward_trophy'
+          : baseReward === 'reward_trophy'
             ? -56
             : item.item_type === 'bookshelf'
               ? -102
               : item.item_type === 'lamp'
                 ? -86
                 : item.item_type === 'desk'
-                  ? -66
+                  ? -46
                   : item.item_type === 'box'
                     ? -48
                     : item.item_type === 'frame'

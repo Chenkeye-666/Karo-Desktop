@@ -23,6 +23,14 @@ from app.modules.palace.models import (
 from app.modules.solve import service as solve_service
 
 
+def _base_reward_skin(skin_id: str | None) -> str | None:
+    """提取成就摆件基础皮肤名（兼容 reward_orrery 与 reward_orrery:cuphead 变体）。"""
+    if not skin_id:
+        return None
+    base = skin_id.split(":", 1)[0]
+    return base if base in REWARD_SKINS else None
+
+
 def _ensure_initial_room(user_id):
     """确保用户至少有一间活跃房间：若尚无任何房间，则创建默认 library 房 + 2 件迎新物品。"""
     room = repository.get_room_by_user(user_id)
@@ -208,8 +216,9 @@ def create_item(user_id, payload):
         if room is None:
             raise ApiError("NOT_FOUND", "房间不存在", 404)
 
-        if skin_id in REWARD_SKINS:
-            existing_reward = repository.find_item_by_skin(user_id, skin_id)
+        base_reward = _base_reward_skin(skin_id)
+        if base_reward is not None:
+            existing_reward = repository.find_item_by_skin(user_id, base_reward)
             if existing_reward is not None:
                 existing_room = repository.get_room_by_id(user_id, existing_reward.room_id)
                 room_label = existing_room.display_name if existing_room else "其他房间"
@@ -311,7 +320,18 @@ def update_item(user_id, item_id, payload):
     if payload.get("name") is not None:
         item.name = payload["name"]
     if payload.get("skin_id") is not None:
-        item.skin_id = payload["skin_id"]
+        next_skin = payload["skin_id"]
+        old_reward = _base_reward_skin(item.skin_id)
+        new_reward = _base_reward_skin(next_skin)
+        if old_reward is not None and new_reward != old_reward:
+            db.session.rollback()
+            raise ApiError("PALACE_REWARD_LOCKED", "成就摆件仅支持切换同款外观皮肤，不可篡改摆件身份", 409)
+        if old_reward is None and new_reward is not None:
+            existing_reward = repository.find_item_by_skin(user_id, new_reward)
+            if existing_reward is not None and existing_reward.id != item.id:
+                db.session.rollback()
+                raise ApiError("PALACE_REWARD_LOCKED", "该成就摆件已在宫殿中摆放（全宫殿限摆一件）", 409)
+        item.skin_id = next_skin
 
     try:
         db.session.commit()
@@ -594,9 +614,10 @@ def rewards(user_id):
 
     placed_by_skin: dict[str, tuple[int, str, str]] = {}
     for it in items:
-        if it.skin_id and it.skin_id not in placed_by_skin:
+        base_reward = _base_reward_skin(it.skin_id)
+        if base_reward and base_reward not in placed_by_skin:
             rm = room_map.get(it.room_id)
-            placed_by_skin[it.skin_id] = (
+            placed_by_skin[base_reward] = (
                 it.id,
                 rm.theme if rm else DEFAULT_THEME,
                 rm.display_name if rm else ROOM_DEFAULT_NAMES[DEFAULT_THEME],

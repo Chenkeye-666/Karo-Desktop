@@ -742,3 +742,54 @@ def test_sqlite_legacy_single_room_migration(tmp_path):
         assert db.session.query(PalaceRoom).filter_by(user_id=1).count() == 2
         db.engine.dispose()
 
+
+
+def test_reward_skin_pack_variants_preserve_global_uniqueness(client, token):
+    """成就摆件切换茶杯绘本皮肤（reward_orrery:cuphead）后仍保持全宫殿唯一且防篡改身份。"""
+    # 1. 以茶杯皮肤摆放星象仪
+    created = _create_item(
+        client,
+        token,
+        {
+            "item_type": "lamp",
+            "grid_x": 1,
+            "grid_y": 1,
+            "name": "黄金星象仪",
+            "skin_id": "reward_orrery:cuphead",
+            "room_theme": "cuphead_parlor",
+        },
+    )
+    assert created.status_code == 201
+    oid = created.get_json()["data"]["id"]
+    assert created.get_json()["data"]["skin_id"] == "reward_orrery:cuphead"
+
+    # 2. 尝试在另一间房再放经典版 reward_orrery → 409 PALACE_REWARD_LOCKED
+    dup = _create_item(
+        client,
+        token,
+        {
+            "item_type": "lamp",
+            "grid_x": 2,
+            "grid_y": 2,
+            "skin_id": "reward_orrery",
+            "room_theme": "library",
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.get_json()["error"]["code"] == "PALACE_REWARD_LOCKED"
+
+    # 3. 成就面板依然准确识别为已摆放
+    rew = client.get("/api/v1/palace/rewards", headers=_headers(token)).get_json()["data"]["items"]
+    orrery = next(r for r in rew if r["skin_id"] == "reward_orrery")
+    assert orrery["placed"] is True
+    assert orrery["placed_item_id"] == oid
+    assert orrery["placed_room_theme"] == "cuphead_parlor"
+
+    # 4. 允许在同款成就摆件上切回经典皮肤，禁止篡改成另一款成就摆件
+    ok_switch = _patch_item(client, token, oid, {"skin_id": "reward_orrery"})
+    assert ok_switch.status_code == 200
+    assert ok_switch.get_json()["data"]["skin_id"] == "reward_orrery"
+
+    bad_tamper = _patch_item(client, token, oid, {"skin_id": "reward_trophy"})
+    assert bad_tamper.status_code == 409
+    assert bad_tamper.get_json()["error"]["code"] == "PALACE_REWARD_LOCKED"

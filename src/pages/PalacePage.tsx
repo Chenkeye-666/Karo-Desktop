@@ -24,6 +24,7 @@ import {
   Minimize2,
   MoonStar,
   Move,
+  Palette,
   Pencil,
   RotateCcw,
   Snowflake,
@@ -42,6 +43,17 @@ import {
   PalaceIsoStage,
 } from '../components/PalaceIsoStage'
 import { getCompanionCardPortrait, loadCustomOcs, resolveCompanion } from '../constants/companions'
+import {
+  applySkinPackToItem,
+  buildNewItemSkinId,
+  defaultSkinPackForRoom,
+  getFurnitureSkinPack,
+  isFloorLamp,
+  isLampLit,
+  PALACE_SKIN_PACKS,
+  type PalaceSkinPackId,
+  toggleLampSkinId,
+} from '../constants/palaceSkins'
 import type {
   BrainFile,
   BrainNote,
@@ -132,6 +144,8 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   const [movingMode, setMovingMode] = useState(false)
   const [newType, setNewType] = useState<PalaceItemType>('bookshelf')
   const [newName, setNewName] = useState('')
+  const [skinPack, setSkinPack] = useState<PalaceSkinPackId>('classic')
+  const [applyingRoomSkin, setApplyingRoomSkin] = useState(false)
   const [renameDraft, setRenameDraft] = useState('')
 
   const [pendingReward, setPendingReward] = useState<PalaceRewardItem | null>(null)
@@ -194,9 +208,11 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         api.getTwinProfile().catch(() => null),
       ])
       const loadedItems = roomRes.items || []
+      const resolvedTheme = resolvePalaceTheme(roomRes.room.theme).id
       setRoom(roomRes.room)
       setItems(loadedItems)
-      syncRoomsMeta(resolvePalaceTheme(roomRes.room.theme).id, loadedItems, roomRes.rooms)
+      setSkinPack(defaultSkinPackForRoom(resolvedTheme))
+      syncRoomsMeta(resolvedTheme, loadedItems, roomRes.rooms)
       setRewards(rewardRes.items || [])
       setFiles((fileRes.items || []).filter((f) => f.parse_status === 'ok'))
       setNotes(noteRes.items || [])
@@ -315,6 +331,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         const nextItems = res.items || []
         setRoom(res.room)
         setItems(nextItems)
+        setSkinPack(defaultSkinPackForRoom(theme))
         syncRoomsMeta(theme, nextItems, res.rooms)
         setEditingRoomName(false)
         setMovingMode(false)
@@ -378,7 +395,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
           grid_x: gx,
           grid_y: gy,
           name: pendingReward.name,
-          skin_id: pendingReward.skin_id,
+          skin_id: buildNewItemSkinId(pendingReward.item_type, skinPack, pendingReward.skin_id),
           room_theme: activeTheme.id,
         })
         const nextItems = [...items, created]
@@ -401,7 +418,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         grid_x: gx,
         grid_y: gy,
         name: newName.trim() || undefined,
-        skin_id: newType === 'lamp' ? 'lit' : undefined,
+        skin_id: buildNewItemSkinId(newType, skinPack),
         room_theme: activeTheme.id,
       })
       const nextItems = [...items, created]
@@ -474,13 +491,14 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     if (togglingLampIdsRef.current.has(item.id)) return
     const latest = items.find((it) => it.id === item.id) || item
     const prevSkin = latest.skin_id || ''
-    const nextSkin = prevSkin === 'off' ? 'lit' : 'off'
+    const nextSkin = toggleLampSkinId(prevSkin)
+    const nextLit = nextSkin !== 'off' && nextSkin !== 'cuphead:off'
     togglingLampIdsRef.current.add(item.id)
     setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: nextSkin } : it)))
     try {
       const updated = await api.updatePalaceItem(item.id, { skin_id: nextSkin })
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
-      onToast(nextSkin === 'lit' ? '落地灯已点亮，暖光照亮了地板' : '落地灯已轻按熄灭', 'info')
+      onToast(nextLit ? '落地灯已点亮，暖光照亮了地板' : '落地灯已轻按熄灭', 'info')
     } catch (err) {
       setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: prevSkin } : it)))
       onToast(err instanceof Error ? err.message : '切换灯光失败', 'error')
@@ -489,9 +507,55 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     }
   }
 
+  async function handleSwitchItemSkin(item: PalaceItem, targetPack: PalaceSkinPackId) {
+    const latest = items.find((it) => it.id === item.id) || item
+    if (getFurnitureSkinPack(latest.skin_id) === targetPack) return
+    const prevSkin = latest.skin_id || ''
+    const nextSkin = applySkinPackToItem(latest, targetPack)
+    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: nextSkin } : it)))
+    try {
+      const updated = await api.updatePalaceItem(item.id, { skin_id: nextSkin })
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
+      const packLabel = PALACE_SKIN_PACKS.find((p) => p.id === targetPack)?.label || targetPack
+      onToast(`已将「${latest.name || ITEM_META[latest.item_type].label}」切换为${packLabel}皮肤`, 'success')
+    } catch (err) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: prevSkin } : it)))
+      onToast(err instanceof Error ? err.message : '切换皮肤失败', 'error')
+    }
+  }
+
+  async function handleApplySkinToWholeRoom(targetPack: PalaceSkinPackId) {
+    if (applyingRoomSkin || items.length === 0) return
+    const toChange = items.filter((it) => getFurnitureSkinPack(it.skin_id) !== targetPack)
+    if (toChange.length === 0) return
+    setApplyingRoomSkin(true)
+    const prevMap = new Map(toChange.map((it) => [it.id, it.skin_id || '']))
+    setItems((prev) =>
+      prev.map((it) =>
+        prevMap.has(it.id) ? { ...it, skin_id: applySkinPackToItem(it, targetPack) } : it
+      )
+    )
+    try {
+      const results = await Promise.all(
+        toChange.map((it) => api.updatePalaceItem(it.id, { skin_id: applySkinPackToItem(it, targetPack) }))
+      )
+      const updatedMap = new Map(results.map((u) => [u.id, u]))
+      setItems((prev) => prev.map((it) => updatedMap.get(it.id) || it))
+      const packLabel = PALACE_SKIN_PACKS.find((p) => p.id === targetPack)?.label || targetPack
+      onToast(`已将「${currentRoomName}」全部 ${toChange.length} 件摆件切换为${packLabel}皮肤`, 'success')
+    } catch (err) {
+      setItems((prev) =>
+        prev.map((it) => (prevMap.has(it.id) ? { ...it, skin_id: prevMap.get(it.id)! } : it))
+      )
+      onToast(err instanceof Error ? err.message : '批量换肤失败', 'error')
+    } finally {
+      setApplyingRoomSkin(false)
+    }
+  }
+
   function handleDoubleClickItem(item: PalaceItem) {
     setSelectedId(item.id)
-    if (item.item_type === 'lamp' && !item.skin_id?.startsWith('reward_')) {
+    if (isFloorLamp(item)) {
       void handleToggleLamp(item)
       return
     }
@@ -632,10 +696,13 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   }
 
   const SelectedIcon = selectedItem ? ITEM_META[selectedItem.item_type]?.icon || Box : Box
-  const selectedIsLamp = Boolean(
-    selectedItem && selectedItem.item_type === 'lamp' && !selectedItem.skin_id?.startsWith('reward_')
+  const selectedIsLamp = isFloorLamp(selectedItem)
+  const selectedLampLit = isLampLit(selectedItem)
+  const selectedSkinPack = selectedItem ? getFurnitureSkinPack(selectedItem.skin_id) : 'classic'
+  const roomHasOtherSkinItems = useMemo(
+    () => items.some((it) => getFurnitureSkinPack(it.skin_id) !== skinPack),
+    [items, skinPack]
   )
-  const selectedLampLit = selectedIsLamp && selectedItem?.skin_id !== 'off'
   const placingLabel = pendingReward ? pendingReward.name : ITEM_META[newType].label
 
   return (
@@ -812,14 +879,43 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                 )
               })}
             </div>
-            <input
-              className="input"
-              style={{ width: 178, padding: '6px 10px', fontSize: 12.5 }}
-              maxLength={64}
-              placeholder="摆放前命名（选填）"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <div className="chips" style={{ gap: 4 }}>
+                {PALACE_SKIN_PACKS.map((pk) => (
+                  <button
+                    key={pk.id}
+                    type="button"
+                    className={`chip ${skinPack === pk.id ? 'selected' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    title={`${pk.label}：${pk.desc}`}
+                    onClick={() => setSkinPack(pk.id)}
+                  >
+                    <Palette size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
+                    {pk.label}
+                  </button>
+                ))}
+              </div>
+              {roomHasOtherSkinItems && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={applyingRoomSkin}
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  title={`把当前房间所有摆件一键切换为「${PALACE_SKIN_PACKS.find((p) => p.id === skinPack)?.label}」皮肤`}
+                  onClick={() => void handleApplySkinToWholeRoom(skinPack)}
+                >
+                  {applyingRoomSkin ? '换肤中…' : '全房换肤'}
+                </button>
+              )}
+              <input
+                className="input"
+                style={{ width: 156, padding: '5px 10px', fontSize: 12.5 }}
+                maxLength={64}
+                placeholder="摆放前命名（选填）"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </div>
           </div>
 
           {pendingReward && (
@@ -1152,6 +1248,26 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                 </div>
               </div>
 
+              {/* 单件家具 / 成就摆件外观皮肤切换 */}
+              <div className="card-subtle between" style={{ padding: '8px 11px', gap: 8 }}>
+                <span className="row" style={{ gap: 5, fontSize: 12.5, fontWeight: 600 }}>
+                  <Palette size={13} color="var(--accent)" /> 摆件皮肤
+                </span>
+                <div className="chips" style={{ gap: 5 }}>
+                  {PALACE_SKIN_PACKS.map((pk) => (
+                    <button
+                      key={pk.id}
+                      type="button"
+                      className={`chip ${selectedSkinPack === pk.id ? 'selected' : ''}`}
+                      style={{ padding: '3px 10px', fontSize: 12 }}
+                      onClick={() => void handleSwitchItemSkin(selectedItem, pk.id)}
+                    >
+                      {pk.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* 落地灯专属实体开关 */}
               {selectedIsLamp && (
                 <button
@@ -1413,6 +1529,19 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   {selectedLampLit ? '关灯' : '开灯'}
                 </button>
               )}
+              <button
+                type="button"
+                className="palace-immersive-btn"
+                onClick={() =>
+                  void handleSwitchItemSkin(
+                    selectedItem,
+                    selectedSkinPack === 'cuphead' ? 'classic' : 'cuphead'
+                  )
+                }
+                title="切换典雅原木 / 茶杯绘本皮肤"
+              >
+                <Palette size={13} /> {selectedSkinPack === 'cuphead' ? '切原木皮肤' : '切茶杯皮肤'}
+              </button>
               <button
                 type="button"
                 className="palace-immersive-btn active"

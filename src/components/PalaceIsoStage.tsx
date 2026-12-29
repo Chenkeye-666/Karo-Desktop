@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
+import { isLampLit } from '../constants/palaceSkins'
 import type { PalaceItem, PalaceRoomTheme } from '../types/api'
 import {
   ISO_ORIGIN_X,
@@ -561,7 +562,7 @@ export function PalaceIsoStage({
   const rugCenterPts = [floorPt(4.3, 4.3), floorPt(5.7, 4.3), floorPt(5.7, 5.7), floorPt(4.3, 5.7)]
 
   const litLampCount = useMemo(
-    () => items.filter((it) => it.item_type === 'lamp' && it.skin_id !== 'off').length,
+    () => items.filter((it) => isLampLit(it)).length,
     [items]
   )
 

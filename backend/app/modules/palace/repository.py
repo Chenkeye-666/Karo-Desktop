@@ -86,10 +86,16 @@ def get_item(user_id, item_id):
 
 
 def find_item_by_skin(user_id, skin_id):
-    """按 user_id + skin_id 查全宫殿内是否已存在指定皮肤摆件；无则 None。"""
+    """按 user_id + 皮肤基名（兼容 reward_xxx 与 reward_xxx:cuphead）查全宫殿是否已摆放同款成就摆件。"""
     if not skin_id:
         return None
-    return PalaceItem.query.filter_by(user_id=user_id, skin_id=skin_id).first()
+    base = skin_id.split(":", 1)[0]
+    return (
+        PalaceItem.query.filter(
+            PalaceItem.user_id == user_id,
+            db.or_(PalaceItem.skin_id == base, PalaceItem.skin_id.like(f"{base}:%")),
+        ).first()
+    )
 
 
 def list_items(user_id, room_id=None):
