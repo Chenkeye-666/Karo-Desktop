@@ -44,7 +44,13 @@ import {
   type PalaceCompanionStandee,
   PalaceIsoStage,
 } from '../components/PalaceIsoStage'
-import { getCompanionCardPortrait, loadCustomOcs, resolveCompanion } from '../constants/companions'
+import {
+  COMPANION_CHANGED_EVENT,
+  getCompanionCardPortrait,
+  isCustomAvatarId,
+  loadCustomOcs,
+  resolveCompanion,
+} from '../constants/companions'
 import { EASE_SMOOTH, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   applySkinPackToItem,
@@ -69,6 +75,7 @@ import type {
   PalaceRoomSummary,
   PalaceRoomTheme,
   PalaceShelfBook,
+  TwinAvatarId,
   WrongQuestion,
 } from '../types/api'
 import {
@@ -94,6 +101,7 @@ function renderPalaceRoomIcon(theme: PalaceRoomTheme, size = 13) {
 
 interface PalacePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
+  isActive?: boolean
   onImmersiveSurfaceChange?: (surface: 'none' | 'dark' | 'light') => void
 }
 
@@ -129,7 +137,7 @@ function buildFallbackRooms(activeTheme: PalaceRoomTheme, items: PalaceItem[]): 
   }))
 }
 
-export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProps) {
+export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange }: PalacePageProps) {
   const [room, setRoom] = useState<PalaceRoom | null>(null)
   const [rooms, setRooms] = useState<PalaceRoomSummary[]>([])
   const [items, setItems] = useState<PalaceItem[]>([])
@@ -200,15 +208,38 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     syncRoomsMeta(resolvePalaceTheme(res.room.theme).id, res.items || [], res.rooms)
   }, [syncRoomsMeta])
 
+  const syncCompanionStandee = useCallback(async (avatarIdOverride?: TwinAvatarId) => {
+    try {
+      const [twinRes, mediaMap] = await Promise.all([
+        avatarIdOverride ? Promise.resolve({ avatar_id: avatarIdOverride }) : api.getTwinProfile().catch(() => null),
+        window.karoDesktop?.listCompanionMedia().catch(() => null) ?? Promise.resolve(null),
+      ])
+      const avatarId = twinRes?.avatar_id as TwinAvatarId | undefined
+      if (!avatarId) return
+      const comp = resolveCompanion(avatarId, loadCustomOcs())
+      const posterSlot = mediaMap?.[avatarId]?.poster
+      const customPosterUrl = posterSlot?.source === 'custom' ? posterSlot.url : ''
+      const portrait = isCustomAvatarId(avatarId)
+        ? customPosterUrl || comp.img
+        : customPosterUrl || getCompanionCardPortrait(avatarId, comp.img)
+      setCompanionStandee({
+        name: comp.name,
+        portrait,
+        greeting: '今天也来翻几页书吧',
+      })
+    } catch {
+      // ignore non-critical companion sync errors
+    }
+  }, [])
+
   const loadAll = useCallback(async () => {
     try {
-      const [roomRes, rewardRes, fileRes, noteRes, wrongRes, twinRes] = await Promise.all([
+      const [roomRes, rewardRes, fileRes, noteRes, wrongRes] = await Promise.all([
         api.getPalaceRoom(),
         api.getPalaceRewards().catch(() => ({ items: [] as PalaceRewardItem[] })),
         api.listBrainFiles({ page: 1, page_size: 50 }).catch(() => ({ items: [] as BrainFile[] })),
         api.listBrainNotes({ page: 1, page_size: 50 }).catch(() => ({ items: [] as BrainNote[] })),
         api.listWrongs().catch(() => ({ items: [] as WrongQuestion[] })),
-        api.getTwinProfile().catch(() => null),
       ])
       const loadedItems = roomRes.items || []
       const resolvedTheme = resolvePalaceTheme(roomRes.room.theme).id
@@ -221,22 +252,30 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
       setNotes(noteRes.items || [])
       setWrongs(wrongRes.items || [])
 
-      if (twinRes?.avatar_id) {
-        const comp = resolveCompanion(twinRes.avatar_id, loadCustomOcs())
-        setCompanionStandee({
-          name: comp.name,
-          portrait: getCompanionCardPortrait(twinRes.avatar_id, comp.img),
-          greeting: '今天也来翻几页书吧',
-        })
-      }
+      void syncCompanionStandee()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '加载记忆宫殿失败', 'error')
     }
-  }, [onToast, syncRoomsMeta])
+  }, [onToast, syncCompanionStandee, syncRoomsMeta])
 
   useEffect(() => {
     void loadAll()
   }, [loadAll])
+
+  useEffect(() => {
+    if (isActive) {
+      void syncCompanionStandee()
+    }
+  }, [isActive, syncCompanionStandee])
+
+  useEffect(() => {
+    const onCompanionChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ avatarId?: TwinAvatarId }>).detail
+      void syncCompanionStandee(detail?.avatarId)
+    }
+    window.addEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
+    return () => window.removeEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
+  }, [syncCompanionStandee])
 
   const activeTheme = resolvePalaceTheme(room?.theme)
   const currentRoomName = (room?.name || '').trim() || activeTheme.label

@@ -14,6 +14,13 @@ const PALACE_CARD_PORTRAITS: Record<string, string> = {
   a4: cardA4Img,
 }
 
+export const COMPANION_CHANGED_EVENT = 'xingye:companion-changed'
+
+export function notifyCompanionChanged(avatarId?: TwinAvatarId) {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent<{ avatarId?: TwinAvatarId }>(COMPANION_CHANGED_EVENT, { detail: { avatarId } }))
+}
+
 export function getCompanionCardPortrait(avatarId: string | null | undefined, fallback: string): string {
   if (avatarId && PALACE_CARD_PORTRAITS[avatarId]) {
     return PALACE_CARD_PORTRAITS[avatarId]

@@ -3366,57 +3366,7 @@ input[type='range'] {
   font-weight: 600;
 }
 
-@keyframes palaceCardFloat {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4.5px); }
-}
-
-@keyframes palaceCardShadowPulse {
-  0%, 100% { transform: scale(1); opacity: 0.95; }
-  50% { transform: scale(0.88); opacity: 0.65; }
-}
-
-.palace-card-float {
-  animation: palaceCardFloat 3.8s ease-in-out infinite;
-}
-
-.palace-card-shadow {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: palaceCardShadowPulse 3.8s ease-in-out infinite;
-}
-
-@keyframes palaceCardGlowBreath {
-  0%, 100% { opacity: 0.62; }
-  50% { opacity: 1; }
-}
-
-@keyframes palaceCardShimmerSweep {
-  0%, 58% { transform: translateX(-28px); opacity: 0; }
-  66% { opacity: 1; }
-  88% { transform: translateX(132px); opacity: 0.95; }
-  94%, 100% { transform: translateX(148px); opacity: 0; }
-}
-
-@keyframes palaceCardSparkleTwinkle {
-  0%, 100% { transform: scale(0.45) rotate(0deg); opacity: 0.28; }
-  45% { transform: scale(1.12) rotate(22deg); opacity: 1; }
-  70% { transform: scale(0.7) rotate(36deg); opacity: 0.55; }
-}
-
-.palace-card-glow-ring {
-  animation: palaceCardGlowBreath 3.2s ease-in-out infinite;
-}
-
-.palace-card-shimmer {
-  animation: palaceCardShimmerSweep 4.4s ease-in-out infinite;
-}
-
-.palace-card-sparkle {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: palaceCardSparkleTwinkle 3.4s ease-in-out infinite;
-}
+/* 学伴 3D 闪光金边相框改用纯 SVG 原生动画，避免 Chromium CSS transform 合成层导致的低分模糊 */
 
 .palace-iso-stage.is-light-theme .palace-iso-hud {
   background: rgba(54, 39, 24, 0.72);

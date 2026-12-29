@@ -36,6 +36,7 @@ import {
   isCustomAvatarId,
   loadCallNames,
   loadCustomOcs,
+  notifyCompanionChanged,
   removeCustomOcFromList,
   resolveCompanion,
   resolveProactiveNote,
@@ -292,6 +293,7 @@ export function TwinPage({
       setPreviewStateOverride(null)
       setConfirmClearChat(false)
       const nextChar = resolveCompanion(id, customOcs)
+      notifyCompanionChanged(id)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
 
       const loginRes = await api.reportIntimacy('daily_login', id).catch(() => null)
@@ -337,6 +339,7 @@ export function TwinPage({
     }
     if (res.media) {
       setMediaMap(res.media)
+      if (slot === 'poster') notifyCompanionChanged(currentAvatarId)
       onToast('素材已导入并立即生效', 'success')
     }
   }
@@ -345,6 +348,7 @@ export function TwinPage({
     if (!window.karoDesktop) return
     const next = await window.karoDesktop.removeCompanionSlotMedia(currentAvatarId, slot)
     setMediaMap(next)
+    if (slot === 'poster') notifyCompanionChanged(currentAvatarId)
     onToast('已恢复默认立绘', 'info')
   }
 
@@ -373,6 +377,8 @@ export function TwinPage({
     if (switchToOc) {
       const saved = nextList.find((c) => c.id === nextOc.id) || nextList[nextList.length - 1]
       if (saved) void handleSwitchAvatar(saved.id)
+    } else if (nextOc.id === currentAvatarId) {
+      notifyCompanionChanged(currentAvatarId)
     }
   }
 
@@ -386,6 +392,8 @@ export function TwinPage({
     }
     if (currentAvatarId === id) {
       await handleSwitchAvatar('a1')
+    } else {
+      notifyCompanionChanged(currentAvatarId)
     }
     onToast('自定义角色已删除', 'info')
   }

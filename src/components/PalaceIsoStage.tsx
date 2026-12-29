@@ -1059,45 +1059,35 @@ export function PalaceIsoStage({
             <polygon points={polyStr(winInner)} />
           </clipPath>
           <clipPath id="palace-standee-clip">
-            <rect x="-24.2" y="-82.2" width="48.4" height="58.8" rx="4.6" />
+            <rect x="-30" y="-98" width="60" height="72" rx="5.2" />
           </clipPath>
           <clipPath id="palace-card-outer-clip">
-            <rect x="-30.2" y="-88.2" width="60.4" height="78.4" rx="8.6" />
+            <rect x="-35" y="-103" width="70" height="92" rx="9.2" />
           </clipPath>
-          <linearGradient id="palace-card-gold-frame" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#fff7dc" stopOpacity="0.96" />
-            <stop offset="28%" stopColor="#f6d27a" stopOpacity="0.88" />
-            <stop offset="56%" stopColor="#fff3c8" stopOpacity="0.98" />
-            <stop offset="82%" stopColor="#d89d45" stopOpacity="0.86" />
-            <stop offset="100%" stopColor="#ffe7a6" stopOpacity="0.94" />
+          <linearGradient id="palace-card-gold-frame" x1="-40%" y1="0%" x2="100%" y2="100%">
+            <animate attributeName="x1" values="-40%;60%;-40%" dur="5.2s" repeatCount="indefinite" />
+            <animate attributeName="x2" values="100%;180%;100%" dur="5.2s" repeatCount="indefinite" />
+            <stop offset="0%" stopColor="#d99a3e" stopOpacity="0.92" />
+            <stop offset="32%" stopColor="#fff7d8" stopOpacity="0.98" />
+            <stop offset="50%" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="68%" stopColor="#f5cd70" stopOpacity="0.92" />
+            <stop offset="100%" stopColor="#c88a34" stopOpacity="0.9" />
           </linearGradient>
           <linearGradient id="palace-card-glass-body" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#fff3d6" stopOpacity="0.34" />
-            <stop offset="45%" stopColor="#c9954c" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#3c2614" stopOpacity="0.38" />
+            <stop offset="0%" stopColor="#fff3d6" stopOpacity="0.3" />
+            <stop offset="48%" stopColor="#c9954c" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#3c2614" stopOpacity="0.34" />
           </linearGradient>
           <linearGradient id="palace-card-edge-grad" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#ffe6a8" stopOpacity="0.46" />
             <stop offset="52%" stopColor="#c48a3c" stopOpacity="0.34" />
             <stop offset="100%" stopColor="#6a4318" stopOpacity="0.42" />
           </linearGradient>
-          <linearGradient id="palace-card-shimmer-band" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#fffbe8" stopOpacity="0" />
-            <stop offset="35%" stopColor="#ffefb8" stopOpacity="0.32" />
-            <stop offset="50%" stopColor="#ffffff" stopOpacity="0.88" />
-            <stop offset="65%" stopColor="#ffe391" stopOpacity="0.32" />
-            <stop offset="100%" stopColor="#fffbe8" stopOpacity="0" />
-          </linearGradient>
           <radialGradient id="palace-card-ground-shadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#140c06" stopOpacity="0.32" />
+            <stop offset="0%" stopColor="#140c06" stopOpacity="0.34" />
             <stop offset="58%" stopColor="#140c06" stopOpacity="0.14" />
             <stop offset="100%" stopColor="#140c06" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="palace-card-glass-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.24" />
-            <stop offset="48%" stopColor="#ffffff" stopOpacity="0.04" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-          </linearGradient>
         </defs>
 
         {/* 背景氛围光晕 */}
@@ -1695,232 +1685,221 @@ export function PalaceIsoStage({
           ))}
         </g>
 
-        {/* 入驻书房的学伴 3D 悬浮半透明闪光金边相框卡片 */}
+        {/* 入驻书房的学伴 3D 悬浮半透明闪光金边相框卡片（零 CSS transform 合成层，保持原生全 DPI 锐利度） */}
         {standeeTile && companion && (() => {
           const pos = isoToScreen(standeeTile.gx, standeeTile.gy)
           const bubbleText = companion.greeting
-          const bubbleW = Math.max(96, Math.min(180, bubbleText.length * 10.2 + 24))
-          const nameFontSize = companion.name.length > 5 ? 5.0 : companion.name.length > 4 ? 5.5 : 6.1
+          const bubbleW = Math.max(98, Math.min(186, bubbleText.length * 10.4 + 24))
+          const nameFontSize = companion.name.length > 5 ? 6.0 : companion.name.length > 4 ? 6.6 : 7.3
           // 与正面圆角完全同心的轻薄半透明琉璃 3D 挤出层
           const extrudeSteps = [
-            { dx: 2.4, dy: 2.2, fill: 'rgba(128, 84, 30, 0.34)', stroke: 'rgba(255, 224, 152, 0.32)', sw: 0.55 },
-            { dx: 1.8, dy: 1.65, fill: 'rgba(176, 124, 52, 0.24)', stroke: 'none', sw: 0 },
-            { dx: 1.2, dy: 1.1, fill: 'url(#palace-card-edge-grad)', stroke: 'none', sw: 0 },
-            { dx: 0.6, dy: 0.55, fill: 'rgba(255, 232, 174, 0.28)', stroke: 'none', sw: 0 },
+            { dx: 2.3, dy: 2.1, fill: 'rgba(128, 84, 30, 0.34)', stroke: 'rgba(255, 224, 152, 0.34)', sw: 0.55 },
+            { dx: 1.7, dy: 1.55, fill: 'rgba(176, 124, 52, 0.24)', stroke: 'none', sw: 0 },
+            { dx: 1.15, dy: 1.05, fill: 'url(#palace-card-edge-grad)', stroke: 'none', sw: 0 },
+            { dx: 0.55, dy: 0.5, fill: 'rgba(255, 232, 174, 0.28)', stroke: 'none', sw: 0 },
           ]
-          // 边框四角与高光处的错峰呼吸闪光星芒
-          const sparkles: { x: number; y: number; r: number; delay: string }[] = [
-            { x: -27.2, y: -85.2, r: 3.1, delay: '0s' },
-            { x: 27.6, y: -79.4, r: 2.5, delay: '1.1s' },
-            { x: 26.8, y: -13.2, r: 3.0, delay: '2.2s' },
-            { x: -26.8, y: -15.6, r: 2.3, delay: '3.1s' },
+          // 边框四角错峰呼吸闪光星芒（纯 SVG opacity 动画，不触发位图模糊）
+          const sparkles: { x: number; y: number; r: number; begin: string }[] = [
+            { x: -32.2, y: -100.2, r: 3.4, begin: '0s' },
+            { x: 32.6, y: -93.4, r: 2.8, begin: '1.1s' },
+            { x: 31.8, y: -14.2, r: 3.2, begin: '2.2s' },
+            { x: -31.8, y: -16.8, r: 2.6, begin: '3.1s' },
           ]
           return (
             <g transform={`translate(${pos.x}, ${pos.y})`} pointerEvents="none">
-              {/* 地面羽化悬浮投影 + 暖金星环（随悬浮呼吸同步缩扩） */}
-              <g className="palace-card-shadow">
-                <ellipse cx="1.5" cy="4.2" rx="26" ry="10.8" fill="url(#palace-card-ground-shadow)" />
+              {/* 地面羽化悬浮投影 + 暖金星环 */}
+              <g>
+                <ellipse cx="1.6" cy="4.4" rx="29" ry="11.6" fill="url(#palace-card-ground-shadow)" />
                 <ellipse
                   cx="0"
-                  cy="3.6"
-                  rx="25"
-                  ry="10"
+                  cy="3.8"
+                  rx="27.5"
+                  ry="10.8"
                   fill="none"
-                  stroke="rgba(255, 224, 148, 0.48)"
-                  strokeWidth="0.9"
-                  strokeDasharray="2.6 2.8"
-                />
+                  stroke="rgba(255, 224, 148, 0.52)"
+                  strokeWidth="0.95"
+                  strokeDasharray="2.8 2.8"
+                >
+                  <animate attributeName="opacity" values="0.45;0.92;0.45" dur="3.6s" repeatCount="indefinite" />
+                </ellipse>
               </g>
 
-              {/* 悬浮 3D 半透明闪光金边相框主体 */}
-              <g className="palace-card-float">
+              {/* 悬浮 3D 半透明闪光金边相框主体（原生矢量+高 DPI 直出，拒绝低分合成模糊） */}
+              <g>
                 {/* 1. 轻薄圆润的半透明琉璃 3D 厚度层 */}
                 {extrudeSteps.map((s, idx) => (
                   <rect
                     key={idx}
-                    x={-30.1 + s.dx}
-                    y={-88.1 + s.dy}
-                    width="60.2"
-                    height="78.2"
-                    rx="8.6"
+                    x={-34.8 + s.dx}
+                    y={-102.8 + s.dy}
+                    width="69.6"
+                    height="91.6"
+                    rx="9.4"
                     fill={s.fill}
                     stroke={s.stroke}
                     strokeWidth={s.sw}
                   />
                 ))}
 
-                {/* 2. 多层零滤镜柔光外辉（无模糊画心开销，营造闪光金边光晕） */}
+                {/* 2. 多层零滤镜柔光外辉（纯 SVG 呼吸光晕） */}
                 <rect
-                  x="-29.5"
-                  y="-87.5"
-                  width="59"
-                  height="77"
-                  rx="8.2"
+                  x="-34.4"
+                  y="-102.4"
+                  width="68.8"
+                  height="90.8"
+                  rx="9.0"
                   fill="none"
-                  stroke="rgba(255, 224, 138, 0.22)"
-                  strokeWidth="4.6"
-                  className="palace-card-glow-ring"
-                />
+                  stroke="rgba(255, 224, 138, 0.24)"
+                  strokeWidth="4.8"
+                >
+                  <animate attributeName="opacity" values="0.5;0.95;0.5" dur="3.4s" repeatCount="indefinite" />
+                </rect>
                 <rect
-                  x="-29.3"
-                  y="-87.3"
-                  width="58.6"
-                  height="76.6"
-                  rx="8.0"
+                  x="-34.2"
+                  y="-102.2"
+                  width="68.4"
+                  height="90.4"
+                  rx="8.8"
                   fill="none"
-                  stroke="rgba(255, 238, 184, 0.42)"
-                  strokeWidth="2.4"
-                  className="palace-card-glow-ring"
-                />
+                  stroke="rgba(255, 238, 184, 0.44)"
+                  strokeWidth="2.3"
+                >
+                  <animate attributeName="opacity" values="0.58;1;0.58" dur="3.4s" repeatCount="indefinite" />
+                </rect>
 
-                {/* 3. 半透明水晶琥珀底框 + 闪烁流金主边框 */}
+                {/* 3. 半透明水晶琥珀底框 + 流动闪光金边 */}
                 <rect
-                  x="-29"
-                  y="-87"
-                  width="58"
-                  height="76"
-                  rx="7.5"
+                  x="-34"
+                  y="-102"
+                  width="68"
+                  height="90"
+                  rx="8.4"
                   fill="url(#palace-card-glass-body)"
                   stroke="url(#palace-card-gold-frame)"
-                  strokeWidth="1.9"
+                  strokeWidth="2.1"
                 />
                 {/* 亮色房间防融合极细琥珀外轮廓 + 内侧暖白折射高光 */}
                 <rect
-                  x="-30"
-                  y="-88"
-                  width="60"
-                  height="78"
-                  rx="8.5"
+                  x="-35"
+                  y="-103"
+                  width="70"
+                  height="92"
+                  rx="9.4"
                   fill="none"
-                  stroke="rgba(148, 96, 30, 0.42)"
-                  strokeWidth="0.55"
+                  stroke="rgba(148, 96, 30, 0.45)"
+                  strokeWidth="0.6"
                 />
                 <rect
-                  x="-27.8"
-                  y="-85.8"
-                  width="55.6"
-                  height="73.6"
-                  rx="6.5"
+                  x="-32.6"
+                  y="-100.6"
+                  width="65.2"
+                  height="87.2"
+                  rx="7.2"
                   fill="none"
-                  stroke="rgba(255, 248, 226, 0.55)"
-                  strokeWidth="0.65"
+                  stroke="rgba(255, 248, 226, 0.58)"
+                  strokeWidth="0.7"
                 />
 
                 {/* 4. 半透明琉璃内凹画心框 */}
                 <rect
-                  x="-25.2"
-                  y="-83.2"
-                  width="50.4"
-                  height="60.8"
-                  rx="5.4"
-                  fill="rgba(34, 22, 12, 0.34)"
-                  stroke="rgba(255, 232, 174, 0.62)"
-                  strokeWidth="0.75"
+                  x="-30.8"
+                  y="-98.8"
+                  width="61.6"
+                  height="73.6"
+                  rx="5.8"
+                  fill="rgba(34, 22, 12, 0.28)"
+                  stroke="rgba(255, 232, 174, 0.65)"
+                  strokeWidth="0.8"
                 />
 
-                {/* 5. 高清聚焦胸像画心 */}
+                {/* 5. 全 DPI 锐利聚焦胸像画心（无反光雾蒙遮脸，清晰透亮） */}
                 <image
                   href={companion.portrait}
-                  x="-24.2"
-                  y="-82.2"
-                  width="48.4"
-                  height="58.8"
+                  x="-30"
+                  y="-98"
+                  width="60"
+                  height="72"
                   preserveAspectRatio="xMidYMin slice"
                   clipPath="url(#palace-standee-clip)"
                 />
 
-                {/* 6. 画心柔和玻璃反光与细腻亮金内沿 */}
-                <g clipPath="url(#palace-standee-clip)">
-                  <polygon points="-26,-85 2,-85 -16,-20 -28,-20" fill="url(#palace-card-glass-sheen)" />
-                  <polygon points="8,-85 15,-85 -4,-20 -11,-20" fill="rgba(255,255,255,0.09)" />
-                </g>
+                {/* 6. 细腻亮金内边框（保持画心通透无雾） */}
                 <rect
-                  x="-24.2"
-                  y="-82.2"
-                  width="48.4"
-                  height="58.8"
-                  rx="4.6"
+                  x="-30"
+                  y="-98"
+                  width="60"
+                  height="72"
+                  rx="5.2"
                   fill="none"
-                  stroke="rgba(255, 244, 212, 0.68)"
-                  strokeWidth="0.7"
+                  stroke="rgba(255, 244, 212, 0.72)"
+                  strokeWidth="0.75"
                 />
 
-                {/* 7. 周期性斜向流光扫掠（仅裁切在卡片范围内，一闪而过的高级金边光泽） */}
-                <g clipPath="url(#palace-card-outer-clip)" opacity="0.45">
-                  <g className="palace-card-shimmer">
-                    <rect
-                      x="-65"
-                      y="-108"
-                      width="24"
-                      height="130"
-                      transform="rotate(24 0 -49)"
-                      fill="url(#palace-card-shimmer-band)"
-                    />
-                  </g>
-                </g>
-
-                {/* 8. 半透明黑金琉璃底部铭牌（带矢量小星芒） */}
+                {/* 7. 半透明黑金琉璃底部铭牌（带矢量小星芒） */}
                 <rect
-                  x="-21.4"
-                  y="-20.6"
-                  width="42.8"
-                  height="8.2"
-                  rx="4.1"
-                  fill="rgba(28, 19, 12, 0.62)"
-                  stroke="rgba(255, 224, 152, 0.72)"
-                  strokeWidth="0.7"
+                  x="-26"
+                  y="-23.6"
+                  width="52"
+                  height="9.6"
+                  rx="4.8"
+                  fill="rgba(26, 18, 11, 0.68)"
+                  stroke="rgba(255, 224, 152, 0.78)"
+                  strokeWidth="0.75"
                 />
                 <path
-                  d="M -16.8,-18.3 L -16.2,-17.1 L -15.0,-16.5 L -16.2,-15.9 L -16.8,-14.7 L -17.4,-15.9 L -18.6,-16.5 L -17.4,-17.1 Z"
+                  d="M -20.6,-20.8 L -19.9,-19.4 L -18.5,-18.8 L -19.9,-18.2 L -20.6,-16.8 L -21.3,-18.2 L -22.7,-18.8 L -21.3,-19.4 Z"
                   fill="#ffe8ad"
                 />
                 <path
-                  d="M 16.8,-18.3 L 17.4,-17.1 L 18.6,-16.5 L 17.4,-15.9 L 16.8,-14.7 L 16.2,-15.9 L 15.0,-16.5 L 16.2,-17.1 Z"
+                  d="M 20.6,-20.8 L 21.3,-19.4 L 22.7,-18.8 L 21.3,-18.2 L 20.6,-16.8 L 19.9,-18.2 L 18.5,-18.8 L 19.9,-19.4 Z"
                   fill="#ffe8ad"
                 />
                 <text
                   x="0"
-                  y="-14.5"
+                  y="-16.3"
                   textAnchor="middle"
-                  fill="#fff4d6"
+                  fill="#fff6dd"
                   fontSize={nameFontSize}
                   fontWeight="700"
-                  letterSpacing="0.5"
+                  letterSpacing="0.45"
                 >
                   {companion.name}
                 </text>
 
-                {/* 9. 闪光金边四角呼吸星芒（错峰眨眼闪烁） */}
+                {/* 8. 闪光金边四角错峰呼吸星芒 */}
                 {sparkles.map((sp, idx) => (
-                  <g
-                    key={idx}
-                    transform={`translate(${sp.x}, ${sp.y})`}
-                  >
+                  <g key={idx} transform={`translate(${sp.x}, ${sp.y})`}>
                     <path
-                      className="palace-card-sparkle"
-                      style={{ animationDelay: sp.delay }}
                       d={`M 0,${-sp.r} L ${sp.r * 0.28},${-sp.r * 0.28} L ${sp.r},0 L ${sp.r * 0.28},${sp.r * 0.28} L 0,${sp.r} L ${-sp.r * 0.28},${sp.r * 0.28} L ${-sp.r},0 L ${-sp.r * 0.28},${-sp.r * 0.28} Z`}
                       fill="#fff9e2"
-                      stroke="rgba(255, 214, 118, 0.75)"
+                      stroke="rgba(255, 214, 118, 0.78)"
                       strokeWidth="0.35"
-                    />
+                    >
+                      <animate
+                        attributeName="opacity"
+                        values="0.22;1;0.35;0.22"
+                        dur="3.4s"
+                        begin={sp.begin}
+                        repeatCount="indefinite"
+                      />
+                    </path>
                   </g>
                 ))}
 
-                {/* 10. 卡片上方半透明琉璃问候气泡 */}
-                <g transform="translate(0, -99)">
+                {/* 9. 卡片上方半透明琉璃问候气泡 */}
+                <g transform="translate(0, -115)">
                   <rect
                     x={-bubbleW / 2}
-                    y="-12"
+                    y="-12.5"
                     width={bubbleW}
-                    height="18"
-                    rx="9"
-                    fill="rgba(24, 22, 32, 0.72)"
-                    stroke="rgba(255, 224, 150, 0.62)"
-                    strokeWidth="0.9"
+                    height="19"
+                    rx="9.5"
+                    fill="rgba(24, 22, 32, 0.76)"
+                    stroke="rgba(255, 224, 150, 0.66)"
+                    strokeWidth="0.95"
                   />
-                  <polygon points="-3,6 3,6 0,9.5" fill="rgba(24, 22, 32, 0.72)" />
-                  <text x="0" y="0" textAnchor="middle" fill="#fff6e6" fontSize="9" fontWeight="600">
+                  <polygon points="-3.2,6.5 3.2,6.5 0,10" fill="rgba(24, 22, 32, 0.76)" />
+                  <text x="0" y="0" textAnchor="middle" fill="#fff6e6" fontSize="9.2" fontWeight="600">
                     {bubbleText}
                   </text>
                 </g>

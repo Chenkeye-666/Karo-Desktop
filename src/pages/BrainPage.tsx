@@ -24,7 +24,7 @@ import { api, KaroApiError } from '../api/client'
 import { BorderBeam, triggerCelebration } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
 import { SubjectSelect } from '../components/SubjectSelect'
-import { loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { COMPANION_CHANGED_EVENT, loadCustomOcs, resolveCompanion } from '../constants/companions'
 import { SPRING_FLIP, SPRING_POP, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   buildSelectableSubjects,
@@ -76,11 +76,23 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
 
   // Active companion for persona-aware RAG / Feynman / Diary
   const [activeAvatarId, setActiveAvatarId] = useState<TwinAvatarId>('a1')
+  const [companionRev, setCompanionRev] = useState(0)
   const [companionVoice, setCompanionVoice] = useState(true)
   const activeCompanion = useMemo(
     () => resolveCompanion(activeAvatarId, loadCustomOcs()),
-    [activeAvatarId]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeAvatarId, companionRev]
   )
+
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const id = (e as CustomEvent<{ avatarId?: TwinAvatarId }>).detail?.avatarId
+      if (id) setActiveAvatarId(id)
+      setCompanionRev((v) => v + 1)
+    }
+    window.addEventListener(COMPANION_CHANGED_EVENT, onChanged)
+    return () => window.removeEventListener(COMPANION_CHANGED_EVENT, onChanged)
+  }, [])
 
   const defaultSubject = useMemo(() => pickDefaultSubject(userSubjects), [userSubjects])
   const selectableSubjects = useMemo(() => buildSelectableSubjects(userSubjects), [userSubjects])

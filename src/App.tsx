@@ -382,7 +382,11 @@ export function App() {
           transition={TRANSITION_FADE}
           style={{ display: nav === 'palace' ? 'flex' : 'none' }}
         >
-          <PalacePage onToast={pushToast} onImmersiveSurfaceChange={setPalaceImmersiveSurface} />
+          <PalacePage
+            onToast={pushToast}
+            isActive={nav === 'palace'}
+            onImmersiveSurfaceChange={setPalaceImmersiveSurface}
+          />
         </motion.div>
         <motion.div
           className="tab-pane"
