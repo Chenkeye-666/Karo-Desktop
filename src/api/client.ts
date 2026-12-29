@@ -14,6 +14,7 @@ import type {
   PalaceReviewResult,
   PalaceRewardItem,
   PalaceRoom,
+  PalaceRoomSummary,
   PalaceRoomTheme,
   PalaceShelfBook,
   SolveHintResult,
@@ -719,12 +720,28 @@ class KaroApiClient {
   }
 
   // ==================== Palace ====================
-  getPalaceRoom() {
-    return this.requestRaw<{ room: PalaceRoom; items: PalaceItem[] }>('GET', '/palace/room')
+  getPalaceRoom(theme?: PalaceRoomTheme) {
+    return this.requestRaw<{ room: PalaceRoom; items: PalaceItem[]; rooms?: PalaceRoomSummary[] }>(
+      'GET',
+      '/palace/room',
+      { query: theme ? { theme } : undefined }
+    )
+  }
+  updatePalaceRoom(payload: { theme: PalaceRoomTheme; name?: string }) {
+    return this.requestRaw<{ room: PalaceRoom; items: PalaceItem[]; rooms?: PalaceRoomSummary[] }>(
+      'PATCH',
+      '/palace/room',
+      { body: payload }
+    )
   }
   async updatePalaceTheme(theme: PalaceRoomTheme): Promise<PalaceRoom> {
-    const res = await this.requestRaw<{ room: PalaceRoom }>('PATCH', '/palace/room', { body: { theme } })
+    const res = await this.updatePalaceRoom({ theme })
     return res.room
+  }
+  listPalaceItems(theme?: PalaceRoomTheme) {
+    return this.requestRaw<{ items: PalaceItem[] }>('GET', '/palace/items', {
+      query: theme ? { theme } : undefined,
+    })
   }
   getPalaceRewards() {
     return this.requestRaw<{ items: PalaceRewardItem[] }>('GET', '/palace/rewards')
@@ -735,12 +752,19 @@ class KaroApiClient {
     grid_y: number
     name?: string
     skin_id?: string
+    room_theme?: PalaceRoomTheme
   }) {
     return this.requestRaw<PalaceItem>('POST', '/palace/items', { body: payload })
   }
   updatePalaceItem(
     id: number,
-    payload: { name?: string; grid_x?: number; grid_y?: number; skin_id?: string }
+    payload: {
+      name?: string
+      grid_x?: number
+      grid_y?: number
+      skin_id?: string
+      target_room_theme?: PalaceRoomTheme
+    }
   ) {
     return this.requestRaw<PalaceItem>('PATCH', `/palace/items/${id}`, { body: payload })
   }

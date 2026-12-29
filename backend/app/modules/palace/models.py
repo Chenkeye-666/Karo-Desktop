@@ -38,6 +38,13 @@ BIGINT_ID = mysql.BIGINT(unsigned=True).with_variant(db.Integer, "sqlite")
 ITEM_TYPES = ("bookshelf", "desk", "box", "frame", "plant", "lamp")
 LINK_TYPES = ("file", "note", "wrong")
 ROOM_THEMES = ("library", "warm_study", "snow_cabin", "cuphead_parlor")
+ROOM_DEFAULT_NAMES = {
+    "library": "星夜藏书室",
+    "warm_study": "午后宣纸书斋",
+    "snow_cabin": "雪夜暖木屋",
+    "cuphead_parlor": "茶杯绘本屋",
+}
+REWARD_SKINS = ("reward_seal", "reward_orrery", "reward_gramophone", "reward_trophy")
 DEFAULT_THEME = "library"
 DEFAULT_GRID = 10
 MAX_ITEMS = 20
@@ -47,18 +54,39 @@ DEFAULT_ITEMS = (("bookshelf", 0, 0, 0), ("desk", 1, 0, 1))  # (item_type, grid_
 
 
 class PalaceRoom(db.Model):
-    """宫殿房间。"""
+    """宫殿房间（每位用户每种主题对应一间独立房间，独立网格与家具）。"""
 
     __tablename__ = "palace_room"
-    __table_args__ = (db.UniqueConstraint("user_id", name="uk_room_user"),)
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "theme", name="uk_room_user_theme"),
+        db.Index("idx_room_user", "user_id"),
+    )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
     theme = db.Column(db.String(32), nullable=False, default=DEFAULT_THEME)
+    name = db.Column(db.String(64), nullable=False, default="")
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
     grid_w = db.Column(db.Integer, nullable=False, default=DEFAULT_GRID)
     grid_h = db.Column(db.Integer, nullable=False, default=DEFAULT_GRID)
     created_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow)
     updated_at = db.Column(UTCDateTime(), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+    @property
+    def display_name(self) -> str:
+        return (self.name or "").strip() or ROOM_DEFAULT_NAMES.get(self.theme, self.theme)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "theme": self.theme,
+            "name": self.display_name,
+            "custom_name": self.name or "",
+            "default_name": ROOM_DEFAULT_NAMES.get(self.theme, self.theme),
+            "is_active": bool(self.is_active),
+            "grid_w": self.grid_w,
+            "grid_h": self.grid_h,
+        }
 
 
 class PalaceItem(db.Model):

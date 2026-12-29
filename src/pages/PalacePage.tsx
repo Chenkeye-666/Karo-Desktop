@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  ArrowRightLeft,
   Award,
   BookOpen,
   Box,
+  Check,
   ChevronLeft,
   ChevronRight,
   Compass,
   Crosshair,
+  DoorOpen,
   Eye,
   Flower2,
   Frame,
@@ -19,12 +22,13 @@ import {
   Maximize2,
   Minimize2,
   Move,
-  Palette,
+  Pencil,
   RotateCcw,
   Sparkles,
   Trash2,
   UserRound,
   Wrench,
+  X,
 } from 'lucide-react'
 import { api } from '../api/client'
 import { PalaceCabinetModal } from '../components/PalaceCabinetModal'
@@ -43,6 +47,7 @@ import type {
   PalaceReviewResult,
   PalaceRewardItem,
   PalaceRoom,
+  PalaceRoomSummary,
   PalaceRoomTheme,
   PalaceShelfBook,
   WrongQuestion,
@@ -61,10 +66,10 @@ interface PalacePageProps {
 }
 
 const ITEM_META: Record<PalaceItemType, { label: string; icon: typeof BookOpen; hint: string }> = {
-  bookshelf: { label: '书架', icon: BookOpen, hint: '最多放入 12 本笔记/资料/错题，每本书会在 3D 柜格里长出真书脊' },
+  bookshelf: { label: '书架', icon: BookOpen, hint: '最多放入 12 本笔记/资料/错题，书架格子里会随藏书量切换实景书柜状态' },
   lamp: { label: '落地灯', icon: Lamp, hint: '稳稳立在地板上，可随时开关灯照亮周围地板' },
   desk: { label: '书桌', icon: LampDesk, hint: '放一本常用讲义或手账，靠墙自动对齐朝向' },
-  box: { label: '记忆箱', icon: Box, hint: '放入错题或资料后箱盖会微启并透出书卷' },
+  box: { label: '记忆箱', icon: Box, hint: '收纳错题与重要记忆线索的复古雕花箱' },
   frame: { label: '挂画', icon: Frame, hint: '靠后墙自动 30° 挂在墙上，放中庭则自动变成画架' },
   plant: { label: '绿植', icon: Flower2, hint: '给书房添一点柔和生机，也可挂载学习锚点' },
 }
@@ -77,12 +82,31 @@ const WALL_LABEL: Record<'left-wall' | 'right-wall' | 'floor', string> = {
   floor: '书房中庭',
 }
 
+function buildFallbackRooms(activeTheme: PalaceRoomTheme, items: PalaceItem[]): PalaceRoomSummary[] {
+  const bookCount = items.reduce((sum, it) => sum + (it.books?.length || 0), 0)
+  return THEME_LIST.map((t) => ({
+    id: null,
+    theme: t,
+    name: PALACE_THEMES[t].label,
+    custom_name: '',
+    default_name: PALACE_THEMES[t].label,
+    is_active: t === activeTheme,
+    initialized: t === activeTheme,
+    item_count: t === activeTheme ? items.length : 0,
+    book_count: t === activeTheme ? bookCount : 0,
+  }))
+}
+
 export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProps) {
   const [room, setRoom] = useState<PalaceRoom | null>(null)
+  const [rooms, setRooms] = useState<PalaceRoomSummary[]>([])
   const [items, setItems] = useState<PalaceItem[]>([])
   const [rewards, setRewards] = useState<PalaceRewardItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [cabinetItemId, setCabinetItemId] = useState<number | null>(null)
+
+  const [editingRoomName, setEditingRoomName] = useState(false)
+  const [roomNameDraft, setRoomNameDraft] = useState('')
 
   const [immersiveRoom, setImmersiveRoom] = useState(false)
   const [immersiveEditMode, setImmersiveEditMode] = useState(false)
@@ -99,13 +123,47 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   const [showCompanion, setShowCompanion] = useState(true)
   const [companionStandee, setCompanionStandee] = useState<PalaceCompanionStandee | null>(null)
 
-  // 宫殿漫步复习（Method of Loci）
+  // 全宫殿漫步复习（Method of Loci，支持跨房自动推门巡游）
   const [tourActive, setTourActive] = useState(false)
+  const [tourStops, setTourStops] = useState<PalaceItem[]>([])
   const [tourIndex, setTourIndex] = useState(0)
 
   const [files, setFiles] = useState<BrainFile[]>([])
   const [notes, setNotes] = useState<BrainNote[]>([])
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
+
+  const syncRoomsMeta = useCallback(
+    (nextTheme: PalaceRoomTheme, nextItems: PalaceItem[], serverRooms?: PalaceRoomSummary[]) => {
+      if (serverRooms && serverRooms.length > 0) {
+        setRooms(serverRooms)
+        return
+      }
+      setRooms((prev) => {
+        const base = prev.length > 0 ? prev : buildFallbackRooms(nextTheme, nextItems)
+        const nextBookCount = nextItems.reduce((sum, it) => sum + (it.books?.length || 0), 0)
+        return base.map((r) =>
+          r.theme === nextTheme
+            ? {
+                ...r,
+                is_active: true,
+                initialized: true,
+                item_count: nextItems.length,
+                book_count: nextBookCount,
+              }
+            : { ...r, is_active: false }
+        )
+      })
+    },
+    []
+  )
+
+  const refreshRoomsOverview = useCallback(async (theme?: PalaceRoomTheme) => {
+    const res = await api.getPalaceRoom(theme).catch(() => null)
+    if (!res) return
+    setRoom(res.room)
+    setItems(res.items || [])
+    syncRoomsMeta(resolvePalaceTheme(res.room.theme).id, res.items || [], res.rooms)
+  }, [syncRoomsMeta])
 
   const loadAll = useCallback(async () => {
     try {
@@ -117,8 +175,10 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         api.listWrongs().catch(() => ({ items: [] as WrongQuestion[] })),
         api.getTwinProfile().catch(() => null),
       ])
+      const loadedItems = roomRes.items || []
       setRoom(roomRes.room)
-      setItems(roomRes.items || [])
+      setItems(loadedItems)
+      syncRoomsMeta(resolvePalaceTheme(roomRes.room.theme).id, loadedItems, roomRes.rooms)
       setRewards(rewardRes.items || [])
       setFiles((fileRes.items || []).filter((f) => f.parse_status === 'ok'))
       setNotes(noteRes.items || [])
@@ -135,11 +195,27 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     } catch (err) {
       onToast(err instanceof Error ? err.message : '加载记忆宫殿失败', 'error')
     }
-  }, [onToast])
+  }, [onToast, syncRoomsMeta])
 
   useEffect(() => {
     void loadAll()
   }, [loadAll])
+
+  const activeTheme = resolvePalaceTheme(room?.theme)
+  const currentRoomName = (room?.name || '').trim() || activeTheme.label
+  const gridW = room?.grid_w || 10
+  const gridH = room?.grid_h || 10
+
+  const roomSummaries = useMemo(
+    () => (rooms.length > 0 ? rooms : buildFallbackRooms(activeTheme.id, items)),
+    [rooms, activeTheme.id, items]
+  )
+
+  const palaceTotals = useMemo(() => {
+    const totalItems = roomSummaries.reduce((sum, r) => sum + r.item_count, 0)
+    const totalBooks = roomSummaries.reduce((sum, r) => sum + r.book_count, 0)
+    return { totalItems, totalBooks }
+  }, [roomSummaries])
 
   const selectedItem = useMemo(
     () => items.find((i) => i.id === selectedId) || null,
@@ -151,30 +227,18 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     [items, cabinetItemId]
   )
 
-  const totalBooksCount = useMemo(
+  const currentRoomBooksCount = useMemo(
     () => items.reduce((sum, it) => sum + (it.books?.length || 0), 0),
     [items]
   )
 
-  // 宫殿漫步路线：按空间深度遍历所有存有真书或关联知识的家具
-  const tourStops = useMemo(
-    () =>
-      sortPalaceItemsByDepth(items).filter(
-        (it) => (it.books && it.books.length > 0) || it.link_type !== 'none'
-      ),
-    [items]
-  )
-
-  const currentTourItem = tourActive && tourStops.length > 0 ? tourStops[tourIndex % tourStops.length] : null
+  const currentTourItem =
+    tourActive && tourStops.length > 0 ? tourStops[tourIndex % tourStops.length] : null
 
   useEffect(() => {
     setRenameDraft(selectedItem?.name || '')
     setMovingMode(false)
   }, [selectedItem?.id, selectedItem?.name])
-
-  const activeTheme = resolvePalaceTheme(room?.theme)
-  const gridW = room?.grid_w || 10
-  const gridH = room?.grid_h || 10
 
   // 同步全屏沉浸入室的明暗背景给窗口右上角原生风格控制按钮
   useEffect(() => {
@@ -209,14 +273,64 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     setCameraFocus({ x: pt.x, y: pt.y - 34, zoom, seq: Date.now() + Math.random() })
   }, [])
 
-  async function handleSwitchTheme(theme: PalaceRoomTheme) {
-    if (room?.theme === theme) return
+  const enterRoom = useCallback(
+    async (
+      theme: PalaceRoomTheme,
+      options?: { silent?: boolean; selectItemId?: number | null; focusZoom?: number }
+    ) => {
+      try {
+        const res = await api.updatePalaceRoom({ theme })
+        const nextItems = res.items || []
+        setRoom(res.room)
+        setItems(nextItems)
+        syncRoomsMeta(theme, nextItems, res.rooms)
+        setEditingRoomName(false)
+        setMovingMode(false)
+        setCabinetItemId(null)
+
+        if (options?.selectItemId) {
+          const target = nextItems.find((it) => it.id === options.selectItemId) || null
+          setSelectedId(target ? target.id : null)
+          if (target) {
+            focusCameraOnItem(target, options.focusZoom ?? 1.85)
+          }
+        } else {
+          setSelectedId(null)
+        }
+
+        if (!options?.silent) {
+          const roomLabel = res.room.name || PALACE_THEMES[theme].label
+          if (nextItems.length === 0) {
+            onToast(`已推门进入「${roomLabel}」（全新空房间，点地板即可自由布置）`, 'success')
+          } else {
+            onToast(`已进入「${roomLabel}」（${nextItems.length} 件家具）`, 'success')
+          }
+        }
+        return nextItems
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : '切换房间失败', 'error')
+        return null
+      }
+    },
+    [focusCameraOnItem, onToast, syncRoomsMeta]
+  )
+
+  async function handleSaveRoomName() {
+    if (!room) return
+    const theme = activeTheme.id
     try {
-      const updated = await api.updatePalaceTheme(theme)
-      setRoom(updated)
-      onToast(`已切换书房场景：${PALACE_THEMES[theme].label}`, 'success')
+      const res = await api.updatePalaceRoom({ theme, name: roomNameDraft.trim() })
+      setRoom(res.room)
+      syncRoomsMeta(theme, res.items || items, res.rooms)
+      setEditingRoomName(false)
+      onToast(
+        roomNameDraft.trim()
+          ? `已将当前房间命名为「${res.room.name}」`
+          : `已恢复默认房名「${res.room.name}」`,
+        'success'
+      )
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '切换场景失败', 'error')
+      onToast(err instanceof Error ? err.message : '修改房名失败', 'error')
     }
   }
 
@@ -233,13 +347,16 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
           grid_y: gy,
           name: pendingReward.name,
           skin_id: pendingReward.skin_id,
+          room_theme: activeTheme.id,
         })
-        setItems((prev) => [...prev, created])
+        const nextItems = [...items, created]
+        setItems(nextItems)
+        syncRoomsMeta(activeTheme.id, nextItems)
         setSelectedId(created.id)
         setPendingReward(null)
         const r = await api.getPalaceRewards().catch(() => null)
         if (r) setRewards(r.items)
-        onToast(`已把「${pendingReward.name}」摆进书房`, 'success')
+        onToast(`已将「${pendingReward.name}」摆进「${currentRoomName}」`, 'success')
       } catch (err) {
         onToast(err instanceof Error ? err.message : '摆放纪念摆件失败', 'error')
       }
@@ -253,11 +370,14 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         grid_y: gy,
         name: newName.trim() || undefined,
         skin_id: newType === 'lamp' ? 'lit' : undefined,
+        room_theme: activeTheme.id,
       })
-      setItems((prev) => [...prev, created])
+      const nextItems = [...items, created]
+      setItems(nextItems)
+      syncRoomsMeta(activeTheme.id, nextItems)
       setSelectedId(created.id)
       setNewName('')
-      onToast(`已摆放${ITEM_META[created.item_type].label}`, 'success')
+      onToast(`已在「${currentRoomName}」摆放${ITEM_META[created.item_type].label}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '摆放失败', 'error')
     }
@@ -272,6 +392,49 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
       onToast(`已将「${updated.name || ITEM_META[updated.item_type].label}」挪到 (${gx}, ${gy})`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '挪动位置失败', 'error')
+    }
+  }
+
+  async function handleTransferItemToRoom(item: PalaceItem, targetTheme: PalaceRoomTheme) {
+    if (targetTheme === activeTheme.id) return
+    const targetSummary = roomSummaries.find((r) => r.theme === targetTheme)
+    const targetLabel = targetSummary?.name || PALACE_THEMES[targetTheme].label
+    const itemLabel = item.name || ITEM_META[item.item_type]?.label || '家具'
+    const bookCount = item.books?.length || 0
+    try {
+      await api.updatePalaceItem(item.id, { target_room_theme: targetTheme })
+      if (selectedId === item.id) setSelectedId(null)
+      if (cabinetItemId === item.id) setCabinetItemId(null)
+      await Promise.all([
+        refreshRoomsOverview(activeTheme.id),
+        api.getPalaceRewards().then((r) => setRewards(r.items)).catch(() => null),
+      ])
+      onToast(
+        bookCount > 0
+          ? `已将「${itemLabel}」连同 ${bookCount} 本藏书一起搬入「${targetLabel}」`
+          : `已将「${itemLabel}」搬入「${targetLabel}」`,
+        'success'
+      )
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '跨房搬运失败', 'error')
+    }
+  }
+
+  async function handleBringRewardHere(rw: PalaceRewardItem) {
+    if (!rw.placed_item_id) return
+    try {
+      const moved = await api.updatePalaceItem(rw.placed_item_id, {
+        target_room_theme: activeTheme.id,
+      })
+      await Promise.all([
+        refreshRoomsOverview(activeTheme.id),
+        api.getPalaceRewards().then((r) => setRewards(r.items)).catch(() => null),
+      ])
+      setSelectedId(moved.id)
+      focusCameraOnItem(moved, 1.85)
+      onToast(`已将「${rw.name}」从「${rw.placed_room_name || '其他房间'}」搬到「${currentRoomName}」`, 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '搬运摆件失败', 'error')
     }
   }
 
@@ -309,12 +472,14 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   async function handleDeleteItemById(target: PalaceItem) {
     try {
       await api.deletePalaceItem(target.id)
-      setItems((prev) => prev.filter((it) => it.id !== target.id))
+      const nextItems = items.filter((it) => it.id !== target.id)
+      setItems(nextItems)
+      syncRoomsMeta(activeTheme.id, nextItems)
       if (cabinetItemId === target.id) setCabinetItemId(null)
       if (selectedId === target.id) setSelectedId(null)
       const r = await api.getPalaceRewards().catch(() => null)
       if (r) setRewards(r.items)
-      onToast('已移出书房（原笔记与资料不受影响）', 'success')
+      onToast('已移出当前房间（原笔记与资料不受影响）', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error')
     }
@@ -334,7 +499,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     if (!cabinetItem) return
     try {
       const res = await api.addPalaceShelfBook(cabinetItem.id, payload)
-      setItems((prev) => prev.map((it) => (it.id === res.item.id ? res.item : it)))
+      const nextItems = items.map((it) => (it.id === res.item.id ? res.item : it))
+      setItems(nextItems)
+      syncRoomsMeta(activeTheme.id, nextItems)
       onToast(`已将《${res.book.title || '藏书'}》放进书柜`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '放书失败', 'error')
@@ -345,7 +512,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     if (!cabinetItem) return
     try {
       const res = await api.removePalaceShelfBook(cabinetItem.id, bookId)
-      setItems((prev) => prev.map((it) => (it.id === res.item.id ? res.item : it)))
+      const nextItems = items.map((it) => (it.id === res.item.id ? res.item : it))
+      setItems(nextItems)
+      syncRoomsMeta(activeTheme.id, nextItems)
       onToast('已从书架取出（原知识保留在智脑中）', 'info')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '取出失败', 'error')
@@ -370,24 +539,56 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     }
   }
 
-  function handleStartTour() {
-    if (tourStops.length === 0) {
-      onToast('先往任意书架或记忆箱里放几本书，就能开启宫殿漫步复习啦', 'info')
-      return
+  async function focusTourStop(stop: PalaceItem) {
+    const stopTheme = resolvePalaceTheme(stop.room_theme || activeTheme.id).id
+    if (stopTheme !== activeTheme.id) {
+      await enterRoom(stopTheme, { silent: true, selectItemId: stop.id, focusZoom: 1.78 })
+      onToast(`漫步进入「${stop.room_name || PALACE_THEMES[stopTheme].label}」`, 'info')
+    } else {
+      setSelectedId(stop.id)
+      focusCameraOnItem(stop, 1.78)
     }
-    setTourActive(true)
-    setTourIndex(0)
-    setSelectedId(tourStops[0].id)
-    setShowRewards(false)
-    focusCameraOnItem(tourStops[0], 1.78)
   }
 
-  function handleStepTour(delta: number) {
+  async function handleStartTour() {
+    try {
+      const allRes = await api.listPalaceItems().catch(() => ({ items }))
+      const allItems = allRes.items || items
+      const linkable = allItems.filter(
+        (it) => (it.books && it.books.length > 0) || it.link_type !== 'none'
+      )
+      if (linkable.length === 0) {
+        onToast('先往任意房间的书架或记忆箱里放几本书，就能开启全宫殿漫步复习啦', 'info')
+        return
+      }
+      // 优先从当前房间开始，再依次巡游其余房间，每间房内按空间深度排序
+      const orderedThemes: PalaceRoomTheme[] = [
+        activeTheme.id,
+        ...THEME_LIST.filter((t) => t !== activeTheme.id),
+      ]
+      const stops: PalaceItem[] = []
+      for (const th of orderedThemes) {
+        const roomGroup = linkable.filter(
+          (it) => resolvePalaceTheme(it.room_theme || activeTheme.id).id === th
+        )
+        stops.push(...sortPalaceItemsByDepth(roomGroup))
+      }
+
+      setTourStops(stops)
+      setTourIndex(0)
+      setTourActive(true)
+      setShowRewards(false)
+      await focusTourStop(stops[0])
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '启动漫步复习失败', 'error')
+    }
+  }
+
+  async function handleStepTour(delta: number) {
     if (tourStops.length === 0) return
     const nextIdx = (tourIndex + delta + tourStops.length) % tourStops.length
     setTourIndex(nextIdx)
-    setSelectedId(tourStops[nextIdx].id)
-    focusCameraOnItem(tourStops[nextIdx], 1.78)
+    await focusTourStop(tourStops[nextIdx])
   }
 
   const SelectedIcon = selectedItem ? ITEM_META[selectedItem.item_type]?.icon || Box : Box
@@ -401,9 +602,55 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     <div className="page-full">
       <div className="page-header" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h1 className="page-title">记忆宫殿 · {activeTheme.label}</h1>
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <h1 className="page-title">记忆宫殿 · {currentRoomName}</h1>
+            {!editingRoomName ? (
+              <button
+                className="btn btn-sm"
+                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                title="自定义这间房的用途名字（如「高数与物理馆」）"
+                onClick={() => {
+                  setRoomNameDraft(room?.custom_name || '')
+                  setEditingRoomName(true)
+                }}
+              >
+                <Pencil size={11} /> 命名房间
+              </button>
+            ) : (
+              <div className="row" style={{ gap: 5 }}>
+                <input
+                  className="input"
+                  style={{ width: 170, padding: '4px 9px', fontSize: 12.5 }}
+                  maxLength={64}
+                  autoFocus
+                  placeholder={activeTheme.label}
+                  value={roomNameDraft}
+                  onChange={(e) => setRoomNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleSaveRoomName()
+                    if (e.key === 'Escape') setEditingRoomName(false)
+                  }}
+                />
+                <button
+                  className="btn btn-gold btn-sm"
+                  style={{ padding: '4px 8px' }}
+                  onClick={() => void handleSaveRoomName()}
+                >
+                  <Check size={12} /> 保存
+                </button>
+                <button
+                  className="btn btn-sm"
+                  style={{ padding: '4px 7px' }}
+                  onClick={() => setEditingRoomName(false)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+          </div>
           <p className="page-desc">
-            已布置 {items.length} / 20 件立体家具 · 柜内藏书 {totalBooksCount} 本 · {activeTheme.desc}
+            本房 {items.length} / 20 件家具 · {currentRoomBooksCount} 本藏书 · 全宫殿 4 间房共{' '}
+            {palaceTotals.totalItems} 件家具 / {palaceTotals.totalBooks} 本藏书
           </p>
         </div>
 
@@ -423,17 +670,17 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
               if (tourActive) {
                 setTourActive(false)
               } else {
-                handleStartTour()
+                void handleStartTour()
               }
             }}
           >
-            <Compass size={13} /> {tourActive ? '退出漫步' : '宫殿漫步复习'}
+            <Compass size={13} /> {tourActive ? '退出漫步' : '全宫殿漫步'}
           </button>
           <button
             className={`btn btn-sm ${showInventory ? 'btn-gold' : ''}`}
             onClick={() => setShowInventory((v) => !v)}
           >
-            <List size={13} /> 物品清单 ({items.length}/20)
+            <List size={13} /> 本房清单 ({items.length}/20)
           </button>
           <button
             className={`btn btn-sm ${showRewards ? 'btn-gold' : ''}`}
@@ -454,21 +701,29 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         </div>
       </div>
 
-      {/* 场景主题切换条（带专属配色缩略色卡） */}
+      {/* 多房间导览栏：每套风格即一间独立房间，带各自家具与藏书徽章 */}
       <div className="palace-theme-bar">
         <span className="muted row" style={{ fontSize: 12, gap: 5, flexShrink: 0 }}>
-          <Palette size={13} /> 书房主题
+          <DoorOpen size={13} /> 宫殿房间
         </span>
         <div className="palace-theme-pills">
-          {THEME_LIST.map((t) => {
-            const meta = PALACE_THEMES[t]
-            const active = activeTheme.id === t
+          {roomSummaries.map((rs) => {
+            const meta = PALACE_THEMES[rs.theme]
+            const active = activeTheme.id === rs.theme
+            const statusText =
+              rs.item_count === 0
+                ? '空房'
+                : rs.book_count > 0
+                  ? `${rs.item_count}件 · ${rs.book_count}书`
+                  : `${rs.item_count}件`
             return (
               <button
-                key={t}
+                key={rs.theme}
                 className={`palace-theme-pill ${active ? 'active' : ''}`}
-                title={meta.desc}
-                onClick={() => void handleSwitchTheme(t)}
+                title={`${rs.name}（${meta.desc}）· ${rs.item_count}/20 件家具`}
+                onClick={() => {
+                  if (!active) void enterRoom(rs.theme)
+                }}
               >
                 <span
                   className="palace-theme-swatch"
@@ -476,7 +731,8 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                     background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
                   }}
                 />
-                <span className="palace-theme-pill-label">{meta.label}</span>
+                <span className="palace-theme-pill-label">{rs.name}</span>
+                <span className="palace-room-meta">{statusText}</span>
               </button>
             )
           })}
@@ -532,7 +788,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
           {pendingReward && (
             <div className="badge badge-gold between" style={{ padding: '7px 12px', borderRadius: 10 }}>
               <span className="row" style={{ gap: 6 }}>
-                <Award size={14} /> 正在摆放成就摆件「{pendingReward.name}」：点击地板上任意空位即可放下
+                <Award size={14} /> 正在摆放唯一珍藏「{pendingReward.name}」：点击地板空位放下
               </span>
               <button
                 className="btn btn-sm"
@@ -596,18 +852,19 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             <div className="card col" style={{ gap: 10, borderColor: 'var(--accent)' }}>
               <div className="between">
                 <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
-                  <Compass size={15} color="var(--accent)" /> 宫殿漫步复习
+                  <Compass size={15} color="var(--accent)" /> 全宫殿漫步复习
                 </span>
                 <span className="badge badge-gold">
                   第 {(tourIndex % tourStops.length) + 1} / {tourStops.length} 站
                 </span>
               </div>
               <div className="muted" style={{ fontSize: 12.5 }}>
-                当前停靠在「{currentTourItem.name || ITEM_META[currentTourItem.item_type].label}」（共{' '}
+                当前位于【{currentRoomName}】·「
+                {currentTourItem.name || ITEM_META[currentTourItem.item_type].label}」（共{' '}
                 {currentTourItem.books?.length || (currentTourItem.link_type !== 'none' ? 1 : 0)} 本知识），先闭眼回忆里面存了什么，再开柜核对！
               </div>
               <div className="row" style={{ gap: 8 }}>
-                <button className="btn btn-sm" onClick={() => handleStepTour(-1)}>
+                <button className="btn btn-sm" onClick={() => void handleStepTour(-1)}>
                   <ChevronLeft size={14} /> 上一站
                 </button>
                 <button
@@ -617,7 +874,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                 >
                   <BookOpen size={13} /> 开柜翻书核对
                 </button>
-                <button className="btn btn-sm" onClick={() => handleStepTour(1)}>
+                <button className="btn btn-sm" onClick={() => void handleStepTour(1)}>
                   下一站 <ChevronRight size={14} />
                 </button>
               </div>
@@ -628,45 +885,96 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             <div className="card col" style={{ gap: 10 }}>
               <div className="between">
                 <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
-                  <Award size={15} color="var(--accent)" /> 学习成就纪念摆件
+                  <Award size={15} color="var(--accent)" /> 成就纪念摆件（全宫殿唯一）
                 </span>
                 <button className="btn btn-sm" onClick={() => setShowRewards(false)}>
                   收起
                 </button>
               </div>
               <div className="col" style={{ gap: 8 }}>
-                {rewards.map((rw) => (
-                  <div key={rw.skin_id} className="palace-reward-card">
-                    <div className="between" style={{ gap: 8 }}>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                        {rw.unlocked ? '✨ ' : '🔒 '}
-                        {rw.name}
+                {rewards.map((rw) => {
+                  const placedTheme = rw.placed_room_theme
+                    ? resolvePalaceTheme(rw.placed_room_theme).id
+                    : null
+                  const inCurrentRoom = placedTheme === activeTheme.id
+                  return (
+                    <div key={rw.skin_id} className="palace-reward-card">
+                      <div className="between" style={{ gap: 8 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                          {rw.unlocked ? '✨ ' : '🔒 '}
+                          {rw.name}
+                        </div>
+                        {rw.placed ? (
+                          <span className="badge badge-gold">
+                            已摆在 · {rw.placed_room_name || '本房'}
+                          </span>
+                        ) : rw.unlocked ? (
+                          <button
+                            className="btn btn-gold btn-sm"
+                            style={{ padding: '4px 10px', fontSize: 11.5 }}
+                            onClick={() => {
+                              setPendingReward(rw)
+                              onToast(`请点击「${currentRoomName}」地板空位摆放「${rw.name}」`, 'info')
+                            }}
+                          >
+                            摆进此房
+                          </button>
+                        ) : (
+                          <span className="muted row" style={{ fontSize: 11.5, gap: 3 }}>
+                            <Lock size={11} /> 未解锁
+                          </span>
+                        )}
                       </div>
-                      {rw.placed ? (
-                        <span className="badge badge-gold">已摆入书房</span>
-                      ) : rw.unlocked ? (
-                        <button
-                          className="btn btn-gold btn-sm"
-                          style={{ padding: '4px 10px', fontSize: 11.5 }}
-                          onClick={() => {
-                            setPendingReward(rw)
-                            onToast(`请点击地板空位摆放「${rw.name}」`, 'info')
-                          }}
-                        >
-                          摆进书房
-                        </button>
-                      ) : (
-                        <span className="muted row" style={{ fontSize: 11.5, gap: 3 }}>
-                          <Lock size={11} /> 未解锁
-                        </span>
-                      )}
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        {rw.description}
+                      </div>
+                      <div className="between" style={{ gap: 6, alignItems: 'center' }}>
+                        <div style={{ fontSize: 11.5, color: 'var(--accent)' }}>{rw.progress_text}</div>
+                        {rw.placed && rw.placed_item_id && (
+                          <div className="row" style={{ gap: 6 }}>
+                            {!inCurrentRoom && placedTheme && (
+                              <button
+                                className="btn btn-sm"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                onClick={() =>
+                                  void enterRoom(placedTheme, {
+                                    selectItemId: rw.placed_item_id,
+                                    focusZoom: 1.9,
+                                  })
+                                }
+                              >
+                                去看看
+                              </button>
+                            )}
+                            {!inCurrentRoom ? (
+                              <button
+                                className="btn btn-gold btn-sm"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                onClick={() => void handleBringRewardHere(rw)}
+                              >
+                                搬到此房
+                              </button>
+                            ) : (
+                              <button
+                                className="btn btn-sm"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                onClick={() => {
+                                  const found = items.find((i) => i.id === rw.placed_item_id)
+                                  if (found) {
+                                    setSelectedId(found.id)
+                                    focusCameraOnItem(found, 1.9)
+                                  }
+                                }}
+                              >
+                                定位查看
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {rw.description}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--accent)' }}>{rw.progress_text}</div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
@@ -675,7 +983,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             <div className="card col" style={{ gap: 8 }}>
               <div className="between">
                 <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
-                  <List size={15} color="var(--accent)" /> 房间全部家具 ({items.length}/20)
+                  <List size={15} color="var(--accent)" /> {currentRoomName}家具 ({items.length}/20)
                 </span>
                 <button className="btn btn-sm" onClick={() => setShowInventory(false)}>
                   收起
@@ -683,7 +991,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
               </div>
               {items.length === 0 ? (
                 <div className="muted" style={{ fontSize: 12 }}>
-                  房间里还没有家具，点击地板任意位置即可摆放。
+                  这间房还是空的，点击地板任意位置开始布置，或从其他房间把家具搬过来。
                 </div>
               ) : (
                 <div className="col" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
@@ -706,7 +1014,15 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                       >
                         <Icon size={14} color="var(--accent)" />
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: 600,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
                             {it.name || ITEM_META[it.item_type]?.label}
                           </div>
                           <div className="muted" style={{ fontSize: 11 }}>
@@ -717,7 +1033,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                           className="btn btn-sm btn-danger"
                           style={{ padding: '3px 7px' }}
                           disabled={it.is_reward}
-                          title={it.is_reward ? '纪念奖励不可删除' : '移出书房'}
+                          title={it.is_reward ? '纪念奖励不可删除' : '移出当前房间'}
                           onClick={(e) => {
                             e.stopPropagation()
                             void handleDeleteItemById(it)
@@ -737,10 +1053,12 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             <div className="card empty-state" style={{ flex: 1 }}>
               <Sparkles size={26} color="var(--accent)" />
               <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, color: 'var(--text-primary)' }}>
-                打造你的 2.5D 立体书房
+                {items.length === 0 ? `欢迎推开「${currentRoomName}」` : `打造你的「${currentRoomName}」`}
               </div>
-              <div className="muted" style={{ maxWidth: 270, lineHeight: 1.65 }}>
-                点地板空位放置书架、落地灯或挂画；按住家具可直接拖拽挪位；双击书架把真实笔记与错题放进书格！
+              <div className="muted" style={{ maxWidth: 280, lineHeight: 1.65 }}>
+                {items.length === 0
+                  ? '这是一间全新的独立空房间，按学科或心情自由布置吧！点击地板空位就能放家具，也可以去其他房间把书架连书一起搬过来。'
+                  : '点地板空位放置书架、落地灯或挂画；按住家具可直接拖拽挪位；双击书架把真实笔记与错题放进书格！'}
               </div>
             </div>
           ) : (
@@ -789,7 +1107,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   <button
                     className="btn btn-sm btn-danger"
                     disabled={selectedItem.is_reward}
-                    title={selectedItem.is_reward ? '纪念奖励不可删除' : '移出书房'}
+                    title={selectedItem.is_reward ? '纪念奖励不可删除' : '移出当前房间'}
                     onClick={() => void handleDelete()}
                   >
                     <Trash2 size={13} />
@@ -850,9 +1168,54 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   </div>
                 ) : (
                   <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-                    还没有放入书籍。点击上方「打开书架」把你的笔记、讲义或错题放进这件家具，书架格子里会实时长出彩色书脊！
+                    还没有放入书籍。点击上方「打开书架」把你的笔记、讲义或错题放进这件家具，书架会自动切换满书外观！
                   </div>
                 )}
+              </div>
+
+              {/* 跨房带书搬家 */}
+              <div className="card-subtle col" style={{ gap: 7 }}>
+                <div className="between">
+                  <span className="row" style={{ fontWeight: 600, fontSize: 12.5, gap: 5 }}>
+                    <ArrowRightLeft size={13} color="var(--accent)" /> 搬去其他房间
+                  </span>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    连同柜内藏书一并搬移
+                  </span>
+                </div>
+                <div className="palace-transfer-grid">
+                  {roomSummaries
+                    .filter((rs) => rs.theme !== activeTheme.id)
+                    .map((rs) => {
+                      const full = rs.item_count >= 20
+                      return (
+                        <button
+                          key={rs.theme}
+                          type="button"
+                          className="palace-transfer-btn"
+                          disabled={full}
+                          title={full ? '目标房间已满 20 件' : `将此家具搬入「${rs.name}」`}
+                          onClick={() => void handleTransferItemToRoom(selectedItem, rs.theme)}
+                        >
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 600,
+                              width: '100%',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {rs.name}
+                          </span>
+                          <span className="muted" style={{ fontSize: 10.5 }}>
+                            {full ? '已满 (20/20)' : `${rs.item_count}/20 件`}
+                          </span>
+                        </button>
+                      )
+                    })}
+                </div>
               </div>
 
               {/* 重命名 */}
@@ -872,7 +1235,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         </div>
       </div>
 
-      {/* 全屏「沉浸入室」书房视图：铺满窗口、滚轮拉近、自由漫游、双击开书柜/开关灯 */}
+      {/* 全屏「沉浸入室」书房视图：支持在 4 间独立房间之间直接推门穿梭 */}
       {immersiveRoom && (
         <div
           className={`palace-immersive-shell ${activeTheme.isLightBackdrop ? 'is-light' : ''}`}
@@ -882,25 +1245,32 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         >
           {/* 顶部沉浸浮动栏（右侧自动预留系统窗口控制按钮空间） */}
           <div className="palace-immersive-topbar">
-            <div className="palace-immersive-pill">
-              <span className="palace-immersive-title">{activeTheme.label}</span>
-              <div className="palace-immersive-swatches">
-                {THEME_LIST.map((t) => {
-                  const meta = PALACE_THEMES[t]
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      title={meta.label}
-                      className={`palace-immersive-swatch-btn ${activeTheme.id === t ? 'active' : ''}`}
+            <div className="palace-immersive-pill" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {roomSummaries.map((rs) => {
+                const meta = PALACE_THEMES[rs.theme]
+                const active = activeTheme.id === rs.theme
+                return (
+                  <button
+                    key={rs.theme}
+                    type="button"
+                    title={`${rs.name} · ${rs.item_count} 件家具`}
+                    className={`palace-immersive-room-btn ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      if (!active) void enterRoom(rs.theme)
+                    }}
+                  >
+                    <span
+                      className="palace-theme-swatch"
                       style={{
+                        width: 12,
+                        height: 12,
                         background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
                       }}
-                      onClick={() => void handleSwitchTheme(t)}
                     />
-                  )
-                })}
-              </div>
+                    <span>{rs.name}</span>
+                  </button>
+                )
+              })}
             </div>
 
             <div className="palace-immersive-actions">
@@ -908,7 +1278,11 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                 type="button"
                 className={`palace-immersive-btn ${!immersiveEditMode ? 'active' : ''}`}
                 onClick={() => setImmersiveEditMode((v) => !v)}
-                title={immersiveEditMode ? '当前：布置模式（点空地可放家具）' : '当前：漫游模式（拖空白处环顾书房，防误放家具）'}
+                title={
+                  immersiveEditMode
+                    ? '当前：布置模式（点空地可放家具）'
+                    : '当前：漫游模式（拖空白处环顾书房，防误放家具）'
+                }
               >
                 {immersiveEditMode ? <Wrench size={13} /> : <Eye size={13} />}
                 {immersiveEditMode ? '布置模式' : '沉浸漫游'}
@@ -916,9 +1290,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
               <button
                 type="button"
                 className={`palace-immersive-btn ${tourActive ? 'active' : ''}`}
-                onClick={() => (tourActive ? setTourActive(false) : handleStartTour())}
+                onClick={() => (tourActive ? setTourActive(false) : void handleStartTour())}
               >
-                <Compass size={13} /> {tourActive ? '退出漫步' : '漫步复习'}
+                <Compass size={13} /> {tourActive ? '退出漫步' : '全宫殿漫步'}
               </button>
               <button
                 type="button"
@@ -991,7 +1365,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             onDoubleClickItem={handleDoubleClickItem}
           />
 
-          {/* 沉浸态下选中家具的迷你浮卡（开关台灯 / 开柜翻书 / 拉近看它） */}
+          {/* 沉浸态下选中家具的迷你浮卡 */}
           {selectedItem && !tourActive && (
             <div className="palace-immersive-selected-bar">
               <span style={{ fontWeight: 700, fontSize: 13 }}>
@@ -1024,14 +1398,14 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             </div>
           )}
 
-          {/* 沉浸态下的漫步复习浮卡 */}
+          {/* 沉浸态下的全宫殿漫步复习浮卡 */}
           {tourActive && currentTourItem && (
             <div className="palace-immersive-selected-bar">
               <span style={{ fontWeight: 700, fontSize: 13 }}>
-                漫步第 {(tourIndex % tourStops.length) + 1}/{tourStops.length} 站 ·{' '}
+                【{currentRoomName}】第 {(tourIndex % tourStops.length) + 1}/{tourStops.length} 站 ·{' '}
                 {currentTourItem.name || ITEM_META[currentTourItem.item_type].label}
               </span>
-              <button type="button" className="palace-immersive-btn" onClick={() => handleStepTour(-1)}>
+              <button type="button" className="palace-immersive-btn" onClick={() => void handleStepTour(-1)}>
                 <ChevronLeft size={13} /> 上一站
               </button>
               <button
@@ -1041,7 +1415,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
               >
                 <BookOpen size={13} /> 开柜翻书核对
               </button>
-              <button type="button" className="palace-immersive-btn" onClick={() => handleStepTour(1)}>
+              <button type="button" className="palace-immersive-btn" onClick={() => void handleStepTour(1)}>
                 下一站 <ChevronRight size={13} />
               </button>
             </div>

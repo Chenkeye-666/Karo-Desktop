@@ -1,6 +1,6 @@
-"""palace 路由：全部 12 个端点（房间/主题/物品/多书入柜/空间复习/成就摆件）均已落地。"""
+"""palace 路由：全部 12 个端点（多房间切换/命名/家具摆放与跨房搬家/多书入柜/空间复习/全局成就摆件）。"""
 
-from flask import Blueprint, g
+from flask import Blueprint, g, request
 
 from app.common.auth import auth_required
 from app.common.errors import get_json_object
@@ -20,7 +20,8 @@ bp = Blueprint("palace", __name__, url_prefix="/api/v1/palace")
 @bp.get("/room")
 @auth_required
 def get_room():
-    return success(palace_service.get_room(g.user_id))
+    theme = (request.args.get("theme") or "").strip() or None
+    return success(palace_service.get_room(g.user_id, theme=theme))
 
 
 @bp.post("/items")
@@ -78,7 +79,8 @@ def review_shelf_book(item_id, book_id):
 @bp.get("/items")
 @auth_required
 def list_items():
-    return success(palace_service.list_items(g.user_id))
+    theme = (request.args.get("theme") or "").strip() or None
+    return success(palace_service.list_items(g.user_id, theme=theme))
 
 
 @bp.get("/rewards")

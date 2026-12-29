@@ -171,9 +171,80 @@ def create_app(config_object=Config):
         with app.app_context():
             db.create_all()
             _ensure_sqlite_twin_upgrades()
+            _ensure_sqlite_palace_upgrades()
 
     app.wsgi_app = _with_wechat_patch_override(app.wsgi_app)
     return app
+
+
+def _ensure_sqlite_palace_upgrades():
+    """本地 SQLite 幂等平滑升级：将旧版单房间 palace_room (UNIQUE user_id) 无损迁移为多房间 (UNIQUE user_id, theme)。"""
+    if db.engine.dialect.name != "sqlite":
+        return
+
+    with db.engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE type='table' AND name='palace_room'")
+        ).fetchone()
+        if not row or not row[0]:
+            return
+        ddl = str(row[0])
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(palace_room)")).fetchall()}
+
+    needs_rebuild = "uk_room_user_theme" not in ddl or "name" not in cols or "is_active" not in cols
+    if not needs_rebuild:
+        return
+
+    has_name = "name" in cols
+    has_active = "is_active" in cols
+    name_expr = "COALESCE(name, '')" if has_name else "''"
+    active_expr = "COALESCE(is_active, 1)" if has_active else "1"
+
+    raw_conn = db.engine.raw_connection()
+    try:
+        cur = raw_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=OFF")
+        cur.execute("BEGIN")
+        cur.execute(
+            """
+            CREATE TABLE palace_room_v2 (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                theme VARCHAR(32) NOT NULL DEFAULT 'library',
+                name VARCHAR(64) NOT NULL DEFAULT '',
+                is_active BOOLEAN NOT NULL DEFAULT 1,
+                grid_w INTEGER NOT NULL DEFAULT 10,
+                grid_h INTEGER NOT NULL DEFAULT 10,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                CONSTRAINT uk_room_user_theme UNIQUE (user_id, theme),
+                FOREIGN KEY(user_id) REFERENCES user_account (id)
+            )
+            """
+        )
+        cur.execute(
+            f"""
+            INSERT INTO palace_room_v2 (id, user_id, theme, name, is_active, grid_w, grid_h, created_at, updated_at)
+            SELECT id, user_id, theme, {name_expr}, {active_expr}, grid_w, grid_h, created_at, updated_at
+            FROM palace_room
+            """
+        )
+        cur.execute("DROP TABLE palace_room")
+        cur.execute("ALTER TABLE palace_room_v2 RENAME TO palace_room")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_room_user ON palace_room (user_id)")
+        cur.execute("COMMIT")
+        cur.execute("PRAGMA foreign_keys=ON")
+        fk_errors = cur.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_errors:
+            raise RuntimeError(f"palace_room 迁移后外键校验失败: {fk_errors}")
+    except Exception:
+        try:
+            raw_conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        raw_conn.close()
 
 
 def _ensure_sqlite_twin_upgrades():

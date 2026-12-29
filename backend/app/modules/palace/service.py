@@ -1,7 +1,6 @@
-"""palace 服务层：PLS-01 房间初始化 / PLS-02 摆放 / PLS-03 链接 / PLS-04 复习 / PLS-05 移动·重命名·删除·列表。
+"""palace 服务层：多房间记忆宫殿（每套主题对应一间独立房间）+ 家具/多书入柜/跨房搬家/全局成就摆件。"""
 
-rewards（PLS-06）与 update_theme（PLS-07）仍抛 NotImplementedError，由全局 handler 转 501。
-"""
+from datetime import timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
 
@@ -11,17 +10,26 @@ from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.brain import service as brain_service
 from app.modules.palace import repository
-from app.modules.palace.models import DEFAULT_ITEMS, MAX_BOOKS_PER_ITEM, MAX_ITEMS, _utcnow
+from app.modules.palace.models import (
+    DEFAULT_ITEMS,
+    DEFAULT_THEME,
+    MAX_BOOKS_PER_ITEM,
+    MAX_ITEMS,
+    REWARD_SKINS,
+    ROOM_DEFAULT_NAMES,
+    ROOM_THEMES,
+    _utcnow,
+)
 from app.modules.solve import service as solve_service
 
 
-def _ensure_room(user_id):
-    """唯一房间初始化入口：不存在则建默认房间 + 2 件默认物品，一次 commit。（PLS-01）"""
+def _ensure_initial_room(user_id):
+    """确保用户至少有一间活跃房间：若尚无任何房间，则创建默认 library 房 + 2 件迎新物品。"""
     room = repository.get_room_by_user(user_id)
     if room is not None:
         return room
     try:
-        room = repository.create_room(user_id)
+        room = repository.create_room(user_id, theme=DEFAULT_THEME, is_active=True)
         for item_type, grid_x, grid_y, z_index in DEFAULT_ITEMS:
             repository.add_item(room.id, user_id, item_type, grid_x, grid_y, "", z_index, "")
         db.session.commit()
@@ -32,6 +40,34 @@ def _ensure_room(user_id):
         if room is None:
             raise
         return room
+
+
+def _ensure_room_for_theme(user_id, theme, *, activate=False):
+    """按主题获取独立房间；若该主题房间尚不存在，则创建为完全空房间（0 件家具）。"""
+    if theme not in ROOM_THEMES:
+        raise ApiError("VALIDATION_ERROR", "不支持的房间主题", 422)
+
+    room = repository.get_room_by_theme(user_id, theme)
+    if room is None:
+        try:
+            room = repository.create_room(user_id, theme=theme, name="", is_active=activate)
+            if activate:
+                repository.set_active_room(user_id, room.id)
+                room.is_active = True
+            db.session.commit()
+            return room
+        except IntegrityError:
+            db.session.rollback()
+            room = repository.get_room_by_theme(user_id, theme)
+            if room is None:
+                raise
+
+    if activate and not room.is_active:
+        repository.set_active_room(user_id, room.id)
+        room.is_active = True
+        room.updated_at = _utcnow()
+        db.session.commit()
+    return room
 
 
 def _pick_slot(room, occupied, target_x, target_y):
@@ -68,30 +104,92 @@ def _pick_spine_color(link_type: str, link_id: int, requested: str = "") -> str:
     return palette[int(link_id) % len(palette)]
 
 
-def _serialize_item_with_books(item, books_map=None):
+def _serialize_item_with_books(item, books_map=None, room_map=None):
     if books_map is not None:
         books = books_map.get(item.id, [])
     else:
         books = repository.list_books_for_item(item.user_id, item.id)
-    return item.to_dict(books=books)
+    data = item.to_dict(books=books)
+    if room_map is not None:
+        rm = room_map.get(item.room_id)
+        if rm is not None:
+            data["room_theme"] = rm.theme
+            data["room_name"] = rm.display_name
+    return data
 
 
-def get_room(user_id):
-    """PLS-01：房间初始化 / 读取（含每件家具柜内真实藏书列表）。"""
-    account_service.ensure_active_user(user_id)
-    room = _ensure_room(user_id)
-    items = repository.list_items(user_id)
+def _build_rooms_overview(user_id, active_theme, *, all_rooms=None, all_items=None, books_map=None):
+    """构建全部 4 间宫殿房间的导览摘要列表（未踏入的房间以 0 件空房呈现）。"""
+    rooms = all_rooms if all_rooms is not None else repository.list_rooms_by_user(user_id)
+    items = all_items if all_items is not None else repository.list_items(user_id)
+    bmap = books_map if books_map is not None else repository.list_books_for_user(user_id)
+
+    by_theme = {r.theme: r for r in rooms}
+    item_count_by_room: dict[int, int] = {}
+    book_count_by_room: dict[int, int] = {}
+    for it in items:
+        item_count_by_room[it.room_id] = item_count_by_room.get(it.room_id, 0) + 1
+        book_count_by_room[it.room_id] = book_count_by_room.get(it.room_id, 0) + len(bmap.get(it.id, []))
+
+    overview = []
+    for theme in ROOM_THEMES:
+        rm = by_theme.get(theme)
+        default_name = ROOM_DEFAULT_NAMES.get(theme, theme)
+        overview.append(
+            {
+                "id": rm.id if rm is not None else None,
+                "theme": theme,
+                "name": rm.display_name if rm is not None else default_name,
+                "custom_name": rm.name if rm is not None else "",
+                "default_name": default_name,
+                "is_active": theme == active_theme,
+                "initialized": rm is not None,
+                "item_count": item_count_by_room.get(rm.id, 0) if rm is not None else 0,
+                "book_count": book_count_by_room.get(rm.id, 0) if rm is not None else 0,
+            }
+        )
+    return overview
+
+
+def _room_payload(user_id, room):
+    all_rooms = repository.list_rooms_by_user(user_id)
+    room_map = {r.id: r for r in all_rooms}
+    all_items = repository.list_items(user_id)
     books_map = repository.list_books_for_user(user_id)
+    room_items = [it for it in all_items if it.room_id == room.id]
     return {
-        "room": {"id": room.id, "theme": room.theme, "grid_w": room.grid_w, "grid_h": room.grid_h},
-        "items": [_serialize_item_with_books(item, books_map) for item in items],
+        "room": room.to_dict(),
+        "items": [_serialize_item_with_books(item, books_map, room_map) for item in room_items],
+        "rooms": _build_rooms_overview(
+            user_id,
+            room.theme,
+            all_rooms=all_rooms,
+            all_items=all_items,
+            books_map=books_map,
+        ),
     }
 
 
-def create_item(user_id, payload):
-    """PLS-02：摆放物品（目标格被占则按曼哈顿距离就近避让）。"""
+def get_room(user_id, theme=None):
+    """PLS-01：房间初始化 / 读取（不传 theme 返回当前活跃房；传 theme 则推门进入该独立房间）。"""
     account_service.ensure_active_user(user_id)
-    room = _ensure_room(user_id)
+    if theme:
+        room = _ensure_room_for_theme(user_id, theme, activate=True)
+    else:
+        room = _ensure_initial_room(user_id)
+    return _room_payload(user_id, room)
+
+
+def create_item(user_id, payload):
+    """PLS-02：摆放物品（目标格被占则按曼哈顿距离就近避让；成就摆件全宫殿限摆一件）。"""
+    account_service.ensure_active_user(user_id)
+    requested_theme = payload.get("room_theme")
+    if requested_theme:
+        room = _ensure_room_for_theme(user_id, requested_theme, activate=False)
+    else:
+        room = _ensure_initial_room(user_id)
+
+    target_room_id = room.id
     target_x = payload["grid_x"]
     target_y = payload["grid_y"]
     if not (0 <= target_x < room.grid_w) or not (0 <= target_y < room.grid_h):
@@ -103,56 +201,105 @@ def create_item(user_id, payload):
     name = payload.get("name") or ""
 
     # 结束 _ensure_room 可能开启的只读事务：让「房间行锁 + 计数 + 插入」落在一个新事务里。
-    # MySQL REPEATABLE READ 下，快照在拿到行锁之后的首次普通 SELECT 才建立，count_items 才能读到
-    # 并发方已提交的插入，避免 19 件时两请求并发各插一件变 21 件。
     db.session.rollback()
 
     for _ in range(2):
-        # 对已存在的 palace_room 主键行加 Record Lock（非 Gap Lock），同一用户的摆放请求由此串行。
-        room = repository.get_room_by_user_for_update(user_id)
+        room = repository.get_room_by_id_for_update(user_id, target_room_id)
         if room is None:
             raise ApiError("NOT_FOUND", "房间不存在", 404)
+
+        if skin_id in REWARD_SKINS:
+            existing_reward = repository.find_item_by_skin(user_id, skin_id)
+            if existing_reward is not None:
+                existing_room = repository.get_room_by_id(user_id, existing_reward.room_id)
+                room_label = existing_room.display_name if existing_room else "其他房间"
+                db.session.rollback()
+                raise ApiError(
+                    "PALACE_REWARD_LOCKED",
+                    f"该成就摆件已摆放在「{room_label}」中（全宫殿限摆一件），可在成就面板将其搬过来",
+                    409,
+                )
+
         if repository.count_items(user_id, room.id) >= MAX_ITEMS:
             db.session.rollback()
-            raise ApiError("PALACE_SLOT_LIMIT", "房间物品数量已达上限", 409)
+            raise ApiError("PALACE_SLOT_LIMIT", "当前房间物品数量已达上限（20 件），可切换到其他房间摆放", 409)
 
         occupied = repository.occupied_slots(user_id, room.id)
         if (target_x, target_y) in occupied:
             picked = _pick_slot(room, occupied, target_x, target_y)
             if picked is None:
                 db.session.rollback()
-                raise ApiError("PALACE_SLOT_LIMIT", "房间已无空位", 409)
+                raise ApiError("PALACE_SLOT_LIMIT", "当前房间已无空位", 409)
             grid_x, grid_y = picked
         else:
             grid_x, grid_y = target_x, target_y
         try:
             item = repository.add_item(room.id, user_id, item_type, grid_x, grid_y, skin_id, z_index, name)
             db.session.commit()
-            return item.to_dict(books=[])
+            return _serialize_item_with_books(item, {item.id: []}, {room.id: room})
         except IntegrityError:
             db.session.rollback()
     raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
 
 
 def update_item(user_id, item_id, payload):
-    """PLS-05：移动 / 重命名物品。"""
+    """PLS-05：同房移动 / 带书跨房搬家 / 重命名 / 切换皮肤状态。"""
     account_service.ensure_active_user(user_id)
     item = repository.get_item(user_id, item_id)
     if item is None:
         raise ApiError("NOT_FOUND", "物品不存在", 404)
 
-    if payload.get("name") is not None:
-        item.name = payload["name"]
-    if payload.get("skin_id") is not None:
-        item.skin_id = payload["skin_id"]
+    current_room = repository.get_room_by_id(user_id, item.room_id)
+    if current_room is None:
+        raise ApiError("NOT_FOUND", "房间不存在", 404)
 
+    target_room_theme = payload.get("target_room_theme")
     has_x = payload.get("grid_x") is not None
     has_y = payload.get("grid_y") is not None
-    if has_x and has_y:
-        room = repository.get_room_by_user(user_id)
+
+    # 跨房搬家：先确保目标房间已存在（懒创建为空房）
+    moving_across_rooms = bool(target_room_theme and target_room_theme != current_room.theme)
+    dest_room = current_room
+    if moving_across_rooms:
+        dest_room = _ensure_room_for_theme(user_id, target_room_theme, activate=False)
+        # 重新获取当前会话里的 item（_ensure_room_for_theme 可能 commit 了新房间）
+        item = repository.get_item(user_id, item_id)
+        if item is None:
+            raise ApiError("NOT_FOUND", "物品不存在", 404)
+        dest_room = repository.get_room_by_id_for_update(user_id, dest_room.id)
+        if dest_room is None:
+            raise ApiError("NOT_FOUND", "目标房间不存在", 404)
+        if repository.count_items(user_id, dest_room.id) >= MAX_ITEMS:
+            db.session.rollback()
+            raise ApiError("PALACE_SLOT_LIMIT", f"「{dest_room.display_name}」已摆满 20 件家具，无法继续搬入", 409)
+
+        occupied = repository.occupied_slots(user_id, dest_room.id)
+        if has_x and has_y:
+            gx, gy = payload["grid_x"], payload["grid_y"]
+            if not (0 <= gx < dest_room.grid_w) or not (0 <= gy < dest_room.grid_h):
+                raise ApiError("VALIDATION_ERROR", "坐标超出目标房间边界", 422)
+            if (gx, gy) in occupied:
+                raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
+        else:
+            # 未显式指定目标坐标时，优先保留原坐标，被占用则自动就近避让空位
+            pref_x = min(max(item.grid_x, 0), dest_room.grid_w - 1)
+            pref_y = min(max(item.grid_y, 0), dest_room.grid_h - 1)
+            if (pref_x, pref_y) not in occupied:
+                gx, gy = pref_x, pref_y
+            else:
+                picked = _pick_slot(dest_room, occupied, pref_x, pref_y)
+                if picked is None:
+                    db.session.rollback()
+                    raise ApiError("PALACE_SLOT_LIMIT", f"「{dest_room.display_name}」已无空位", 409)
+                gx, gy = picked
+
+        item.room_id = dest_room.id
+        item.grid_x = gx
+        item.grid_y = gy
+    elif has_x and has_y:
         grid_x = payload["grid_x"]
         grid_y = payload["grid_y"]
-        if not (0 <= grid_x < room.grid_w) or not (0 <= grid_y < room.grid_h):
+        if not (0 <= grid_x < current_room.grid_w) or not (0 <= grid_y < current_room.grid_h):
             raise ApiError("VALIDATION_ERROR", "坐标超出房间边界", 422)
         if (grid_x, grid_y) != (item.grid_x, item.grid_y):
             occupied = repository.occupied_slots(user_id, item.room_id)
@@ -161,12 +308,17 @@ def update_item(user_id, item_id, payload):
         item.grid_x = grid_x
         item.grid_y = grid_y
 
+    if payload.get("name") is not None:
+        item.name = payload["name"]
+    if payload.get("skin_id") is not None:
+        item.skin_id = payload["skin_id"]
+
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         raise ApiError("PALACE_SLOT_OCCUPIED", "目标网格已被占用", 409)
-    return _serialize_item_with_books(item)
+    return _serialize_item_with_books(item, room_map={dest_room.id: dest_room})
 
 
 def delete_item(user_id, item_id):
@@ -254,8 +406,6 @@ def review_item(user_id, item_id):
     if rowcount == 0:
         raise ApiError("NOT_FOUND", "物品不存在", 404)
 
-    # 仍在行锁保护内重读最新值（UPDATE 持 X 锁至提交），提交后不再访问已过期的 ORM 对象，
-    # 避免并发删除后 get_item() 返回 None 抛 AttributeError 500。
     db.session.refresh(item)
     review_count = item.review_count
     last_review_at = item.last_review_at
@@ -270,13 +420,24 @@ def review_item(user_id, item_id):
     }
 
 
-def list_items(user_id):
-    """PLS-05：物品管理列表。"""
+def list_items(user_id, theme=None):
+    """PLS-05：物品管理列表（可选按 theme 过滤；不传则返回全宫殿所有房间物品并附带 room_theme/room_name）。"""
     account_service.ensure_active_user(user_id)
-    _ensure_room(user_id)
-    items = repository.list_items(user_id)
+    _ensure_initial_room(user_id)
+    all_rooms = repository.list_rooms_by_user(user_id)
+    room_map = {r.id: r for r in all_rooms}
+    room_id_filter = None
+    if theme:
+        if theme not in ROOM_THEMES:
+            raise ApiError("VALIDATION_ERROR", "不支持的房间主题", 422)
+        target = next((r for r in all_rooms if r.theme == theme), None)
+        if target is None:
+            return {"items": []}
+        room_id_filter = target.id
+
+    items = repository.list_items(user_id, room_id=room_id_filter)
     books_map = repository.list_books_for_user(user_id)
-    return {"items": [_serialize_item_with_books(item, books_map) for item in items]}
+    return {"items": [_serialize_item_with_books(item, books_map, room_map) for item in items]}
 
 
 def add_shelf_book(user_id, item_id, payload):
@@ -396,17 +557,27 @@ def unlink_by_resource(user_id, resource_type, resource_id):
 
 
 def rewards(user_id):
-    """PLS-06：按本人真实专注时长、连续打卡、笔记与空间复习次数计算解锁的记忆宫殿纪念摆件。"""
+    """PLS-06：按本人真实专注时长、连续打卡、笔记与全宫殿空间复习次数计算解锁的纪念摆件（全宫殿唯一）。"""
     account_service.ensure_active_user(user_id)
-    _ensure_room(user_id)
+    _ensure_initial_room(user_id)
+    all_rooms = repository.list_rooms_by_user(user_id)
+    room_map = {r.id: r for r in all_rooms}
     items = repository.list_items(user_id)
-    placed_skins = {it.skin_id for it in items if it.skin_id}
+
+    placed_by_skin: dict[str, tuple[int, str, str]] = {}
+    for it in items:
+        if it.skin_id and it.skin_id not in placed_by_skin:
+            rm = room_map.get(it.room_id)
+            placed_by_skin[it.skin_id] = (
+                it.id,
+                rm.theme if rm else DEFAULT_THEME,
+                rm.display_name if rm else ROOM_DEFAULT_NAMES[DEFAULT_THEME],
+            )
     total_reviews = sum(int(it.review_count or 0) for it in items)
 
     total_focus_min = 0
     streak = 0
     try:
-        from datetime import timedelta
         from app.modules.timer import service as timer_service
 
         tstats = timer_service.get_stats(
@@ -425,59 +596,67 @@ def rewards(user_id):
     except Exception:
         pass
 
+    def _entry(skin_id, name, item_type, description, unlocked, progress_text):
+        placed_info = placed_by_skin.get(skin_id)
+        return {
+            "skin_id": skin_id,
+            "name": name,
+            "item_type": item_type,
+            "description": description,
+            "unlocked": unlocked,
+            "progress_text": progress_text,
+            "placed": placed_info is not None,
+            "placed_item_id": placed_info[0] if placed_info else None,
+            "placed_room_theme": placed_info[1] if placed_info else None,
+            "placed_room_name": placed_info[2] if placed_info else None,
+        }
+
     catalog = [
-        {
-            "skin_id": "reward_seal",
-            "name": "小雪海豹摆件",
-            "item_type": "box",
-            "description": "柳木诗梦送你的书房迎新礼，软萌镇纸陪伴每次翻书。",
-            "unlocked": True,
-            "progress_text": "已解锁 · 迎新纪念",
-            "placed": "reward_seal" in placed_skins,
-        },
-        {
-            "skin_id": "reward_orrery",
-            "name": "黄金星象仪",
-            "item_type": "lamp",
-            "description": "累计专注满 25 分钟或写下 1 篇笔记解锁，摆在地上会散发星光。",
-            "unlocked": total_focus_min >= 25 or note_count >= 1,
-            "progress_text": f"专注 {total_focus_min}/25 分钟 · 笔记 {note_count}/1 篇",
-            "placed": "reward_orrery" in placed_skins,
-        },
-        {
-            "skin_id": "reward_gramophone",
-            "name": "复古黄铜留声机",
-            "item_type": "box",
-            "description": "连续打卡满 2 天或完成 3 次空间复习解锁。",
-            "unlocked": streak >= 2 or total_reviews >= 3,
-            "progress_text": f"连签 {streak}/2 天 · 复习 {total_reviews}/3 次",
-            "placed": "reward_gramophone" in placed_skins,
-        },
-        {
-            "skin_id": "reward_trophy",
-            "name": "星辰荣誉奖杯",
-            "item_type": "plant",
-            "description": "本周专注满 120 分钟或累计复习满 10 次解锁。",
-            "unlocked": total_focus_min >= 120 or total_reviews >= 10,
-            "progress_text": f"专注 {total_focus_min}/120 分钟 · 复习 {total_reviews}/10 次",
-            "placed": "reward_trophy" in placed_skins,
-        },
+        _entry(
+            "reward_seal",
+            "小雪海豹摆件",
+            "box",
+            "柳木诗梦送你的书房迎新礼，全宫殿唯一珍藏，可随时搬去任意房间。",
+            True,
+            "已解锁 · 迎新纪念",
+        ),
+        _entry(
+            "reward_orrery",
+            "黄金星象仪",
+            "lamp",
+            "累计专注满 25 分钟或写下 1 篇笔记解锁，摆在地上会散发星光。",
+            total_focus_min >= 25 or note_count >= 1,
+            f"专注 {total_focus_min}/25 分钟 · 笔记 {note_count}/1 篇",
+        ),
+        _entry(
+            "reward_gramophone",
+            "复古黄铜留声机",
+            "box",
+            "连续打卡满 2 天或完成 3 次空间复习解锁。",
+            streak >= 2 or total_reviews >= 3,
+            f"连签 {streak}/2 天 · 复习 {total_reviews}/3 次",
+        ),
+        _entry(
+            "reward_trophy",
+            "星辰荣誉奖杯",
+            "plant",
+            "本周专注满 120 分钟或累计复习满 10 次解锁。",
+            total_focus_min >= 120 or total_reviews >= 10,
+            f"专注 {total_focus_min}/120 分钟 · 复习 {total_reviews}/10 次",
+        ),
     ]
     return {"items": catalog}
 
 
 def update_theme(user_id, payload):
-    """PLS-07：切换记忆宫殿 2.5D 房间主题。"""
+    """PLS-07：推门切换到指定独立房间（首次踏入自动创建为完全空房间），并支持自定义房间命名。"""
     account_service.ensure_active_user(user_id)
-    room = _ensure_room(user_id)
-    room.theme = payload["theme"]
-    room.updated_at = _utcnow()
-    db.session.commit()
-    return {
-        "room": {
-            "id": room.id,
-            "theme": room.theme,
-            "grid_w": room.grid_w,
-            "grid_h": room.grid_h,
-        }
-    }
+    theme = payload["theme"]
+    room = _ensure_room_for_theme(user_id, theme, activate=True)
+
+    if "name" in payload and payload["name"] is not None:
+        room.name = payload["name"]
+        room.updated_at = _utcnow()
+        db.session.commit()
+
+    return _room_payload(user_id, room)

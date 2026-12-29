@@ -306,8 +306,24 @@ export type PalaceRoomTheme = 'library' | 'warm_study' | 'snow_cabin' | 'cuphead
 export interface PalaceRoom {
   id: number
   theme: PalaceRoomTheme | string
+  name?: string
+  custom_name?: string
+  default_name?: string
+  is_active?: boolean
   grid_w: number
   grid_h: number
+}
+
+export interface PalaceRoomSummary {
+  id: number | null
+  theme: PalaceRoomTheme
+  name: string
+  custom_name: string
+  default_name: string
+  is_active: boolean
+  initialized: boolean
+  item_count: number
+  book_count: number
 }
 
 export interface PalaceShelfBook {
@@ -324,6 +340,8 @@ export interface PalaceShelfBook {
 export interface PalaceItem {
   id: number
   room_id: number
+  room_theme?: PalaceRoomTheme | string
+  room_name?: string
   item_type: PalaceItemType
   skin_id: string
   grid_x: number
@@ -357,6 +375,9 @@ export interface PalaceRewardItem {
   unlocked: boolean
   progress_text: string
   placed: boolean
+  placed_item_id?: number | null
+  placed_room_theme?: PalaceRoomTheme | string | null
+  placed_room_name?: string | null
 }
 
 // LOS

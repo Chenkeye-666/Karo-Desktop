@@ -2612,6 +2612,86 @@ input[type='range'] {
   flex-shrink: 0;
 }
 
+.palace-room-meta {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.12);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.palace-theme-pill.active .palace-room-meta {
+  background: rgba(180, 120, 44, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.palace-room-rename-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.palace-transfer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.palace-transfer-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  text-align: left;
+}
+
+.palace-transfer-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+.palace-transfer-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.palace-immersive-room-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.palace-immersive-room-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.palace-immersive-room-btn.active {
+  background: rgba(230, 184, 115, 0.24);
+  border-color: rgba(244, 214, 156, 0.72);
+  color: #ffe7ba;
+  font-weight: 600;
+}
+
 .palace-iso-stage.is-light-theme .palace-iso-hud {
   background: rgba(54, 39, 24, 0.72);
   color: #fcf6ec;

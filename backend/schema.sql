@@ -285,14 +285,17 @@ CREATE TABLE IF NOT EXISTS palace_room (
   id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id    BIGINT UNSIGNED NOT NULL,
   theme      VARCHAR(32) NOT NULL DEFAULT 'library',
+  name       VARCHAR(64) NOT NULL DEFAULT '',
+  is_active  TINYINT(1) NOT NULL DEFAULT 1,
   grid_w     INT NOT NULL DEFAULT 10,
   grid_h     INT NOT NULL DEFAULT 10,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  UNIQUE KEY uk_room_user (user_id),
+  UNIQUE KEY uk_room_user_theme (user_id, theme),
+  KEY idx_room_user (user_id),
   CONSTRAINT fk_room_user FOREIGN KEY (user_id) REFERENCES user_account (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='宫殿房间';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='宫殿房间（每用户按主题分独立房间）';
 
 CREATE TABLE IF NOT EXISTS palace_item (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

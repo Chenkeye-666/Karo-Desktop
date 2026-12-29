@@ -509,3 +509,236 @@ def test_palace_shelf_books_themes_rewards_and_lamp_skin(client, token, other_us
     assert rew_items["reward_seal"]["unlocked"] is True
     assert rew_items["reward_orrery"]["unlocked"] is True
 
+
+def test_multi_room_isolation_empty_new_rooms_and_rename(client, token):
+    """多房间独立架构：首房默认初始化；推门进入新房是完全空房；支持重命名与各自独立 20 件容量。"""
+    # 1. 默认首访进入 library（2 件默认家具），rooms 导览展示全部 4 间房
+    r_lib = _get_room(client, token).get_json()["data"]
+    assert r_lib["room"]["theme"] == "library"
+    assert len(r_lib["items"]) == 2
+    assert len(r_lib["rooms"]) == 4
+    summary_by_theme = {r["theme"]: r for r in r_lib["rooms"]}
+    assert summary_by_theme["library"]["item_count"] == 2
+    assert summary_by_theme["cuphead_parlor"]["item_count"] == 0
+    assert summary_by_theme["cuphead_parlor"]["initialized"] is False
+
+    # 2. 推门进入「茶杯绘本屋」：必须是完全空房间（0 件家具），且不污染星夜藏书室
+    r_cup = client.patch(
+        "/api/v1/palace/room",
+        json={"theme": "cuphead_parlor", "name": "英语阅读馆"},
+        headers=_headers(token),
+    )
+    assert r_cup.status_code == 200
+    cup_data = r_cup.get_json()["data"]
+    assert cup_data["room"]["theme"] == "cuphead_parlor"
+    assert cup_data["room"]["name"] == "英语阅读馆"
+    assert cup_data["items"] == []
+
+    # 3. 在茶杯绘本屋放 1 件落地灯，再切回 library，两间房家具严格隔离
+    created = _create_item(
+        client,
+        token,
+        {"item_type": "lamp", "grid_x": 0, "grid_y": 0, "name": "爵士灯"},
+    )
+    assert created.status_code == 201
+    assert created.get_json()["data"]["room_theme"] == "cuphead_parlor"
+
+    r_back = client.get("/api/v1/palace/room?theme=library", headers=_headers(token))
+    assert r_back.status_code == 200
+    back_data = r_back.get_json()["data"]
+    assert back_data["room"]["theme"] == "library"
+    assert len(back_data["items"]) == 2
+    by_theme2 = {r["theme"]: r for r in back_data["rooms"]}
+    assert by_theme2["cuphead_parlor"]["name"] == "英语阅读馆"
+    assert by_theme2["cuphead_parlor"]["item_count"] == 1
+
+    # 4. 传空字符串 name 恢复默认房名
+    r_reset = client.patch(
+        "/api/v1/palace/room",
+        json={"theme": "cuphead_parlor", "name": ""},
+        headers=_headers(token),
+    )
+    assert r_reset.status_code == 200
+    assert r_reset.get_json()["data"]["room"]["name"] == "茶杯绘本屋"
+
+
+def test_cross_room_transfer_with_books_and_global_unique_reward(client, token, app):
+    """家具带书一键跨房搬家 + 成就纪念摆件全宫殿唯一一件。"""
+    # 1. 在默认 library 建一个书架并放入一篇真实笔记
+    shelf_id = _create_item(
+        client,
+        token,
+        {"item_type": "bookshelf", "grid_x": 2, "grid_y": 0, "name": "线性代数书架"},
+    ).get_json()["data"]["id"]
+    with app.app_context():
+        note = BrainNote(user_id=1, title="特征值与特征向量", content_md="Av = λv", tags=["数学"])
+        db.session.add(note)
+        db.session.commit()
+        note_id = note.id
+
+    b_resp = client.post(
+        f"/api/v1/palace/items/{shelf_id}/books",
+        json={"link_type": "note", "link_id": note_id},
+        headers=_headers(token),
+    )
+    assert b_resp.status_code == 201
+
+    # 2. 在 snow_cabin 的 (2, 0) 先占一个格，然后把书架跨房搬去 snow_cabin（应自动避让空位且保留真书）
+    occ = _create_item(
+        client,
+        token,
+        {"item_type": "plant", "grid_x": 2, "grid_y": 0, "room_theme": "snow_cabin"},
+    )
+    assert occ.status_code == 201
+
+    moved = _patch_item(client, token, shelf_id, {"target_room_theme": "snow_cabin"})
+    assert moved.status_code == 200
+    moved_data = moved.get_json()["data"]
+    assert moved_data["room_theme"] == "snow_cabin"
+    assert (moved_data["grid_x"], moved_data["grid_y"]) != (2, 0)
+    assert len(moved_data["books"]) == 1
+    assert moved_data["books"][0]["title"] == "特征值与特征向量"
+
+    # library 里已不再有该书架，snow_cabin 里有 2 件（绿植 + 搬来的书架）
+    lib_items = client.get("/api/v1/palace/items?theme=library", headers=_headers(token)).get_json()["data"]["items"]
+    snow_items = client.get("/api/v1/palace/items?theme=snow_cabin", headers=_headers(token)).get_json()["data"]["items"]
+    assert all(it["id"] != shelf_id for it in lib_items)
+    assert len(snow_items) == 2
+
+    # 3. 成就摆件全宫殿唯一：先摆到 warm_study，再尝试摆到 library 应返回 409 PALACE_REWARD_LOCKED
+    seal = _create_item(
+        client,
+        token,
+        {
+            "item_type": "box",
+            "grid_x": 4,
+            "grid_y": 4,
+            "name": "小雪海豹摆件",
+            "skin_id": "reward_seal",
+            "room_theme": "warm_study",
+        },
+    )
+    assert seal.status_code == 201
+    seal_id = seal.get_json()["data"]["id"]
+
+    dup = _create_item(
+        client,
+        token,
+        {
+            "item_type": "box",
+            "grid_x": 5,
+            "grid_y": 5,
+            "name": "小雪海豹摆件",
+            "skin_id": "reward_seal",
+            "room_theme": "library",
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.get_json()["error"]["code"] == "PALACE_REWARD_LOCKED"
+
+    # rewards 接口准确汇报已摆放在 warm_study
+    rew = client.get("/api/v1/palace/rewards", headers=_headers(token)).get_json()["data"]["items"]
+    seal_rw = next(r for r in rew if r["skin_id"] == "reward_seal")
+    assert seal_rw["placed"] is True
+    assert seal_rw["placed_item_id"] == seal_id
+    assert seal_rw["placed_room_theme"] == "warm_study"
+    assert seal_rw["placed_room_name"] == "午后宣纸书斋"
+
+    # 将小雪海豹跨房搬去 library 后，rewards 归属同步更新为 library
+    assert _patch_item(client, token, seal_id, {"target_room_theme": "library"}).status_code == 200
+    rew2 = client.get("/api/v1/palace/rewards", headers=_headers(token)).get_json()["data"]["items"]
+    seal_rw2 = next(r for r in rew2 if r["skin_id"] == "reward_seal")
+    assert seal_rw2["placed_room_theme"] == "library"
+    assert seal_rw2["placed_room_name"] == "星夜藏书室"
+
+
+def test_sqlite_legacy_single_room_migration(tmp_path):
+    """旧版单房间 SQLite（uk_room_user）重启升级时自动无损迁移为多房间，保留全部既有家具。"""
+    import sqlite3
+    from app import create_app
+    from app.config import Config
+
+    db_file = tmp_path / "legacy_palace.db"
+    conn = sqlite3.connect(db_file)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE user_account (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                phone VARCHAR(20),
+                nickname VARCHAR(32) NOT NULL DEFAULT '',
+                avatar_url VARCHAR(255) NOT NULL DEFAULT '',
+                grade VARCHAR(32) NOT NULL DEFAULT '',
+                major VARCHAR(64) NOT NULL DEFAULT '',
+                goal VARCHAR(128) NOT NULL DEFAULT '',
+                status VARCHAR(16) NOT NULL DEFAULT 'active',
+                last_login_at DATETIME,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE palace_room (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                theme VARCHAR(32) NOT NULL DEFAULT 'library',
+                grid_w INTEGER NOT NULL DEFAULT 10,
+                grid_h INTEGER NOT NULL DEFAULT 10,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT uk_room_user UNIQUE (user_id),
+                FOREIGN KEY(user_id) REFERENCES user_account (id)
+            );
+            CREATE TABLE palace_item (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                room_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                item_type VARCHAR(32) NOT NULL,
+                skin_id VARCHAR(32) NOT NULL DEFAULT '',
+                grid_x INTEGER NOT NULL DEFAULT 0,
+                grid_y INTEGER NOT NULL DEFAULT 0,
+                z_index INTEGER NOT NULL DEFAULT 0,
+                link_type VARCHAR(16) NOT NULL DEFAULT 'none',
+                link_id INTEGER,
+                name VARCHAR(64) NOT NULL DEFAULT '',
+                is_reward BOOLEAN NOT NULL DEFAULT 0,
+                review_count INTEGER NOT NULL DEFAULT 0,
+                last_review_at DATETIME,
+                version INTEGER NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT uk_item_slot UNIQUE (room_id, grid_x, grid_y),
+                FOREIGN KEY(room_id) REFERENCES palace_room (id),
+                FOREIGN KEY(user_id) REFERENCES user_account (id)
+            );
+            INSERT INTO user_account (id, nickname) VALUES (1, '旧版同学');
+            INSERT INTO palace_room (id, user_id, theme) VALUES (1, 1, 'cuphead_parlor');
+            INSERT INTO palace_item (id, room_id, user_id, item_type, grid_x, grid_y, name)
+            VALUES (10, 1, 1, 'bookshelf', 0, 0, '历史旧书架');
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    class LegacyCfg(Config):
+        TESTING = True
+        CREATE_ALL = True
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_file.as_posix()}"
+
+    migrated_app = create_app(LegacyCfg)
+    with migrated_app.app_context():
+        from app.modules.palace.models import PalaceRoom
+        from app.modules.palace import service as palace_service
+
+        # 老房间和老家具原位保留
+        res = palace_service.get_room(1)
+        assert res["room"]["id"] == 1
+        assert res["room"]["theme"] == "cuphead_parlor"
+        assert len(res["items"]) == 1 and res["items"][0]["name"] == "历史旧书架"
+
+        # 立刻可以推门进入第二间房（library），且为完全空房
+        res2 = palace_service.update_theme(1, {"theme": "library"})
+        assert res2["room"]["theme"] == "library"
+        assert res2["items"] == []
+        assert db.session.query(PalaceRoom).filter_by(user_id=1).count() == 2
+        db.engine.dispose()
+

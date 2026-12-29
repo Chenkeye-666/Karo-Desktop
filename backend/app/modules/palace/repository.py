@@ -10,25 +10,72 @@
 from sqlalchemy import delete, update
 
 from app.extensions import db
-from app.modules.palace.models import MAX_INT64, PalaceItem, PalaceRoom, PalaceShelfBook
+from app.modules.palace.models import DEFAULT_THEME, MAX_INT64, PalaceItem, PalaceRoom, PalaceShelfBook
 
 
 def get_room_by_user(user_id):
-    """按 user_id 查 palace_room；无则 None。（PLS-01）"""
-    return PalaceRoom.query.filter_by(user_id=user_id).first()
+    """按 user_id 查当前活跃 palace_room（优先 is_active=True，回退首间房）；无则 None。（PLS-01）"""
+    return (
+        PalaceRoom.query.filter_by(user_id=user_id)
+        .order_by(PalaceRoom.is_active.desc(), PalaceRoom.updated_at.desc(), PalaceRoom.id.asc())
+        .first()
+    )
+
+
+def get_room_by_id(user_id, room_id):
+    """按 id + user_id 查指定 palace_room；无则 None。"""
+    if not isinstance(room_id, int) or room_id <= 0 or room_id > MAX_INT64:
+        return None
+    return PalaceRoom.query.filter_by(id=room_id, user_id=user_id).first()
+
+
+def get_room_by_id_for_update(user_id, room_id):
+    """按 id + user_id 查 palace_room 并加行锁（SELECT ... FOR UPDATE）。"""
+    if not isinstance(room_id, int) or room_id <= 0 or room_id > MAX_INT64:
+        return None
+    return PalaceRoom.query.filter_by(id=room_id, user_id=user_id).with_for_update().first()
+
+
+def get_room_by_theme(user_id, theme):
+    """按 user_id + theme 查指定主题房间；无则 None。"""
+    return PalaceRoom.query.filter_by(user_id=user_id, theme=theme).first()
+
+
+def get_room_by_theme_for_update(user_id, theme):
+    """按 user_id + theme 查房间并加行锁。"""
+    return PalaceRoom.query.filter_by(user_id=user_id, theme=theme).with_for_update().first()
 
 
 def get_room_by_user_for_update(user_id):
-    """按 user_id 查 palace_room 并加行锁（SELECT ... FOR UPDATE）；无则 None。（PLS-02 并发上限）"""
-    return PalaceRoom.query.filter_by(user_id=user_id).with_for_update().first()
+    """按 user_id 查当前活跃房间并加行锁；无则 None。（PLS-02 并发上限）"""
+    return (
+        PalaceRoom.query.filter_by(user_id=user_id)
+        .order_by(PalaceRoom.is_active.desc(), PalaceRoom.updated_at.desc(), PalaceRoom.id.asc())
+        .with_for_update()
+        .first()
+    )
 
 
-def create_room(user_id):
+def list_rooms_by_user(user_id):
+    """按 user_id 查用户已拥有的全部房间，按 id 升序。"""
+    return PalaceRoom.query.filter_by(user_id=user_id).order_by(PalaceRoom.id.asc()).all()
+
+
+def create_room(user_id, theme=DEFAULT_THEME, name="", is_active=True):
     """构造 palace_room 并 add + flush（不 commit）。（PLS-01）"""
-    room = PalaceRoom(user_id=user_id)
+    room = PalaceRoom(user_id=user_id, theme=theme, name=name, is_active=is_active)
     db.session.add(room)
     db.session.flush()
     return room
+
+
+def set_active_room(user_id, room_id):
+    """将用户指定房间设为唯一活跃房，其余房间置为非活跃（不 commit）。"""
+    db.session.execute(
+        update(PalaceRoom)
+        .where(PalaceRoom.user_id == user_id)
+        .values(is_active=(PalaceRoom.id == room_id))
+    )
 
 
 def get_item(user_id, item_id):
@@ -38,9 +85,19 @@ def get_item(user_id, item_id):
     return PalaceItem.query.filter_by(id=item_id, user_id=user_id).first()
 
 
-def list_items(user_id):
-    """按 user_id 查全部物品，id 升序。（PLS-05）"""
-    return PalaceItem.query.filter_by(user_id=user_id).order_by(PalaceItem.id.asc()).all()
+def find_item_by_skin(user_id, skin_id):
+    """按 user_id + skin_id 查全宫殿内是否已存在指定皮肤摆件；无则 None。"""
+    if not skin_id:
+        return None
+    return PalaceItem.query.filter_by(user_id=user_id, skin_id=skin_id).first()
+
+
+def list_items(user_id, room_id=None):
+    """按 user_id（可选按 room_id）查物品，id 升序。（PLS-05）"""
+    q = PalaceItem.query.filter_by(user_id=user_id)
+    if room_id is not None:
+        q = q.filter_by(room_id=room_id)
+    return q.order_by(PalaceItem.id.asc()).all()
 
 
 def count_items(user_id, room_id):
@@ -50,7 +107,11 @@ def count_items(user_id, room_id):
 
 def occupied_slots(user_id, room_id):
     """返回 user_id + room_id 下已占用的 (grid_x, grid_y) 集合。（PLS-02）"""
-    rows = PalaceItem.query.filter_by(user_id=user_id, room_id=room_id).with_entities(PalaceItem.grid_x, PalaceItem.grid_y).all()
+    rows = (
+        PalaceItem.query.filter_by(user_id=user_id, room_id=room_id)
+        .with_entities(PalaceItem.grid_x, PalaceItem.grid_y)
+        .all()
+    )
     return {(x, y) for x, y in rows}
 
 
