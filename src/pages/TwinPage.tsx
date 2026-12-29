@@ -138,6 +138,17 @@ export function TwinPage({
   const [searchResults, setSearchResults] = useState<TwinMemoryItem[]>([])
   const [personalizedEnabled, setPersonalizedEnabled] = useState(true)
 
+  useEffect(() => {
+    const onTourStep = (e: Event) => {
+      const detail = (e as CustomEvent<{ nav?: string }>).detail
+      if (detail?.nav === 'twin') {
+        setViewMode('standard')
+      }
+    }
+    window.addEventListener('xingye:tour-step', onTourStep)
+    return () => window.removeEventListener('xingye:tour-step', onTourStep)
+  }, [])
+
   const rawAvatarId: TwinAvatarId = (profile?.avatar_id as TwinAvatarId) || 'a1'
   const currentAvatarId: TwinAvatarId =
     isCustomAvatarId(rawAvatarId) && !customOcs.some((c) => c.id === rawAvatarId)
@@ -1112,7 +1123,11 @@ export function TwinPage({
         </div>
 
         {/* 右侧：宽舒对话舞台 + 情景快捷按钮 */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, padding: '14px 22px 16px' }}>
+        <div
+          className="card"
+          data-tour="twin-chat"
+          style={{ display: 'flex', flexDirection: 'column', minHeight: 0, padding: '14px 22px 16px' }}
+        >
           <div className="between" style={{ paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="row" style={{ gap: 9 }}>

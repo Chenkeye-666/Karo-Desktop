@@ -57,7 +57,7 @@ export function SidebarThemePicker({ currentTheme, onSelectTheme }: SidebarTheme
   const darkThemes = APP_THEMES.filter((t) => t.group === 'dark')
 
   return (
-    <div className="theme-picker-wrap" ref={wrapRef}>
+    <div className="theme-picker-wrap" data-tour="sidebar-theme" ref={wrapRef}>
       {open && (
         <div className="theme-popover" role="dialog" aria-label="选择外观主题">
           <div className="theme-popover-header">

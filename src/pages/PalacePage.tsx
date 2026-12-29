@@ -252,6 +252,20 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
     }
   }, [immersiveRoom, activeTheme.isLightBackdrop, onImmersiveSurfaceChange])
 
+  // 新手引导切到记忆宫殿时自动退出沉浸全屏，确保聚光灯锚点正常定位
+  useEffect(() => {
+    const onTourStep = (e: Event) => {
+      const detail = (e as CustomEvent<{ nav?: string }>).detail
+      if (detail?.nav === 'palace') {
+        setImmersiveRoom(false)
+        setImmersiveEditMode(false)
+        setCabinetItemId(null)
+      }
+    }
+    window.addEventListener('xingye:tour-step', onTourStep)
+    return () => window.removeEventListener('xingye:tour-step', onTourStep)
+  }, [])
+
   // ESC 键退出沉浸书房（若正打开实木书柜阅读器，则先关闭书柜）
   useEffect(() => {
     if (!immersiveRoom) return
@@ -702,7 +716,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
       </div>
 
       {/* 多房间导览栏：每套风格即一间独立房间，带各自家具与藏书徽章 */}
-      <div className="palace-theme-bar">
+      <div className="palace-theme-bar" data-tour="palace-rooms">
         <span className="muted row" style={{ fontSize: 12, gap: 5, flexShrink: 0 }}>
           <DoorOpen size={13} /> 宫殿房间
         </span>

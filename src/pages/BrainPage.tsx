@@ -655,6 +655,17 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     }
   }
 
+  useEffect(() => {
+    const onTourStep = (e: Event) => {
+      const detail = (e as CustomEvent<{ nav?: string; stepId?: string }>).detail
+      if (detail?.nav === 'brain' && detail?.stepId === 'brain-editor') {
+        setTab('notes')
+      }
+    }
+    window.addEventListener('xingye:tour-step', onTourStep)
+    return () => window.removeEventListener('xingye:tour-step', onTourStep)
+  }, [])
+
   return (
     <div className="page-full" onMouseDown={() => setSelPop(null)}>
       {/* 划词悬浮工具条：选中即出卡 / 选中即问当前学伴 */}
@@ -764,7 +775,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             </div>
           </div>
 
-          <div className="card col" style={{ minHeight: 0, padding: '16px 22px 14px', gap: 10 }}>
+          <div className="card col" data-tour="brain-editor" style={{ minHeight: 0, padding: '16px 22px 14px', gap: 10 }}>
             <div className="between" style={{ borderBottom: '1px solid var(--border-subtle)', paddingBottom: 10 }}>
               <input
                 className="editor-title-input"

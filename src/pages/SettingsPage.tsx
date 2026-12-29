@@ -94,6 +94,17 @@ export function SettingsPage({
     setForm(desktopSettings)
   }, [desktopSettings])
 
+  useEffect(() => {
+    const onTourStep = (e: Event) => {
+      const detail = (e as CustomEvent<{ nav?: string; stepId?: string }>).detail
+      if (detail?.nav === 'settings' && detail?.stepId === 'settings-ai') {
+        setTab('ai')
+      }
+    }
+    window.addEventListener('xingye:tour-step', onTourStep)
+    return () => window.removeEventListener('xingye:tour-step', onTourStep)
+  }, [])
+
   const loadAccountData = useCallback(async () => {
     try {
       const [meRes, profRes, devRes, reqRes] = await Promise.all([

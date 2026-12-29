@@ -288,6 +288,7 @@ export function App() {
       <OnboardingGuide
         open={guideOpen}
         immersive={immersive}
+        currentNav={nav}
         onNavigate={setNav}
         onFinish={handleFinishGuide}
       />

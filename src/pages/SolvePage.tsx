@@ -357,6 +357,17 @@ export function SolvePage({
     }
   }
 
+  useEffect(() => {
+    const onTourStep = (e: Event) => {
+      const detail = (e as CustomEvent<{ nav?: string; stepId?: string }>).detail
+      if (detail?.nav === 'solve' && (detail?.stepId === 'solve-input' || detail?.stepId === 'solve-stage')) {
+        setTab('solve')
+      }
+    }
+    window.addEventListener('xingye:tour-step', onTourStep)
+    return () => window.removeEventListener('xingye:tour-step', onTourStep)
+  }, [])
+
   async function handleDeleteWrong(id: number) {
     try {
       await api.deleteWrong(id)
@@ -376,7 +387,7 @@ export function SolvePage({
             支持 Ctrl+Shift+Q 全局截屏识题 · 苏格拉底分步引导 · 错题变式验收与一键转闪卡
           </p>
         </div>
-        <div className="row" style={{ gap: 10 }}>
+        <div className="row" data-tour="solve-header" style={{ gap: 10 }}>
           {window.karoDesktop && (
             <button
               className="btn btn-sm"
@@ -509,7 +520,7 @@ export function SolvePage({
           </div>
 
           {/* 右侧演草纸：支持「苏格拉底渐进引导」与「分步演算全解」双视图 */}
-          <div className="card col" style={{ minHeight: 0, overflow: 'hidden' }}>
+          <div className="card col" data-tour="solve-stage" style={{ minHeight: 0, overflow: 'hidden' }}>
             <div className="between" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
               <div className="row" style={{ gap: 9 }}>
                 <img
