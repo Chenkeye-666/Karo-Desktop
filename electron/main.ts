@@ -18,7 +18,30 @@ import { pathToFileURL } from 'node:url'
 import { DndManager } from './dndManager'
 import { registerMediaIpc, registerMediaProtocol } from './media'
 import type { SyncedTimerState, TimerCommandPayload } from './preload'
-import { DEFAULT_SETTINGS, DesktopSettings, FlaskSidecar } from './sidecar'
+import { DEFAULT_SETTINGS, DesktopSettings, DesktopTheme, FlaskSidecar } from './sidecar'
+
+const THEME_WINDOW_BG: Record<Exclude<DesktopTheme, 'dark'>, string> = {
+  light: '#f5f1e8',
+  cuphead: '#f3e7ce',
+  espresso: '#15110f',
+  twilight: '#100f1b',
+  matcha: '#0e1513',
+  obsidian: '#101013',
+}
+
+function normalizeTheme(raw: unknown): Exclude<DesktopTheme, 'dark'> {
+  if (
+    raw === 'light' ||
+    raw === 'cuphead' ||
+    raw === 'espresso' ||
+    raw === 'twilight' ||
+    raw === 'matcha' ||
+    raw === 'obsidian'
+  ) {
+    return raw
+  }
+  return 'espresso'
+}
 
 // 允许沉浸壁纸视频与自然环境白噪音无需额外手势即可平滑淡入
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -110,7 +133,7 @@ function loadSettings(): DesktopSettings {
       visionApiKey: decryptSecret(parsed?.visionApiKeyEnc, parsed?.visionApiKey),
       aiDailyQuota: Number(parsed?.aiDailyQuota) || DEFAULT_SETTINGS.aiDailyQuota,
       ocrDailyQuota: Number(parsed?.ocrDailyQuota) || DEFAULT_SETTINGS.ocrDailyQuota,
-      theme: parsed?.theme === 'light' ? 'light' : 'dark',
+      theme: normalizeTheme(parsed?.theme),
       closeToTray: Boolean(parsed?.closeToTray),
       focusSceneId: typeof parsed?.focusSceneId === 'string' && parsed.focusSceneId ? parsed.focusSceneId : DEFAULT_SETTINGS.focusSceneId,
       focusAutoImmersive: Boolean(parsed?.focusAutoImmersive),
@@ -442,7 +465,7 @@ function createTray(): void {
 
 async function createWindow() {
   const settings = loadSettings()
-  const isDarkInit = settings.theme !== 'light'
+  const initBg = THEME_WINDOW_BG[normalizeTheme(settings.theme)]
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -450,7 +473,7 @@ async function createWindow() {
     minHeight: 700,
     title: '星页',
     icon: getAppIconPath(),
-    backgroundColor: isDarkInit ? '#0d1017' : '#f5f1e8',
+    backgroundColor: initBg,
     autoHideMenuBar: true,
     frame: false,
     webPreferences: {
@@ -525,7 +548,7 @@ function registerIpc() {
   ipcMain.handle('karo:save-settings', async (_event, partial: Partial<DesktopSettings>, restartBackend = true) => {
     const next = saveSettings(partial)
     if (mainWindow && !mainWindow.isDestroyed() && partial.theme) {
-      mainWindow.setBackgroundColor(next.theme === 'light' ? '#f5f1e8' : '#0d1017')
+      mainWindow.setBackgroundColor(THEME_WINDOW_BG[normalizeTheme(next.theme)])
     }
     let status = sidecar?.getStatus() ?? null
     if (restartBackend && sidecar) {

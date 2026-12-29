@@ -4,6 +4,8 @@ import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 
+export type DesktopTheme = 'light' | 'cuphead' | 'espresso' | 'twilight' | 'matcha' | 'obsidian' | 'dark'
+
 export interface DesktopSettings {
   llmApiKey: string
   llmBaseUrl: string
@@ -14,7 +16,7 @@ export interface DesktopSettings {
   aiDailyQuota: number
   ocrDailyQuota: number
   autoLoginPhone: string
-  theme: 'dark' | 'light'
+  theme: DesktopTheme
   closeToTray: boolean
   focusSceneId: string
   focusAutoImmersive: boolean
@@ -34,7 +36,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   aiDailyQuota: 200,
   ocrDailyQuota: 50,
   autoLoginPhone: '13800000001',
-  theme: 'dark',
+  theme: 'espresso',
   closeToTray: false,
   focusSceneId: 'sanctuary',
   focusAutoImmersive: false,

@@ -8,6 +8,7 @@ import {
   Download,
   FolderOpen,
   KeyRound,
+  Palette,
   RefreshCw,
   Save,
   Shield,
@@ -18,6 +19,8 @@ import {
 } from 'lucide-react'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import { api } from '../api/client'
+import { SettingsThemeGrid } from '../components/ThemePalettePicker'
+import { resolveAppTheme } from '../constants/themes'
 import {
   hydrateAnswersFromProfile,
   loadSavedQuestionnaireAnswers,
@@ -346,6 +349,21 @@ export function SettingsPage({
           </div>
 
           <div className="col" style={{ gap: 16 }}>
+            <div className="card col">
+              <div className="card-title">
+                <span className="row"><Palette size={15} color="var(--accent)" /> 外观主题色盘</span>
+                <span className="muted" style={{ fontSize: 12 }}>当前：{resolveAppTheme(form.theme).label}</span>
+              </div>
+              <SettingsThemeGrid
+                currentTheme={form.theme}
+                onSelectTheme={(nextTheme) => {
+                  const next = { ...form, theme: nextTheme }
+                  setForm(next)
+                  void onSaveDesktopSettings({ theme: nextTheme }, false)
+                }}
+              />
+            </div>
+
             <div className="card col">
               <div className="card-title">
                 <span className="row"><SlidersHorizontal size={15} color="var(--accent)" /> 桌面体验</span>

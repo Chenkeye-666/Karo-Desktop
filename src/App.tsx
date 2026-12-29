@@ -6,6 +6,7 @@ import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/Onboarding
 import { NavKey, Sidebar } from './components/Sidebar'
 import { ToastMessage, ToastStack } from './components/Toast'
 import { WindowControls } from './components/WindowControls'
+import { applyAppThemeToDocument, type AppThemeId, isDarkAppTheme, resolveAppTheme } from './constants/themes'
 import { BrainPage } from './pages/BrainPage'
 import { PalacePage } from './pages/PalacePage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -24,7 +25,7 @@ const FALLBACK_SETTINGS: DesktopSettings = {
   aiDailyQuota: 200,
   ocrDailyQuota: 50,
   autoLoginPhone: '13800000001',
-  theme: 'dark',
+  theme: 'espresso',
   closeToTray: false,
   focusSceneId: 'sanctuary',
   focusAutoImmersive: false,
@@ -64,7 +65,7 @@ export function App() {
   const isDarkSurface =
     nav === 'palace' && palaceImmersiveSurface !== 'none'
       ? palaceImmersiveSurface === 'dark'
-      : settings.theme === 'dark' || (nav === 'twin' && twinTheater)
+      : isDarkAppTheme(settings.theme) || (nav === 'twin' && twinTheater)
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -92,7 +93,7 @@ export function App() {
 
       setSettings(currentSettings)
       setSidecarStatus(status)
-      document.documentElement.setAttribute('data-theme', currentSettings.theme)
+      applyAppThemeToDocument(currentSettings.theme)
 
       api.setAutoLoginPhone(currentSettings.autoLoginPhone)
       await api.ensureAuthenticated()
@@ -152,7 +153,7 @@ export function App() {
         const res = await window.karoDesktop.saveSettings(partial, restart)
         setSettings(res.settings)
         setSidecarStatus(res.status)
-        document.documentElement.setAttribute('data-theme', res.settings.theme)
+        applyAppThemeToDocument(res.settings.theme)
         if (res.status?.apiBaseUrl) {
           api.setBaseUrl(res.status.apiBaseUrl)
         }
@@ -162,7 +163,7 @@ export function App() {
       } else {
         setSettings((prev) => {
           const next = { ...prev, ...partial }
-          document.documentElement.setAttribute('data-theme', next.theme)
+          applyAppThemeToDocument(next.theme)
           return next
         })
       }
@@ -181,9 +182,10 @@ export function App() {
     pushToast('服务已重启完成', 'success')
   }
 
-  function handleToggleTheme() {
-    const nextTheme = settings.theme === 'dark' ? 'light' : 'dark'
-    void handleSaveSettings({ theme: nextTheme }, false)
+  function handleSelectTheme(nextTheme: AppThemeId) {
+    const meta = resolveAppTheme(nextTheme)
+    applyAppThemeToDocument(meta.id)
+    void handleSaveSettings({ theme: meta.id }, false)
   }
 
   const handleSetImmersive = useCallback(async (enable: boolean) => {
@@ -203,7 +205,7 @@ export function App() {
         style={{ alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 14 }}
       >
         <div className="window-drag-strip" aria-hidden="true" />
-        <WindowControls isDarkSurface={settings.theme === 'dark'} />
+        <WindowControls isDarkSurface={isDarkAppTheme(settings.theme)} />
         <XingyeAppIcon size={72} glow />
         <h2 style={{ margin: '4px 0 0', fontFamily: 'var(--font-serif)', fontSize: 24, letterSpacing: 1.5 }}>
           星页
@@ -232,7 +234,7 @@ export function App() {
           userNickname={user?.nickname || ''}
           activeTimerBadge={activeTimerBadge}
           theme={settings.theme}
-          onToggleTheme={handleToggleTheme}
+          onSelectTheme={handleSelectTheme}
           onOpenGuide={() => setGuideOpen(true)}
         />
       )}

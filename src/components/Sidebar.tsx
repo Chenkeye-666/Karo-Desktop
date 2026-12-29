@@ -4,12 +4,12 @@ import {
   Clock,
   Compass,
   Landmark,
-  Moon,
   Settings,
   Sparkles,
-  Sun,
 } from 'lucide-react'
+import type { AppThemeId } from '../constants/themes'
 import { XingyeAppIcon } from './BrandLogo'
+import { SidebarThemePicker } from './ThemePalettePicker'
 
 export type NavKey = 'timer' | 'twin' | 'brain' | 'solve' | 'palace' | 'settings'
 
@@ -19,8 +19,8 @@ interface SidebarProps {
   backendOnline: boolean
   userNickname: string
   activeTimerBadge: string | null
-  theme: 'dark' | 'light'
-  onToggleTheme: () => void
+  theme: string
+  onSelectTheme: (theme: AppThemeId) => void
   onOpenGuide: () => void
 }
 
@@ -39,7 +39,7 @@ export function Sidebar({
   userNickname,
   activeTimerBadge,
   theme,
-  onToggleTheme,
+  onSelectTheme,
   onOpenGuide,
 }: SidebarProps) {
   return (
@@ -104,14 +104,7 @@ export function Sidebar({
           <span>新手引导</span>
         </button>
 
-        <button
-          className="btn btn-ghost"
-          onClick={onToggleTheme}
-          style={{ width: '100%', justifyContent: 'flex-start', padding: '7px 10px' }}
-        >
-          {theme === 'dark' ? <Sun size={15} color="var(--accent)" /> : <Moon size={15} color="var(--accent)" />}
-          <span>{theme === 'dark' ? '浅色宣纸主题' : '深色星夜主题'}</span>
-        </button>
+        <SidebarThemePicker currentTheme={theme} onSelectTheme={onSelectTheme} />
 
         {!backendOnline && (
           <div className="status-pill">
