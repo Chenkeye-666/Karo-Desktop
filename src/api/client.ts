@@ -811,8 +811,15 @@ class KaroApiClient {
   getLosProfile() {
     return this.requestRaw<LosProfile>('GET', '/los/profile')
   }
-  rebuildLosProfile() {
-    return this.requestRaw<LosProfile>('POST', '/los/profile/rebuild')
+  rebuildLosProfile(options?: { include_ai?: boolean; companion_name?: string }) {
+    return this.requestRaw<LosProfile>('POST', '/los/profile/rebuild', {
+      body: options
+        ? {
+            include_ai: Boolean(options.include_ai),
+            ...(options.companion_name ? { companion_name: options.companion_name } : {}),
+          }
+        : {},
+    })
   }
 }
 

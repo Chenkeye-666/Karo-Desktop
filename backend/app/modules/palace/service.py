@@ -410,6 +410,20 @@ def review_item(user_id, item_id):
     review_count = item.review_count
     last_review_at = item.last_review_at
     db.session.commit()
+    try:
+        from app.modules.los import service as los_service
+
+        los_service.record_event(
+            user_id,
+            event_name="palace.item_reviewed",
+            event_id=f"palace_item:{item_id}:r{review_count}",
+            source_module="palace",
+            payload={"item_id": item_id, "review_count": int(review_count or 1)},
+            occurred_at=last_review_at or now,
+            commit=True,
+        )
+    except Exception:
+        pass
 
     return {
         "item_id": item_id,
@@ -528,6 +542,20 @@ def review_shelf_book(user_id, item_id, book_id):
     review_count = item.review_count
     last_review_at = item.last_review_at
     db.session.commit()
+    try:
+        from app.modules.los import service as los_service
+
+        los_service.record_event(
+            user_id,
+            event_name="palace.item_reviewed",
+            event_id=f"palace_item:{item.id}:r{review_count}",
+            source_module="palace",
+            payload={"item_id": item.id, "book_id": book.id, "review_count": int(review_count or 1)},
+            occurred_at=last_review_at or now,
+            commit=True,
+        )
+    except Exception:
+        pass
 
     return {
         "item_id": item.id,

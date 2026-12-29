@@ -381,10 +381,20 @@ export interface PalaceRewardItem {
 }
 
 // LOS
+export interface LosEmotionSummary extends Record<string, unknown> {
+  status?: 'ready' | 'unknown'
+  latest_emotion?: string
+  counts?: Record<string, number>
+  mood_label?: string
+  ai_comment?: string
+  ai_powered?: boolean
+  ai_updated_at?: string | null
+}
+
 export interface LosProfile {
   focus_summary?: Record<string, unknown>
   weakness_summary?: Record<string, unknown>
-  emotion_summary?: Record<string, unknown>
+  emotion_summary?: LosEmotionSummary
   review_summary?: Record<string, unknown>
   last_event_id?: number | null
   rebuilt_at?: string | null

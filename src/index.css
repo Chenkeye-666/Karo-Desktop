@@ -1248,6 +1248,49 @@ input[type='range'] {
   font-size: 12.5px;
 }
 
+.los-insight-box {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+}
+
+.los-insight-cta {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.los-insight-cta:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.los-insight-cta:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@keyframes xingye-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: xingye-spin 0.9s linear infinite;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

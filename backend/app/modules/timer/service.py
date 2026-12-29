@@ -220,6 +220,25 @@ def complete_session(user_id: int, session_id: int, payload: dict, client_tz) ->
         except Exception:
             db.session.rollback()
             raise
+        try:
+            from app.modules.los import service as los_service
+
+            los_service.record_event(
+                user_id,
+                event_name="timer.completed",
+                event_id=f"session:{session.id}",
+                source_module="timer",
+                payload={
+                    "session_id": session.id,
+                    "duration_sec": int(session.duration_sec or 0),
+                    "subject_tag": session.subject_tag or "未分类",
+                    "interrupted": bool(cutoff or session.cutoff_by_max_duration or (session.interrupt_count or 0) > 0),
+                },
+                occurred_at=end_at,
+                commit=True,
+            )
+        except Exception:
+            pass
         return session, now, checkin_info
 
     db.session.rollback()
@@ -254,6 +273,25 @@ def settle_expired(user_id, client_tz):
         except Exception:
             db.session.rollback()
             raise
+        try:
+            from app.modules.los import service as los_service
+
+            los_service.record_event(
+                user_id,
+                event_name="timer.completed",
+                event_id=f"session:{session.id}",
+                source_module="timer",
+                payload={
+                    "session_id": session.id,
+                    "duration_sec": int(session.duration_sec or 0),
+                    "subject_tag": session.subject_tag or "未分类",
+                    "interrupted": bool(cutoff or session.cutoff_by_max_duration or (session.interrupt_count or 0) > 0),
+                },
+                occurred_at=end_at,
+                commit=True,
+            )
+        except Exception:
+            pass
         return session
 
     db.session.rollback()

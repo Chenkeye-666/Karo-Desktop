@@ -141,6 +141,7 @@ export function TimerPage({
   const [history, setHistory] = useState<TimerSession[]>([])
   const [losProfile, setLosProfile] = useState<LosProfile | null>(null)
   const [showLos, setShowLos] = useState(false)
+  const [losBusy, setLosBusy] = useState(false)
 
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
@@ -434,6 +435,7 @@ export function TimerPage({
         void window.karoDesktop?.setDndEnabled(false)
       }
       await refreshAll()
+      api.rebuildLosProfile({ include_ai: false }).then(setLosProfile).catch(() => {})
     } catch (err) {
       onToast(err instanceof Error ? err.message : '结算失败', 'error')
     } finally {
@@ -534,6 +536,7 @@ export function TimerPage({
         void window.karoDesktop?.setDndEnabled(false)
       }
       await refreshAll()
+      api.rebuildLosProfile({ include_ai: false }).then(setLosProfile).catch(() => {})
     } catch (err) {
       onToast(err instanceof Error ? err.message : '放弃失败', 'error')
     } finally {
@@ -700,13 +703,36 @@ export function TimerPage({
     onToast('已移除本地音乐', 'info')
   }
 
-  async function handleRebuildLos() {
+  async function handleRebuildLos(includeAi = true) {
+    if (losBusy) return
+    setLosBusy(true)
     try {
-      const rebuilt = await api.rebuildLosProfile()
+      const rebuilt = await api.rebuildLosProfile({ include_ai: includeAi })
       setLosProfile(rebuilt)
-      onToast('学习状态已刷新', 'success')
+      if (includeAi) {
+        const emo = rebuilt.emotion_summary
+        if (emo?.ai_powered) {
+          onToast('AI 已结合近期专注、错题与学伴聊天更新心境点评', 'success')
+        } else if (emo?.ai_comment) {
+          onToast('学习状态已同步（配置 AI 密钥后可解锁深度 AI 心境点评）', 'success')
+        } else {
+          onToast('学习状态已刷新', 'success')
+        }
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '刷新失败', 'error')
+      if (includeAi) {
+        onToast(err instanceof Error ? err.message : '刷新失败', 'error')
+      }
+    } finally {
+      setLosBusy(false)
+    }
+  }
+
+  function handleToggleShowLos() {
+    const next = !showLos
+    setShowLos(next)
+    if (next) {
+      void handleRebuildLos(false)
     }
   }
 
@@ -1366,7 +1392,7 @@ export function TimerPage({
           </div>
 
           <div className="card" style={{ padding: '14px 18px' }}>
-            <div className="between" style={{ cursor: 'pointer' }} onClick={() => setShowLos((v) => !v)}>
+            <div className="between" style={{ cursor: 'pointer' }} onClick={handleToggleShowLos}>
               <div className="row" style={{ gap: 8 }}>
                 <Sparkles size={15} color="var(--accent)" />
                 <strong style={{ fontSize: 13.5 }}>学习状态概览</strong>
@@ -1375,12 +1401,15 @@ export function TimerPage({
                 {showLos && (
                   <button
                     className="btn btn-sm"
+                    disabled={losBusy}
                     onClick={(e) => {
                       e.stopPropagation()
-                      void handleRebuildLos()
+                      void handleRebuildLos(true)
                     }}
+                    title="同步全部学习记录并生成 AI 心境点评"
                   >
-                    <RefreshCw size={12} /> 刷新
+                    <RefreshCw size={12} className={losBusy ? 'spin' : undefined} />
+                    {losBusy ? '分析中…' : 'AI 洞察'}
                   </button>
                 )}
                 {showLos ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -1404,45 +1433,108 @@ export function TimerPage({
               const topSubjects = Array.isArray(weakness?.top_subjects)
                 ? (weakness.top_subjects as string[])
                 : []
+              const focusBySubject =
+                focus?.by_subject && typeof focus.by_subject === 'object'
+                  ? Object.entries(focus.by_subject as Record<string, number>)
+                      .filter(([, sec]) => Number(sec) > 0)
+                      .sort((a, b) => Number(b[1]) - Number(a[1]))
+                      .slice(0, 2)
+                      .map(([k]) => k)
+                  : []
+              const avgQuality =
+                typeof review?.avg_quality === 'number' ? Number(review.avg_quality) : null
+              const moodLabel =
+                (typeof emotion?.mood_label === 'string' && emotion.mood_label.trim()) ||
+                emotionMap[String(emotion?.latest_emotion || '')] ||
+                ''
+              const aiComment = typeof emotion?.ai_comment === 'string' ? emotion.ai_comment.trim() : ''
+              const aiPowered = Boolean(emotion?.ai_powered)
+              const hasAnyData = focusReady || weakReady || emoReady || revReady
               return (
-                <div className="grid-2" style={{ marginTop: 12, gap: 10 }}>
-                  <div className="card-subtle" style={{ padding: 12 }}>
-                    <div className="muted" style={{ fontSize: 12 }}>专注积累</div>
-                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
-                      {focusReady
-                        ? `${Number(focus?.total_sessions || 0)} 次 · ${formatDurationHuman(Number(focus?.total_duration_sec || 0))}`
-                        : '尚无记录'}
-                    </div>
-                  </div>
-                  <div className="card-subtle" style={{ padding: 12 }}>
-                    <div className="muted" style={{ fontSize: 12 }}>错题攻克</div>
-                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
-                      {weakReady
-                        ? `收录 ${Number(weakness?.wrong_added || 0)} 题 · 掌握 ${Number(weakness?.wrong_mastered || 0)} 题`
-                        : '暂无错题'}
-                    </div>
-                    {topSubjects.length > 0 && (
-                      <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
-                        重点关注：{topSubjects.join('、')}
+                <div className="col" style={{ marginTop: 12, gap: 10 }}>
+                  <div className="grid-2" style={{ gap: 10 }}>
+                    <div className="card-subtle" style={{ padding: 12 }}>
+                      <div className="muted" style={{ fontSize: 12 }}>专注积累</div>
+                      <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                        {focusReady
+                          ? `${Number(focus?.total_sessions || 0)} 次 · ${formatDurationHuman(Number(focus?.total_duration_sec || 0))}`
+                          : '尚无记录'}
                       </div>
-                    )}
-                  </div>
-                  <div className="card-subtle" style={{ padding: 12 }}>
-                    <div className="muted" style={{ fontSize: 12 }}>近期心境</div>
-                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
-                      {emoReady
-                        ? emotionMap[String(emotion?.latest_emotion || '')] || '平稳'
-                        : '与学伴聊天后更新'}
+                      {focusBySubject.length > 0 && (
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                          主攻：{focusBySubject.join('、')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="card-subtle" style={{ padding: 12 }}>
+                      <div className="muted" style={{ fontSize: 12 }}>错题攻克</div>
+                      <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                        {weakReady
+                          ? `收录 ${Number(weakness?.wrong_added || 0)} 题 · 掌握 ${Number(weakness?.wrong_mastered || 0)} 题`
+                          : '暂无错题'}
+                      </div>
+                      {topSubjects.length > 0 && (
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                          重点关注：{topSubjects.join('、')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="card-subtle" style={{ padding: 12 }}>
+                      <div className="between">
+                        <span className="muted" style={{ fontSize: 12 }}>近期心境</span>
+                        {aiPowered && (
+                          <span className="badge badge-gold" style={{ fontSize: 10, padding: '1px 6px' }}>
+                            AI
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                        {emoReady ? moodLabel || '平稳' : '与学伴聊天后更新'}
+                      </div>
+                    </div>
+                    <div className="card-subtle" style={{ padding: 12 }}>
+                      <div className="muted" style={{ fontSize: 12 }}>记忆复习</div>
+                      <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
+                        {revReady
+                          ? `闪卡 ${Number(review?.flashcards_reviewed || 0)} 次 · 宫殿 ${Number(review?.palace_reviews || 0)} 次`
+                          : '暂无复习记录'}
+                      </div>
+                      {avgQuality !== null && (
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                          平均记忆度：{avgQuality.toFixed(1)} / 5
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="card-subtle" style={{ padding: 12 }}>
-                    <div className="muted" style={{ fontSize: 12 }}>记忆复习</div>
-                    <div style={{ marginTop: 5, fontWeight: 600, fontSize: 13.5 }}>
-                      {revReady
-                        ? `闪卡 ${Number(review?.flashcards_reviewed || 0)} 次 · 宫殿 ${Number(review?.palace_reviews || 0)} 次`
-                        : '暂无复习记录'}
+
+                  {aiComment ? (
+                    <div className="los-insight-box">
+                      <div className="between" style={{ marginBottom: 4 }}>
+                        <span className="row" style={{ gap: 5, fontSize: 11.5, fontWeight: 600, color: 'var(--accent)' }}>
+                          <Sparkles size={12} />
+                          {aiPowered ? 'AI 心境与学习点评' : '学习状态简评'}
+                        </span>
+                        {emotion?.ai_updated_at && (
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            {new Date(emotion.ai_updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} 更新
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, lineHeight: 1.65, color: 'var(--text-primary)' }}>
+                        {aiComment}
+                      </div>
                     </div>
-                  </div>
+                  ) : hasAnyData ? (
+                    <button
+                      type="button"
+                      className="los-insight-cta"
+                      disabled={losBusy}
+                      onClick={() => void handleRebuildLos(true)}
+                    >
+                      <Sparkles size={12} />
+                      {losBusy ? '正在生成心境点评…' : '点击生成 AI 近期心境与学习状态点评'}
+                    </button>
+                  ) : null}
                 </div>
               )
             })()}

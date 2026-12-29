@@ -938,6 +938,25 @@ def review_flashcard(user_id: int, card_id: int, payload: dict, *, now_utc=None)
         db.session.rollback()
         raise
 
+    try:
+        from app.modules.los import service as los_service
+
+        los_service.record_event(
+            user_id,
+            event_name="brain.flashcard_reviewed",
+            event_id=f"fc:{card_id}:{int(now.timestamp() * 1000)}",
+            source_module="brain",
+            payload={
+                "card_id": card_id,
+                "quality": int(payload["quality"]),
+                "subject_tag": result.get("subject_tag") or DEFAULT_SUBJECT_TAG,
+            },
+            occurred_at=now,
+            commit=True,
+        )
+    except Exception:
+        pass
+
     return result
 
 

@@ -763,6 +763,24 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             db.session.commit()
             user_dict = user_msg.to_dict()
             assistant_dict = assistant_msg.to_dict()
+            try:
+                from app.modules.los import service as los_service
+
+                los_service.record_event(
+                    user_id,
+                    event_name="twin.emotion_updated",
+                    event_id=f"msg:{user_dict['id']}",
+                    source_module="twin",
+                    payload={
+                        "emotion": emotion,
+                        "message_id": user_dict["id"],
+                        "avatar_id": avatar_id,
+                    },
+                    occurred_at=user_ts,
+                    commit=True,
+                )
+            except Exception:
+                pass
         except Exception:
             db.session.rollback()
             raise
@@ -1115,6 +1133,20 @@ def reset_mood(user_id: int, payload: dict) -> dict:
     profile.mood_today = "" if target == "calm" else target
     profile.updated_at = now
     db.session.commit()
+    try:
+        from app.modules.los import service as los_service
+
+        los_service.record_event(
+            user_id,
+            event_name="twin.emotion_updated",
+            event_id=f"mood_reset:{int(now.timestamp() * 1000)}",
+            source_module="twin",
+            payload={"emotion": target, "source": "manual_reset"},
+            occurred_at=now,
+            commit=True,
+        )
+    except Exception:
+        pass
 
     meta = _EMOTION_META[target]
     return {

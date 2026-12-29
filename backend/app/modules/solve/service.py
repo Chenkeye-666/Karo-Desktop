@@ -469,7 +469,22 @@ def create_wrong(user_id, payload):
     except IntegrityError:
         db.session.rollback()
         raise ApiError("WRONG_DUPLICATE", "该题已在错题本中", 409)
-    return {"wrong": _dump_wrong(w)}
+    wrong_dump = _dump_wrong(w)
+    try:
+        from app.modules.los import service as los_service
+
+        los_service.record_event(
+            user_id,
+            event_name="solve.wrong_added",
+            event_id=f"wrong:{w.id}",
+            source_module="solve",
+            payload={"wrong_id": w.id, "subject_tag": w.subject_tag or SUBJECT_UNCATEGORIZED},
+            occurred_at=w.created_at,
+            commit=True,
+        )
+    except Exception:
+        pass
+    return {"wrong": wrong_dump}
 
 
 def list_wrongs(user_id, params):
@@ -506,9 +521,26 @@ def update_wrong(user_id, wrong_id, payload):
                 fields["reviewed_at"] = _utcnow()
         elif new_status == REVIEW_STATUS_NEW:
             fields["reviewed_at"] = None
+    was_mastered = rec.review_status == REVIEW_STATUS_MASTERED
     updated = repository.update_wrong_question(user_id, wrong_id, fields)
     db.session.commit()
-    return {"wrong": _dump_wrong(updated)}
+    wrong_dump = _dump_wrong(updated)
+    if fields.get("review_status") == REVIEW_STATUS_MASTERED and not was_mastered:
+        try:
+            from app.modules.los import service as los_service
+
+            los_service.record_event(
+                user_id,
+                event_name="solve.wrong_mastered",
+                event_id=f"wrong_mastered:{updated.id}",
+                source_module="solve",
+                payload={"wrong_id": updated.id, "subject_tag": updated.subject_tag or SUBJECT_UNCATEGORIZED},
+                occurred_at=updated.reviewed_at or _utcnow(),
+                commit=True,
+            )
+        except Exception:
+            pass
+    return {"wrong": wrong_dump}
 
 
 def delete_wrong(user_id, wrong_id):
