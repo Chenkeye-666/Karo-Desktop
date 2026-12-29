@@ -47,6 +47,7 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [guideOpen, setGuideOpen] = useState(false)
   const [twinTheater, setTwinTheater] = useState(false)
+  const [palaceImmersiveSurface, setPalaceImmersiveSurface] = useState<'none' | 'dark' | 'light'>('none')
   const [pendingSnipDataUrl, setPendingSnipDataUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -60,7 +61,10 @@ export function App() {
     })
   }, [])
 
-  const isDarkSurface = settings.theme === 'dark' || (nav === 'twin' && twinTheater)
+  const isDarkSurface =
+    nav === 'palace' && palaceImmersiveSurface !== 'none'
+      ? palaceImmersiveSurface === 'dark'
+      : settings.theme === 'dark' || (nav === 'twin' && twinTheater)
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     const id = Date.now() + Math.random()
@@ -264,7 +268,7 @@ export function App() {
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'palace' ? 'flex' : 'none' }}>
-          <PalacePage onToast={pushToast} />
+          <PalacePage onToast={pushToast} onImmersiveSurfaceChange={setPalaceImmersiveSurface} />
         </div>
         <div className="tab-pane" style={{ display: nav === 'settings' ? 'flex' : 'none' }}>
           <SettingsPage

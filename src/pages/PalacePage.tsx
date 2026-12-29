@@ -6,6 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Crosshair,
+  Eye,
   Flower2,
   Frame,
   Lamp,
@@ -14,16 +16,23 @@ import {
   LightbulbOff,
   List,
   Lock,
+  Maximize2,
+  Minimize2,
   Move,
   Palette,
   RotateCcw,
   Sparkles,
   Trash2,
   UserRound,
+  Wrench,
 } from 'lucide-react'
 import { api } from '../api/client'
 import { PalaceCabinetModal } from '../components/PalaceCabinetModal'
-import { type PalaceCompanionStandee, PalaceIsoStage } from '../components/PalaceIsoStage'
+import {
+  type PalaceCameraFocusTarget,
+  type PalaceCompanionStandee,
+  PalaceIsoStage,
+} from '../components/PalaceIsoStage'
 import { loadCustomOcs, resolveCompanion } from '../constants/companions'
 import type {
   BrainFile,
@@ -41,12 +50,14 @@ import type {
 import {
   PALACE_THEMES,
   detectWallPlacement,
+  isoToScreen,
   resolvePalaceTheme,
   sortPalaceItemsByDepth,
 } from '../utils/palaceIso'
 
 interface PalacePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
+  onImmersiveSurfaceChange?: (surface: 'none' | 'dark' | 'light') => void
 }
 
 const ITEM_META: Record<PalaceItemType, { label: string; icon: typeof BookOpen; hint: string }> = {
@@ -66,12 +77,16 @@ const WALL_LABEL: Record<'left-wall' | 'right-wall' | 'floor', string> = {
   floor: '书房中庭',
 }
 
-export function PalacePage({ onToast }: PalacePageProps) {
+export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProps) {
   const [room, setRoom] = useState<PalaceRoom | null>(null)
   const [items, setItems] = useState<PalaceItem[]>([])
   const [rewards, setRewards] = useState<PalaceRewardItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [cabinetItemId, setCabinetItemId] = useState<number | null>(null)
+
+  const [immersiveRoom, setImmersiveRoom] = useState(false)
+  const [immersiveEditMode, setImmersiveEditMode] = useState(false)
+  const [cameraFocus, setCameraFocus] = useState<PalaceCameraFocusTarget | null>(null)
 
   const [movingMode, setMovingMode] = useState(false)
   const [newType, setNewType] = useState<PalaceItemType>('bookshelf')
@@ -160,6 +175,39 @@ export function PalacePage({ onToast }: PalacePageProps) {
   const activeTheme = resolvePalaceTheme(room?.theme)
   const gridW = room?.grid_w || 10
   const gridH = room?.grid_h || 10
+
+  // 同步全屏沉浸入室的明暗背景给窗口右上角原生风格控制按钮
+  useEffect(() => {
+    if (!immersiveRoom) {
+      onImmersiveSurfaceChange?.('none')
+    } else {
+      onImmersiveSurfaceChange?.(activeTheme.isLightBackdrop ? 'light' : 'dark')
+    }
+    return () => {
+      onImmersiveSurfaceChange?.('none')
+    }
+  }, [immersiveRoom, activeTheme.isLightBackdrop, onImmersiveSurfaceChange])
+
+  // ESC 键退出沉浸书房（若正打开实木书柜阅读器，则先关闭书柜）
+  useEffect(() => {
+    if (!immersiveRoom) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (cabinetItemId !== null) {
+        setCabinetItemId(null)
+        return
+      }
+      setImmersiveRoom(false)
+      setImmersiveEditMode(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [immersiveRoom, cabinetItemId])
+
+  const focusCameraOnItem = useCallback((item: PalaceItem, zoom = 1.78) => {
+    const pt = isoToScreen(item.grid_x, item.grid_y)
+    setCameraFocus({ x: pt.x, y: pt.y - 34, zoom, seq: Date.now() + Math.random() })
+  }, [])
 
   async function handleSwitchTheme(theme: PalaceRoomTheme) {
     if (room?.theme === theme) return
@@ -331,6 +379,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     setTourIndex(0)
     setSelectedId(tourStops[0].id)
     setShowRewards(false)
+    focusCameraOnItem(tourStops[0], 1.78)
   }
 
   function handleStepTour(delta: number) {
@@ -338,6 +387,7 @@ export function PalacePage({ onToast }: PalacePageProps) {
     const nextIdx = (tourIndex + delta + tourStops.length) % tourStops.length
     setTourIndex(nextIdx)
     setSelectedId(tourStops[nextIdx].id)
+    focusCameraOnItem(tourStops[nextIdx], 1.78)
   }
 
   const SelectedIcon = selectedItem ? ITEM_META[selectedItem.item_type]?.icon || Box : Box
@@ -358,6 +408,15 @@ export function PalacePage({ onToast }: PalacePageProps) {
         </div>
 
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-gold btn-sm"
+            onClick={() => {
+              setImmersiveRoom(true)
+              setImmersiveEditMode(false)
+            }}
+          >
+            <Maximize2 size={13} /> 沉浸进入书房
+          </button>
           <button
             className={`btn btn-sm ${tourActive ? 'btn-gold' : ''}`}
             onClick={() => {
@@ -508,9 +567,14 @@ export function PalacePage({ onToast }: PalacePageProps) {
             selectedId={selectedId}
             tourFocusId={currentTourItem?.id ?? null}
             movingMode={movingMode}
+            focusTarget={cameraFocus}
             placingLabel={placingLabel}
             companion={companionStandee}
             showCompanion={showCompanion}
+            onToggleImmersive={() => {
+              setImmersiveRoom(true)
+              setImmersiveEditMode(false)
+            }}
             onSelectItem={(it) => {
               setSelectedId(it ? it.id : null)
               setMovingMode(false)
@@ -709,6 +773,13 @@ export function PalacePage({ onToast }: PalacePageProps) {
                 </div>
                 <div className="row" style={{ gap: 6 }}>
                   <button
+                    className="btn btn-sm"
+                    onClick={() => focusCameraOnItem(selectedItem, 1.85)}
+                    title="把镜头丝滑拉近到这件家具前"
+                  >
+                    <Crosshair size={13} /> 拉近看
+                  </button>
+                  <button
                     className={`btn btn-sm ${movingMode ? 'btn-gold' : ''}`}
                     onClick={() => setMovingMode((v) => !v)}
                     title="也可以直接在舞台上按住家具拖动"
@@ -800,6 +871,183 @@ export function PalacePage({ onToast }: PalacePageProps) {
           )}
         </div>
       </div>
+
+      {/* 全屏「沉浸入室」书房视图：铺满窗口、滚轮拉近、自由漫游、双击开书柜/开关灯 */}
+      {immersiveRoom && (
+        <div
+          className={`palace-immersive-shell ${activeTheme.isLightBackdrop ? 'is-light' : ''}`}
+          style={{
+            background: `radial-gradient(circle at 50% 24%, ${activeTheme.backdropTop} 0%, ${activeTheme.backdropBottom} 100%)`,
+          }}
+        >
+          {/* 顶部沉浸浮动栏（右侧自动预留系统窗口控制按钮空间） */}
+          <div className="palace-immersive-topbar">
+            <div className="palace-immersive-pill">
+              <span className="palace-immersive-title">{activeTheme.label}</span>
+              <div className="palace-immersive-swatches">
+                {THEME_LIST.map((t) => {
+                  const meta = PALACE_THEMES[t]
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      title={meta.label}
+                      className={`palace-immersive-swatch-btn ${activeTheme.id === t ? 'active' : ''}`}
+                      style={{
+                        background: `linear-gradient(135deg, ${meta.swatch[0]} 0%, ${meta.swatch[1]} 62%, ${meta.swatch[2]} 100%)`,
+                      }}
+                      onClick={() => void handleSwitchTheme(t)}
+                    />
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="palace-immersive-actions">
+              <button
+                type="button"
+                className={`palace-immersive-btn ${!immersiveEditMode ? 'active' : ''}`}
+                onClick={() => setImmersiveEditMode((v) => !v)}
+                title={immersiveEditMode ? '当前：布置模式（点空地可放家具）' : '当前：漫游模式（拖空白处环顾书房，防误放家具）'}
+              >
+                {immersiveEditMode ? <Wrench size={13} /> : <Eye size={13} />}
+                {immersiveEditMode ? '布置模式' : '沉浸漫游'}
+              </button>
+              <button
+                type="button"
+                className={`palace-immersive-btn ${tourActive ? 'active' : ''}`}
+                onClick={() => (tourActive ? setTourActive(false) : handleStartTour())}
+              >
+                <Compass size={13} /> {tourActive ? '退出漫步' : '漫步复习'}
+              </button>
+              <button
+                type="button"
+                className={`palace-immersive-btn ${showCompanion ? 'active' : ''}`}
+                onClick={() => setShowCompanion((v) => !v)}
+              >
+                <UserRound size={13} /> 学伴
+              </button>
+              <button
+                type="button"
+                className="palace-immersive-btn"
+                onClick={() => {
+                  setImmersiveRoom(false)
+                  setImmersiveEditMode(false)
+                }}
+              >
+                <Minimize2 size={13} /> 退出沉浸
+              </button>
+            </div>
+          </div>
+
+          {/* 沉浸态开启「布置模式」时的轻量化家具选品条 */}
+          {immersiveEditMode && (
+            <div className="palace-immersive-dock">
+              {(Object.keys(ITEM_META) as PalaceItemType[]).map((t) => {
+                const Icon = ITEM_META[t].icon
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`palace-immersive-btn ${newType === t ? 'active' : ''}`}
+                    onClick={() => setNewType(t)}
+                  >
+                    <Icon size={12} /> {ITEM_META[t].label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          <PalaceIsoStage
+            theme={room?.theme}
+            gridW={gridW}
+            gridH={gridH}
+            items={items}
+            selectedId={selectedId}
+            tourFocusId={currentTourItem?.id ?? null}
+            movingMode={movingMode}
+            browseOnly={!immersiveEditMode}
+            immersive
+            focusTarget={cameraFocus}
+            placingLabel={placingLabel}
+            companion={companionStandee}
+            showCompanion={showCompanion}
+            onToggleImmersive={() => {
+              setImmersiveRoom(false)
+              setImmersiveEditMode(false)
+            }}
+            onSelectItem={(it) => {
+              setSelectedId(it ? it.id : null)
+              setMovingMode(false)
+            }}
+            onPlaceAtTile={(gx, gy) => void handlePlaceAtTile(gx, gy)}
+            onMoveItem={(item, gx, gy) => void handleMoveItem(item, gx, gy)}
+            onDragBlocked={(occupant, gx, gy) => {
+              const label = occupant.name || ITEM_META[occupant.item_type]?.label || '家具'
+              const extra = occupant.item_type === 'frame' ? '（墙上挂画占用了这个墙脚格）' : ''
+              onToast(`(${gx}, ${gy}) 已被「${label}」占用${extra}`, 'info')
+            }}
+            onDoubleClickItem={handleDoubleClickItem}
+          />
+
+          {/* 沉浸态下选中家具的迷你浮卡（开关台灯 / 开柜翻书 / 拉近看它） */}
+          {selectedItem && !tourActive && (
+            <div className="palace-immersive-selected-bar">
+              <span style={{ fontWeight: 700, fontSize: 13 }}>
+                {selectedItem.name || ITEM_META[selectedItem.item_type]?.label}
+              </span>
+              {selectedIsLamp && (
+                <button
+                  type="button"
+                  className="palace-immersive-btn active"
+                  onClick={() => void handleToggleLamp(selectedItem)}
+                >
+                  {selectedLampLit ? <Lightbulb size={13} /> : <LightbulbOff size={13} />}
+                  {selectedLampLit ? '关灯' : '开灯'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="palace-immersive-btn active"
+                onClick={() => setCabinetItemId(selectedItem.id)}
+              >
+                <BookOpen size={13} /> 打开书柜 ({selectedItem.books?.length || 0})
+              </button>
+              <button
+                type="button"
+                className="palace-immersive-btn"
+                onClick={() => focusCameraOnItem(selectedItem, 2.0)}
+              >
+                <Crosshair size={13} /> 拉近看
+              </button>
+            </div>
+          )}
+
+          {/* 沉浸态下的漫步复习浮卡 */}
+          {tourActive && currentTourItem && (
+            <div className="palace-immersive-selected-bar">
+              <span style={{ fontWeight: 700, fontSize: 13 }}>
+                漫步第 {(tourIndex % tourStops.length) + 1}/{tourStops.length} 站 ·{' '}
+                {currentTourItem.name || ITEM_META[currentTourItem.item_type].label}
+              </span>
+              <button type="button" className="palace-immersive-btn" onClick={() => handleStepTour(-1)}>
+                <ChevronLeft size={13} /> 上一站
+              </button>
+              <button
+                type="button"
+                className="palace-immersive-btn active"
+                onClick={() => setCabinetItemId(currentTourItem.id)}
+              >
+                <BookOpen size={13} /> 开柜翻书核对
+              </button>
+              <button type="button" className="palace-immersive-btn" onClick={() => handleStepTour(1)}>
+                下一站 <ChevronRight size={13} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 拉近书架实体放书 / 翻书阅读器弹窗 */}
       {cabinetItem && (

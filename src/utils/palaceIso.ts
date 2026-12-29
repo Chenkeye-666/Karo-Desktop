@@ -136,6 +136,53 @@ export function screenToIsoClamped(
   return { gx, gy }
 }
 
+export const PALACE_MIN_ZOOM = 1.0
+export const PALACE_MAX_ZOOM = 2.6
+
+export interface PalaceCameraViewBox {
+  x: number
+  y: number
+  w: number
+  h: number
+  zoom: number
+  panX: number
+  panY: number
+}
+
+/**
+ * 根据房间基准画布与当前镜头缩放倍率/偏移，计算精确的 SVG viewBox，
+ * 同时对缩放与平移做安全边界钳制，确保不会把房间拖出视野外。
+ */
+export function computeCameraViewBox(
+  baseX: number,
+  baseY: number,
+  baseW: number,
+  baseH: number,
+  zoom: number,
+  panX: number,
+  panY: number
+): PalaceCameraViewBox {
+  const safeZoom = Math.max(PALACE_MIN_ZOOM, Math.min(PALACE_MAX_ZOOM, zoom))
+  const w = baseW / safeZoom
+  const h = baseH / safeZoom
+  const extraMargin = safeZoom > 1.01 ? 56 : 0
+  const maxPanX = Math.max(0, (baseW - w) / 2 + extraMargin)
+  const maxPanY = Math.max(0, (baseH - h) / 2 + extraMargin)
+  const clampedPanX = safeZoom <= 1.001 ? 0 : Math.max(-maxPanX, Math.min(maxPanX, panX))
+  const clampedPanY = safeZoom <= 1.001 ? 0 : Math.max(-maxPanY, Math.min(maxPanY, panY))
+  const centerX = baseX + baseW / 2 + clampedPanX
+  const centerY = baseY + baseH / 2 + clampedPanY
+  return {
+    x: centerX - w / 2,
+    y: centerY - h / 2,
+    w,
+    h,
+    zoom: safeZoom,
+    panX: clampedPanX,
+    panY: clampedPanY,
+  }
+}
+
 /**
  * 计算将平面 2:1 全景墙面贴图（宽 2*span，高 ISO_WALL_H）与 1:1 俯视地板贴图（span×span）
  * 精确折叠到 2.5D 正交等距左墙、右墙与地板菱形上的 SVG affine matrix 字符串。

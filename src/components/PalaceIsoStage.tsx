@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import type { PalaceItem, PalaceRoomTheme } from '../types/api'
 import {
   ISO_ORIGIN_X,
@@ -9,6 +10,9 @@ import {
   ISO_VIEW_H,
   ISO_VIEW_W,
   ISO_WALL_H,
+  PALACE_MAX_ZOOM,
+  PALACE_MIN_ZOOM,
+  computeCameraViewBox,
   detectWallPlacement,
   isoSurfaceTextureMatrices,
   isoTileDiamondPoints,
@@ -26,6 +30,13 @@ export interface PalaceCompanionStandee {
   greeting: string
 }
 
+export interface PalaceCameraFocusTarget {
+  x: number
+  y: number
+  zoom: number
+  seq: number
+}
+
 interface PalaceIsoStageProps {
   theme: PalaceRoomTheme | string | undefined
   gridW: number
@@ -34,9 +45,13 @@ interface PalaceIsoStageProps {
   selectedId: number | null
   tourFocusId?: number | null
   movingMode?: boolean
+  browseOnly?: boolean
+  immersive?: boolean
+  focusTarget?: PalaceCameraFocusTarget | null
   placingLabel?: string
   companion?: PalaceCompanionStandee | null
   showCompanion?: boolean
+  onToggleImmersive?: () => void
   onSelectItem: (item: PalaceItem | null) => void
   onPlaceAtTile: (gx: number, gy: number) => void
   onMoveItem: (item: PalaceItem, gx: number, gy: number) => void
@@ -51,6 +66,15 @@ interface DragState {
   startClientY: number
   moved: boolean
   targetTile: { gx: number; gy: number } | null
+}
+
+interface PanState {
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  startPanX: number
+  startPanY: number
+  moved: boolean
 }
 
 function leftWallPt(t: number, h: number): [number, number] {
@@ -80,9 +104,13 @@ export function PalaceIsoStage({
   selectedId,
   tourFocusId = null,
   movingMode = false,
+  browseOnly = false,
+  immersive = false,
+  focusTarget = null,
   placingLabel = '物品',
   companion = null,
   showCompanion = true,
+  onToggleImmersive,
   onSelectItem,
   onPlaceAtTile,
   onMoveItem,
@@ -92,13 +120,130 @@ export function PalaceIsoStage({
   const svgRef = useRef<SVGSVGElement | null>(null)
   const justDraggedRef = useRef(false)
   const dragRef = useRef<DragState | null>(null)
+  const panRef = useRef<PanState | null>(null)
   const [hoverTile, setHoverTile] = useState<{ gx: number; gy: number } | null>(null)
   const [dragState, setDragState] = useState<DragState | null>(null)
+  const [isPanning, setIsPanning] = useState(false)
 
   const palette = useMemo(() => resolvePalaceTheme(theme), [theme])
   const wallH = palette.wallHeight ?? ISO_WALL_H
   const sortedItems = useMemo(() => sortPalaceItemsByDepth(items), [items])
   const textureMatrices = useMemo(() => isoSurfaceTextureMatrices(gridW, gridH, wallH), [gridW, gridH, wallH])
+
+  // 房间几何基准顶点（10×10 网格外缘）
+  const topCorner = floorPt(0, 0)
+  const rightCorner = floorPt(gridW, 0)
+  const bottomCorner = floorPt(gridW, gridH)
+  const leftCorner = floorPt(0, gridH)
+
+  const wallTopCorner: [number, number] = [topCorner[0], topCorner[1] - wallH]
+  const wallLeftTop: [number, number] = [leftCorner[0], leftCorner[1] - wallH]
+  const wallRightTop: [number, number] = [rightCorner[0], rightCorner[1] - wallH]
+
+  // 动态适配挑高贴图墙面的基准 viewBox，确保 21:9 高画质墙面 0 拉伸变形
+  const baseTopY = Math.min(0, Math.floor(ISO_ORIGIN_Y - wallH - 18))
+  const baseBottomY = Math.max(ISO_VIEW_H, Math.ceil(bottomCorner[1] + ISO_SLAB_H + 22))
+  const baseViewBoxH = baseBottomY - baseTopY
+  const baseCenterX = ISO_VIEW_W / 2
+  const baseCenterY = baseTopY + baseViewBoxH / 2
+
+  // 丝滑 60fps 镜头状态（无损 SVG viewBox 推拉 + 漫游平移）
+  const camCurrentRef = useRef({ zoom: 1, panX: 0, panY: 0 })
+  const camTargetRef = useRef({ zoom: 1, panX: 0, panY: 0 })
+  const camRafRef = useRef<number | null>(null)
+  const [camState, setCamState] = useState({ zoom: 1, panX: 0, panY: 0 })
+
+  const stepCameraAnim = useCallback(() => {
+    const cur = camCurrentRef.current
+    const tgt = camTargetRef.current
+    const dz = tgt.zoom - cur.zoom
+    const dx = tgt.panX - cur.panX
+    const dy = tgt.panY - cur.panY
+    if (Math.abs(dz) < 0.002 && Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35) {
+      camCurrentRef.current = { ...tgt }
+      setCamState({ ...tgt })
+      camRafRef.current = null
+      return
+    }
+    const next = {
+      zoom: cur.zoom + dz * 0.2,
+      panX: cur.panX + dx * 0.2,
+      panY: cur.panY + dy * 0.2,
+    }
+    camCurrentRef.current = next
+    setCamState(next)
+    camRafRef.current = window.requestAnimationFrame(stepCameraAnim)
+  }, [])
+
+  const animateCameraTo = useCallback(
+    (zoom: number, panX: number, panY: number, immediate = false) => {
+      const clamped = computeCameraViewBox(0, baseTopY, ISO_VIEW_W, baseViewBoxH, zoom, panX, panY)
+      const next = { zoom: clamped.zoom, panX: clamped.panX, panY: clamped.panY }
+      camTargetRef.current = next
+      if (immediate) {
+        if (camRafRef.current !== null) {
+          window.cancelAnimationFrame(camRafRef.current)
+          camRafRef.current = null
+        }
+        camCurrentRef.current = next
+        setCamState(next)
+        return
+      }
+      if (camRafRef.current === null) {
+        camRafRef.current = window.requestAnimationFrame(stepCameraAnim)
+      }
+    },
+    [baseTopY, baseViewBoxH, stepCameraAnim]
+  )
+
+  useEffect(() => {
+    return () => {
+      if (camRafRef.current !== null) {
+        window.cancelAnimationFrame(camRafRef.current)
+      }
+    }
+  }, [])
+
+  // 进入/退出全屏沉浸入室时自动平滑推近/还原镜头（含首次挂载沉浸层时的柔和推镜入场动画）
+  const hasMountedImmersiveRef = useRef(false)
+  useEffect(() => {
+    if (!hasMountedImmersiveRef.current) {
+      hasMountedImmersiveRef.current = true
+      if (immersive) {
+        animateCameraTo(1.38, 0, 12)
+      }
+      return
+    }
+    if (immersive) {
+      animateCameraTo(1.38, 0, 12)
+    } else {
+      animateCameraTo(1.0, 0, 0)
+    }
+  }, [immersive, animateCameraTo])
+
+  // 漫步复习或点「拉近看它」时，镜头丝滑跟焦推近到目标家具前
+  const lastFocusSeqRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!focusTarget || focusTarget.seq === lastFocusSeqRef.current) return
+    lastFocusSeqRef.current = focusTarget.seq
+    const targetPanX = focusTarget.x - baseCenterX
+    const targetPanY = focusTarget.y - baseCenterY
+    animateCameraTo(focusTarget.zoom, targetPanX, targetPanY)
+  }, [focusTarget, baseCenterX, baseCenterY, animateCameraTo])
+
+  const cameraBox = useMemo(
+    () =>
+      computeCameraViewBox(
+        0,
+        baseTopY,
+        ISO_VIEW_W,
+        baseViewBoxH,
+        camState.zoom,
+        camState.panX,
+        camState.panY
+      ),
+    [baseTopY, baseViewBoxH, camState.zoom, camState.panX, camState.panY]
+  )
 
   const slotMap = useMemo(() => {
     const map = new Map<string, PalaceItem>()
@@ -143,8 +288,98 @@ export function PalaceIsoStage({
     return { x: res.x, y: res.y }
   }, [])
 
+  // 滚轮以鼠标光标为中心无损缩放镜头（阻止外层页面滚动）
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const pt = clientToSvgPoint(e.clientX, e.clientY)
+      const cur = camTargetRef.current
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+      const nextZoom = Math.max(PALACE_MIN_ZOOM, Math.min(PALACE_MAX_ZOOM, cur.zoom * factor))
+      if (Math.abs(nextZoom - cur.zoom) < 0.002) return
+      if (nextZoom <= 1.02) {
+        animateCameraTo(1.0, 0, 0)
+        return
+      }
+      if (!pt) {
+        animateCameraTo(nextZoom, cur.panX, cur.panY)
+        return
+      }
+      // 缩放时让光标正下方的房间位置尽量锚定不动，推近体验更自然
+      const curCenterX = baseCenterX + cur.panX
+      const curCenterY = baseCenterY + cur.panY
+      const ratio = 1 - cur.zoom / nextZoom
+      const nextPanX = cur.panX + (pt.x - curCenterX) * ratio
+      const nextPanY = cur.panY + (pt.y - curCenterY) * ratio
+      animateCameraTo(nextZoom, nextPanX, nextPanY)
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [animateCameraTo, baseCenterX, baseCenterY, clientToSvgPoint])
+
+  const handleSvgPointerDown = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      // 正在拖家具或挪位时不抢占
+      if (dragRef.current || movingMode) return
+      const isSecondary = e.button === 1 || e.button === 2
+      const canPanWithPrimary = e.button === 0 && (camCurrentRef.current.zoom > 1.03 || browseOnly)
+      if (!isSecondary && !canPanWithPrimary) return
+
+      panRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPanX: camCurrentRef.current.panX,
+        startPanY: camCurrentRef.current.panY,
+        moved: false,
+      }
+    },
+    [browseOnly, movingMode]
+  )
+
   const handleSvgPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const currentPan = panRef.current
+      if (currentPan) {
+        const dist = Math.hypot(e.clientX - currentPan.startClientX, e.clientY - currentPan.startClientY)
+        if (dist > 5 || currentPan.moved) {
+          if (!currentPan.moved) {
+            currentPan.moved = true
+            setIsPanning(true)
+            try {
+              svgRef.current?.setPointerCapture?.(currentPan.pointerId)
+            } catch {
+              // ignore
+            }
+          }
+          const svg = svgRef.current
+          const rect = svg?.getBoundingClientRect()
+          if (rect && rect.width > 0 && rect.height > 0) {
+            const box = computeCameraViewBox(
+              0,
+              baseTopY,
+              ISO_VIEW_W,
+              baseViewBoxH,
+              camCurrentRef.current.zoom,
+              camCurrentRef.current.panX,
+              camCurrentRef.current.panY
+            )
+            const scale = Math.max(box.w / rect.width, box.h / rect.height)
+            const dxSvg = (e.clientX - currentPan.startClientX) * scale
+            const dySvg = (e.clientY - currentPan.startClientY) * scale
+            animateCameraTo(
+              camCurrentRef.current.zoom,
+              currentPan.startPanX - dxSvg,
+              currentPan.startPanY - dySvg,
+              true
+            )
+          }
+        }
+        return
+      }
+
       const pt = clientToSvgPoint(e.clientX, e.clientY)
       if (!pt) return
 
@@ -165,11 +400,29 @@ export function PalaceIsoStage({
       const tile = screenToIso(pt.x, pt.y, gridW, gridH)
       setHoverTile(tile)
     },
-    [clientToSvgPoint, gridW, gridH, wallH]
+    [animateCameraTo, baseTopY, baseViewBoxH, clientToSvgPoint, gridW, gridH, wallH]
   )
 
   const handleSvgPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const currentPan = panRef.current
+      if (currentPan) {
+        panRef.current = null
+        if (currentPan.moved) {
+          setIsPanning(false)
+          try {
+            svgRef.current?.releasePointerCapture?.(currentPan.pointerId)
+          } catch {
+            // ignore
+          }
+          justDraggedRef.current = true
+          window.setTimeout(() => {
+            justDraggedRef.current = false
+          }, 60)
+          return
+        }
+      }
+
       const currentDrag = dragRef.current
       if (!currentDrag) return
       dragRef.current = null
@@ -247,25 +500,14 @@ export function PalaceIsoStage({
         onSelectItem(existing)
         return
       }
+      if (browseOnly && !movingMode) {
+        onSelectItem(null)
+        return
+      }
       onPlaceAtTile(gx, gy)
     },
-    [movingMode, onDragBlocked, onPlaceAtTile, onSelectItem, slotMap]
+    [browseOnly, movingMode, onDragBlocked, onPlaceAtTile, onSelectItem, slotMap]
   )
-
-  // 房间几何基准顶点（10×10 网格外缘）
-  const topCorner = floorPt(0, 0)
-  const rightCorner = floorPt(gridW, 0)
-  const bottomCorner = floorPt(gridW, gridH)
-  const leftCorner = floorPt(0, gridH)
-
-  const wallTopCorner: [number, number] = [topCorner[0], topCorner[1] - wallH]
-  const wallLeftTop: [number, number] = [leftCorner[0], leftCorner[1] - wallH]
-  const wallRightTop: [number, number] = [rightCorner[0], rightCorner[1] - wallH]
-
-  // 动态适配挑高贴图墙面的 viewBox，确保 21:9 高画质墙面 0 拉伸变形，同时完全保持地板坐标不变
-  const viewTopY = Math.min(0, Math.floor(ISO_ORIGIN_Y - wallH - 18))
-  const viewBottomY = Math.max(ISO_VIEW_H, Math.ceil(bottomCorner[1] + ISO_SLAB_H + 22))
-  const viewBoxH = viewBottomY - viewTopY
 
   // 左墙立体凹槽观景窗
   const winT1 = 0.21
@@ -695,23 +937,27 @@ export function PalaceIsoStage({
 
   return (
     <div
-      className={`palace-iso-stage ${palette.isLightBackdrop ? 'is-light-theme' : ''} ${isCuphead ? 'is-cuphead-theme' : ''}`}
+      className={`palace-iso-stage ${palette.isLightBackdrop ? 'is-light-theme' : ''} ${isCuphead ? 'is-cuphead-theme' : ''} ${immersive ? 'is-immersive' : ''} ${isPanning ? 'is-panning' : ''}`}
       style={{
         background: `radial-gradient(circle at 50% 24%, ${palette.backdropTop} 0%, ${palette.backdropBottom} 100%)`,
       }}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <svg
         ref={svgRef}
-        viewBox={`0 ${viewTopY} ${ISO_VIEW_W} ${viewBoxH}`}
+        viewBox={`${cameraBox.x.toFixed(2)} ${cameraBox.y.toFixed(2)} ${cameraBox.w.toFixed(2)} ${cameraBox.h.toFixed(2)}`}
         className="palace-iso-svg"
+        onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
         onPointerCancel={() => {
           dragRef.current = null
+          panRef.current = null
+          setIsPanning(false)
           setDragState(null)
         }}
         onPointerLeave={() => {
-          if (!dragRef.current) setHoverTile(null)
+          if (!dragRef.current && !panRef.current) setHoverTile(null)
         }}
         onClick={(e) => {
           if (justDraggedRef.current) return
@@ -1514,9 +1760,75 @@ export function PalaceIsoStage({
       {/* 茶杯绘本屋专属：1930s 复古暖棕胶片暗角纸质滤镜 */}
       {isCuphead && <div className="palace-cuphead-vignette" />}
 
+      {/* 窗口态右上角快捷「沉浸进入」入口 */}
+      {!immersive && onToggleImmersive && (
+        <button
+          type="button"
+          className="palace-stage-immersive-btn"
+          title="全屏放大走进书房（支持滚轮缩放与自由漫游）"
+          onClick={onToggleImmersive}
+        >
+          <Maximize2 size={13} /> 沉浸进入
+        </button>
+      )}
+
+      {/* 右下角无损镜头缩放条（支持滚轮推近、放大后拖空白处漫游） */}
+      <div className="palace-camera-controls">
+        <button
+          type="button"
+          className="palace-cam-btn"
+          title="拉远镜头"
+          disabled={camState.zoom <= PALACE_MIN_ZOOM + 0.01}
+          onClick={() => animateCameraTo(camTargetRef.current.zoom - 0.28, camTargetRef.current.panX, camTargetRef.current.panY)}
+        >
+          <ZoomOut size={13} />
+        </button>
+        <button
+          type="button"
+          className="palace-cam-zoom-readout"
+          title="点击复位视角"
+          onClick={() => animateCameraTo(immersive ? 1.38 : 1.0, 0, immersive ? 12 : 0)}
+        >
+          {Math.round(camState.zoom * 100)}%
+        </button>
+        <button
+          type="button"
+          className="palace-cam-btn"
+          title="拉近镜头"
+          disabled={camState.zoom >= PALACE_MAX_ZOOM - 0.01}
+          onClick={() => animateCameraTo(camTargetRef.current.zoom + 0.28, camTargetRef.current.panX, camTargetRef.current.panY)}
+        >
+          <ZoomIn size={13} />
+        </button>
+        {(camState.zoom > 1.03 || Math.abs(camState.panX) > 2 || Math.abs(camState.panY) > 2) && (
+          <button
+            type="button"
+            className="palace-cam-btn"
+            title="全景复位"
+            onClick={() => animateCameraTo(1.0, 0, 0)}
+          >
+            <RotateCcw size={12} />
+          </button>
+        )}
+        {onToggleImmersive && (
+          <button
+            type="button"
+            className="palace-cam-btn"
+            title={immersive ? '退出沉浸书房 (ESC)' : '全屏沉浸入室'}
+            onClick={onToggleImmersive}
+          >
+            {immersive ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          </button>
+        )}
+      </div>
+
       {/* 底部轻提示浮层 */}
       <div className="palace-iso-hud">
-        <span>点击空地放家具 · 按住家具直接拖拽挪位 · 双击书架开柜翻书 · 双击台灯开关灯</span>
+        <span>
+          {browseOnly
+            ? '滚轮放大推近 · 按住空白拖动环顾书房 · 双击书架翻书 · 双击台灯开关灯'
+            : '滚轮可放大书房 · 点击空地放家具 · 按住家具拖拽挪位 · 双击书架翻书'}
+        </span>
         {dragState?.moved && dragState.targetTile && (
           <span className={`palace-iso-drag-badge ${dragConflict ? 'conflict' : ''}`}>
             {dragConflictItem

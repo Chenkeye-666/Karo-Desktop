@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PalaceItem } from '../types/api'
 import {
+  computeCameraViewBox,
   detectWallPlacement,
   isoSurfaceTextureMatrices,
   isoToScreen,
@@ -69,5 +70,14 @@ describe('palaceIso 2.5D projection, depth sorting, and wall detection', () => {
     expect(resolveDragTile(rightWallHighPt.x, rightWallHighPt.y - 120, 10, 10, 290)).toEqual({ gx: 4, gy: 0 })
     const leftWallHighPt = isoToScreen(0, 5)
     expect(resolveDragTile(leftWallHighPt.x, leftWallHighPt.y - 120, 10, 10, 290)).toEqual({ gx: 0, gy: 5 })
+
+    // 镜头缩放与平移钳制
+    const camReset = computeCameraViewBox(0, -122, 820, 690, 1.0, 200, -150)
+    expect(camReset).toMatchObject({ x: 0, y: -122, w: 820, h: 690, zoom: 1, panX: 0, panY: 0 })
+    const camZoomed = computeCameraViewBox(0, -122, 820, 690, 2.0, 9999, -9999)
+    expect(camZoomed.w).toBeCloseTo(410, 3)
+    expect(camZoomed.h).toBeCloseTo(345, 3)
+    expect(camZoomed.panX).toBeLessThanOrEqual(261)
+    expect(camZoomed.panY).toBeGreaterThanOrEqual(-229)
   })
 })
