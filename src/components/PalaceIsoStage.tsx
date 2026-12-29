@@ -1050,7 +1050,7 @@ export function PalaceIsoStage({
             <polygon points={polyStr(winInner)} />
           </clipPath>
           <clipPath id="palace-standee-clip">
-            <rect x="-17" y="-58" width="34" height="44" rx="8" />
+            <rect x="-17" y="-49" width="34" height="45" rx="7" />
           </clipPath>
         </defs>
 
@@ -1649,33 +1649,34 @@ export function PalaceIsoStage({
           ))}
         </g>
 
-        {/* 入驻书房的学伴迷你立牌 */}
+        {/* 入驻书房的学伴迷你立牌（亚克力板稳稳插进实木底座凹槽，不再浮空） */}
         {standeeTile && companion && (() => {
           const pos = isoToScreen(standeeTile.gx, standeeTile.gy)
           return (
             <g transform={`translate(${pos.x}, ${pos.y})`} pointerEvents="none">
-              <ellipse cx="0" cy="4" rx="16" ry="7.5" fill="rgba(0,0,0,0.34)" />
-              <ellipse cx="0" cy="1.5" rx="13" ry="5.8" fill="#8b6240" stroke="#e6b873" strokeWidth="1" />
+              <ellipse cx="0" cy="4.5" rx="17" ry="8" fill="rgba(0,0,0,0.34)" />
+              <ellipse cx="0" cy="1.8" rx="14" ry="6.2" fill="#7c5434" stroke="#e6b873" strokeWidth="1" />
+              <line x1="-10" y1="0.8" x2="10" y2="0.8" stroke="#3c2515" strokeWidth="2.2" strokeLinecap="round" />
               <rect
                 x="-19"
-                y="-60"
+                y="-51"
                 width="38"
-                height="48"
-                rx="9"
-                fill="rgba(255, 250, 240, 0.92)"
+                height="50"
+                rx="8"
+                fill="rgba(255, 250, 240, 0.94)"
                 stroke="#e6b873"
                 strokeWidth="1.4"
               />
               <image
                 href={companion.portrait}
                 x="-17"
-                y="-58"
+                y="-49"
                 width="34"
-                height="44"
+                height="45"
                 preserveAspectRatio="xMidYMin slice"
                 clipPath="url(#palace-standee-clip)"
               />
-              <g transform="translate(0, -72)">
+              <g transform="translate(0, -64)">
                 <rect
                   x="-76"
                   y="-14"

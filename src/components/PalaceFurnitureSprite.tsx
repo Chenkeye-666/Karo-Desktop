@@ -34,22 +34,35 @@ export function PalaceFurnitureSprite({
 
   const renderRewardSculpture = () => {
     if (item.skin_id === 'reward_seal') {
-      // 小雪海豹玩偶（座垫 + 软萌白色雪海豹）
+      // 小雪海豹玩偶（圆润绒毛质感 + 小鳍 + 尾巴 + 红围巾垂尾 + 丝绒圆坐垫）
       return (
         <g>
-          <ellipse cx="0" cy="4" rx="18" ry="9" fill="rgba(0,0,0,0.34)" />
-          {/* 红色格子坐垫 */}
-          <ellipse cx="0" cy="1" rx="16" ry="8" fill="#a83b3b" stroke="#f0d5b8" strokeWidth="1" />
-          {/* 小海豹身体 */}
-          <ellipse cx="0" cy="-7" rx="13" ry="9" fill="#f7f9fc" stroke="#cfd8e3" strokeWidth="0.9" />
-          <circle cx="-4" cy="-14" r="7.5" fill="#ffffff" stroke="#cfd8e3" strokeWidth="0.9" />
-          {/* 可爱五官与红围巾 */}
-          <path d="M-9,-10 Q-4,-7 2,-10" stroke="#c74343" strokeWidth="2.4" fill="none" strokeLinecap="round" />
-          <circle cx="-6.8" cy="-14.5" r="1.1" fill="#2c3440" />
-          <circle cx="-1.8" cy="-14.5" r="1.1" fill="#2c3440" />
-          <circle cx="-8.2" cy="-12.5" r="1.4" fill="#f6b2be" opacity="0.7" />
-          <circle cx="-0.4" cy="-12.5" r="1.4" fill="#f6b2be" opacity="0.7" />
-          <circle cx="-4.3" cy="-13.2" r="0.9" fill="#4a5568" />
+          <ellipse cx="0" cy="5" rx="19" ry="9.5" fill="rgba(0,0,0,0.34)" />
+          {/* 复古绯红丝绒坐垫（带金色滚边） */}
+          <ellipse cx="0" cy="2.5" rx="16.5" ry="8.2" fill="#8b2b33" stroke="#d8a862" strokeWidth="1.1" />
+          <ellipse cx="0" cy="0.5" rx="14.5" ry="6.8" fill="#ab3b44" />
+          {/* 翘起的小海豹尾巴 */}
+          <path d="M9,-4 Q17,-6 15,-11 Q11,-9 8,-7 Z" fill="#eaf0f7" stroke="#b9c6d6" strokeWidth="0.9" />
+          {/* 软萌圆滚滚白海豹身体（带腹部柔和阴影） */}
+          <ellipse cx="1" cy="-6.5" rx="12.5" ry="8.2" fill="#f9fbfe" stroke="#b8c5d4" strokeWidth="1" />
+          <path d="M-9,-3 Q1,2 11,-3 Q9,1 1,1.5 Q-7,1 -9,-3 Z" fill="#dde6f0" opacity="0.7" />
+          {/* 两侧可爱小鳍 */}
+          <ellipse cx="-8.5" cy="-3.5" rx="4.2" ry="2.2" fill="#f2f6fb" stroke="#b8c5d4" strokeWidth="0.85" transform="rotate(24 -8.5 -3.5)" />
+          <ellipse cx="7.5" cy="-2.2" rx="4.2" ry="2.2" fill="#f2f6fb" stroke="#b8c5d4" strokeWidth="0.85" transform="rotate(-18 7.5 -2.2)" />
+          {/* 小圆脑袋 */}
+          <circle cx="-4.5" cy="-14.5" r="7.4" fill="#ffffff" stroke="#b8c5d4" strokeWidth="1" />
+          {/* 红针织围巾与小垂尾 */}
+          <path d="M-10.2,-10.2 Q-4.5,-6.6 1.8,-9.8" stroke="#c93e3e" strokeWidth="3.1" fill="none" strokeLinecap="round" />
+          <path d="M-2,-8.2 L0.5,-3.2 L3.4,-4.2 L0.8,-9.2 Z" fill="#b83232" stroke="#852020" strokeWidth="0.6" />
+          {/* 水灵二次元黑豆眼 + 高光 + 小粉腮红 + 猫咪嘴 */}
+          <circle cx="-7.3" cy="-15.2" r="1.45" fill="#232a36" />
+          <circle cx="-7.7" cy="-15.7" r="0.48" fill="#ffffff" />
+          <circle cx="-1.9" cy="-15.2" r="1.45" fill="#232a36" />
+          <circle cx="-2.3" cy="-15.7" r="0.48" fill="#ffffff" />
+          <ellipse cx="-9.1" cy="-13.2" rx="1.6" ry="1.0" fill="#f7a8b8" opacity="0.75" />
+          <ellipse cx="-0.1" cy="-13.2" rx="1.6" ry="1.0" fill="#f7a8b8" opacity="0.75" />
+          <ellipse cx="-4.6" cy="-13.9" rx="1.15" ry="0.8" fill="#3a4352" />
+          <path d="M-6.1,-12.5 Q-4.6,-11.4 -4.6,-13.1 Q-4.6,-11.4 -3.1,-12.5" fill="none" stroke="#4a5568" strokeWidth="0.85" strokeLinecap="round" />
         </g>
       )
     }
@@ -120,37 +133,40 @@ export function PalaceFurnitureSprite({
       case 'bookshelf': {
         // 2.5D 立体三层胡桃木书架：原始几何正面向右下（贴左墙），贴右墙时水平翻转朝左下
         const flip = wallSide === 'right-wall' ? -1 : 1
-        // 将柜内最多 12 本真书分配到 3 层（每层 4 本），实时渲染彩色精装书脊！
-        const renderTierBooks = (tierIdx: number, baseY: number) => {
+        const shelfClipId = `palace-shelf-cavity-${item.id}`
+        // 严格限定在柜腔内壁 x ∈ [-6.5, 18.5] 中，紧贴层板斜率 (dx, dy = -0.5*dx) 排列，并做内腔裁切绝不穿模！
+        const renderTierBooks = (tierIdx: number, shelfBaseYAtX0: number) => {
           const tierBooks = books.slice(tierIdx * 4, tierIdx * 4 + 4)
           return tierBooks.map((b, slotIdx) => {
-            const bx = -14 + slotIdx * 7.2
-            const by = baseY - slotIdx * 3.5
-            const bh = 11 + ((b.id + slotIdx) % 3) * 1.4
+            const bw = 5.0
+            const bx = -5.8 + slotIdx * 5.8
+            // 沿层板斜面计算书底精确落点，确保稳稳踩在层板上
+            const by = shelfBaseYAtX0 - bx * 0.5
+            const bh = 12.2 + ((b.id + slotIdx) % 3) * 1.1
             const col = b.spine_color || '#2b6cb0'
             return (
               <g key={b.id}>
-                {/* 立体书脊与顶页 */}
+                {/* 书脊与书背内折阴影 */}
                 <polygon
-                  points={`${bx},${by} ${bx + 5.6},${by - 2.8} ${bx + 5.6},${by - 2.8 - bh} ${bx},${by - bh}`}
+                  points={`${bx},${by} ${bx + bw},${by - bw * 0.5} ${bx + bw},${by - bw * 0.5 - bh} ${bx},${by - bh}`}
                   fill={col}
-                  stroke="rgba(0,0,0,0.35)"
-                  strokeWidth="0.6"
+                  stroke="rgba(16,10,6,0.48)"
+                  strokeWidth="0.65"
                 />
-                {/* 书顶白纸页 */}
+                {/* 书顶米白书页 */}
                 <polygon
-                  points={`${bx},${by - bh} ${bx + 5.6},${by - 2.8 - bh} ${bx + 2.6},${by - 4.4 - bh} ${bx - 3},${by - 1.6 - bh}`}
-                  fill="#f4ead5"
+                  points={`${bx},${by - bh} ${bx + bw},${by - bw * 0.5 - bh} ${bx + bw - 2.4},${by - bw * 0.5 - 1.2 - bh} ${bx - 2.4},${by - 1.2 - bh}`}
+                  fill="#f3e9d2"
                 />
-                {/* 烫金装饰线 */}
+                {/* 烫金书脊装饰带 */}
                 <line
-                  x1={bx + 0.8}
-                  y1={by - bh + 3}
-                  x2={bx + 4.8}
-                  y2={by - 2.8 - bh + 3}
+                  x1={bx + 0.7}
+                  y1={by - bh + 3.2}
+                  x2={bx + bw - 0.7}
+                  y2={by - bw * 0.5 - bh + 3.2}
                   stroke="#f3d285"
                   strokeWidth="0.9"
-                  opacity="0.85"
+                  opacity="0.88"
                 />
               </g>
             )
@@ -159,26 +175,37 @@ export function PalaceFurnitureSprite({
 
         return (
           <g transform={`scale(${flip}, 1)`}>
+            <defs>
+              {/* 内腔精准裁切框：确保书本永远规规矩矩嵌在木柜框内部，绝不穿出侧板或顶板 */}
+              <clipPath id={shelfClipId}>
+                <polygon points="-7,2.5 19,-10.5 19,-74.5 -7,-61.5" />
+              </clipPath>
+            </defs>
             {/* 落地阴影 */}
             <polygon points="0,12 28,-2 4,-14 -24,0" fill="rgba(0,0,0,0.36)" />
             {/* 左侧厚板（暗面） */}
             <polygon points="-22,-2 -10,4 -10,-62 -22,-68" fill="#4e3422" stroke="#2d1c11" strokeWidth="0.9" />
             {/* 正面柜腔背板（深胡桃木阴影） */}
-            <polygon points="-10,4 22,-12 22,-78 -10,-62" fill="#2c1d13" />
-            {/* 顶板（亮面） */}
+            <polygon points="-10,4 22,-12 22,-78 -10,-62" fill="#281a11" />
+            {/* 三层木质层板底托 */}
+            <polygon points="-10,-16 21,-31.5 14,-35 -10,-23" fill="#765134" />
+            <polygon points="-10,-37 21,-52.5 14,-56 -10,-44" fill="#765134" />
+            <polygon points="-10,-58 21,-73.5 14,-77 -10,-65" fill="#765134" />
+            {/* 柜内真实藏书（被精准裁切并凹嵌在立柱后方，彻底告别穿模！） */}
+            <g clipPath={`url(#${shelfClipId})`}>
+              {renderTierBooks(0, -42.5)}
+              {renderTierBooks(1, -21.5)}
+              {renderTierBooks(2, -1.5)}
+            </g>
+            {/* 层板前缘木条（画在书本前面，增强书本真正放在格内的立体景深） */}
+            <polyline points="-7,-17.5 19,-30.5" stroke="#8d6442" strokeWidth="2.1" />
+            <polyline points="-7,-38.5 19,-51.5" stroke="#8d6442" strokeWidth="2.1" />
+            <polyline points="-7,2.5 19,-10.5" stroke="#8d6442" strokeWidth="2.4" />
+            {/* 柜体前立柱边框（遮挡柜腔左右边缘） */}
+            <polygon points="-10,4 -6.8,2.4 -6.8,-63.6 -10,-62" fill="#7a5335" stroke="#3b2416" strokeWidth="0.6" />
+            <polygon points="18.8,-10.4 22,-12 22,-78 18.8,-76.4" fill="#68452c" stroke="#3b2416" strokeWidth="0.6" />
+            {/* 顶板（亮面，最后盖顶） */}
             <polygon points="-22,-68 10,-84 22,-78 -10,-62" fill="#8b6240" stroke="#533722" strokeWidth="0.9" />
-            {/* 三层木质层板 */}
-            <polygon points="-10,-15 21,-30.5 14,-34 -10,-22" fill="#7a5436" />
-            <polygon points="-10,-36 21,-51.5 14,-55 -10,-43" fill="#7a5436" />
-            <polygon points="-10,-57 21,-72.5 14,-76 -10,-64" fill="#7a5436" />
-            {/* 柜内真实藏书（按实际 books 数量长出来！） */}
-            {renderTierBooks(0, -40)}
-            {renderTierBooks(1, -19)}
-            {renderTierBooks(2, 2)}
-            {/* 柜体前立柱边框 */}
-            <polygon points="-10,4 -7,2.5 -7,-63.5 -10,-62" fill="#775134" />
-            <polygon points="19,-10.5 22,-12 22,-78 19,-76.5" fill="#68452c" />
-            {/* 顶部装饰线 */}
             <polyline points="-22,-68 -10,-62 22,-78" fill="none" stroke="#a67c52" strokeWidth="1.2" />
           </g>
         )
@@ -370,13 +397,33 @@ export function PalaceFurnitureSprite({
   }
 
   const labelY =
-    item.item_type === 'bookshelf'
-      ? -88
+    item.skin_id === 'reward_seal'
+      ? -31
+      : item.skin_id?.startsWith('reward_')
+        ? -48
+        : item.item_type === 'bookshelf'
+          ? -90
+          : item.item_type === 'lamp'
+            ? -70
+            : item.item_type === 'frame' && wallSide !== 'floor'
+              ? -100
+              : -50
+
+  const rawLabel =
+    item.name ||
+    (item.item_type === 'bookshelf'
+      ? '书架'
       : item.item_type === 'lamp'
-        ? -70
-        : item.item_type === 'frame' && wallSide !== 'floor'
-          ? -100
-          : -54
+        ? '落地灯'
+        : item.item_type === 'desk'
+          ? '书桌'
+          : item.item_type === 'frame'
+            ? '挂画'
+            : item.item_type === 'plant'
+              ? '绿植'
+              : '记忆箱')
+  const displayLabel = `${rawLabel.length > 8 ? `${rawLabel.slice(0, 7)}…` : rawLabel}${books.length > 0 ? ` · ${books.length}本` : ''}`
+  const pillW = Math.max(66, Math.min(132, displayLabel.length * 11.5 + 18))
 
   return (
     <g
@@ -400,13 +447,13 @@ export function PalaceFurnitureSprite({
 
       {renderFurnitureBody()}
 
-      {/* 藏书数量 / 锚点名称悬浮小牌 */}
+      {/* 藏书数量 / 锚点名称悬浮小牌（按字数自适应宽度，绝不截断半个词） */}
       {(selected || isTourFocus || books.length > 0) && (
         <g transform={`translate(0, ${labelY})`} pointerEvents="none">
           <rect
-            x="-42"
+            x={-pillW / 2}
             y="-12"
-            width="84"
+            width={pillW}
             height="19"
             rx="9.5"
             fill="rgba(14, 18, 28, 0.84)"
@@ -421,8 +468,7 @@ export function PalaceFurnitureSprite({
             fontSize="10"
             fontWeight="600"
           >
-            {(item.name || (item.item_type === 'bookshelf' ? '书架' : item.item_type === 'lamp' ? '落地灯' : '锚点')).slice(0, 5)}
-            {books.length > 0 ? ` · ${books.length}本` : ''}
+            {displayLabel}
           </text>
         </g>
       )}
