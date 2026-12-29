@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from '@floating-ui/react'
 import {
   Bell,
   BookMarked,
@@ -125,9 +126,32 @@ export function TwinPage({
 
   // Poke interaction state
   const [pokeBubble, setPokeBubble] = useState<string | null>(null)
+  const [pokeSeq, setPokeSeq] = useState(0)
   const [poking, setPoking] = useState(false)
   const pokeIdxRef = useRef(0)
   const pokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const showPokeBubble = Boolean(pokeBubble && isActive)
+  const {
+    refs: pokeRefs,
+    floatingStyles: pokeFloatingStyles,
+    placement: pokePlacement,
+  } = useFloating({
+    open: showPokeBubble,
+    placement: 'right-start',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset({
+        mainAxis: viewMode === 'theater' ? 18 : 14,
+        crossAxis: viewMode === 'theater' ? 32 : 54,
+      }),
+      flip({
+        padding: 14,
+        fallbackPlacements: ['left-start', 'bottom'],
+      }),
+      shift({ padding: 14 }),
+    ],
+  })
 
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -245,6 +269,8 @@ export function TwinPage({
   useEffect(() => {
     if (isActive) {
       void loadStudySnapshot()
+    } else {
+      setPokeBubble(null)
     }
   }, [isActive, loadStudySnapshot])
 
@@ -264,6 +290,7 @@ export function TwinPage({
   function handleToggleViewMode(next: 'standard' | 'theater') {
     setViewMode(next)
     setTheaterDrawer('none')
+    setPokeBubble(null)
     try {
       localStorage.setItem(VIEW_MODE_KEY, next)
     } catch {
@@ -311,6 +338,7 @@ export function TwinPage({
     const line = lines[pokeIdxRef.current % lines.length]
     pokeIdxRef.current += 1
     setPokeBubble(line)
+    setPokeSeq((n) => n + 1)
     setPoking(false)
     requestAnimationFrame(() => setPoking(true))
 
@@ -616,6 +644,57 @@ export function TwinPage({
     setStudioOpen(true)
   }
 
+  const pokeSide = pokePlacement.startsWith('left')
+    ? 'left'
+    : pokePlacement.startsWith('bottom')
+      ? 'bottom'
+      : 'right'
+
+  const renderPokePortal = () => (
+    <FloatingPortal>
+      <AnimatePresence>
+        {showPokeBubble && pokeBubble && (
+          <div
+            ref={pokeRefs.setFloating}
+            style={{
+              ...pokeFloatingStyles,
+              zIndex: 940,
+              '--char-accent': activeChar.accent,
+            } as React.CSSProperties}
+          >
+            <motion.div
+              key={pokeSeq}
+              className={`poke-comic-bubble side-${pokeSide} ${viewMode === 'theater' ? 'is-theater' : ''}`}
+              initial={{
+                opacity: 0,
+                scale: 0.86,
+                x: pokeSide === 'left' ? 10 : pokeSide === 'right' ? -10 : 0,
+                y: pokeSide === 'bottom' ? -8 : 0,
+              }}
+              animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+              exit={{
+                opacity: 0,
+                scale: 0.92,
+                x: pokeSide === 'left' ? 6 : pokeSide === 'right' ? -6 : 0,
+                y: pokeSide === 'bottom' ? -4 : 0,
+              }}
+              transition={SPRING_POP}
+              onClick={() => setPokeBubble(null)}
+              title="点击收起气泡"
+            >
+              <span className="poke-comic-tail" aria-hidden="true" />
+              <div className="poke-comic-header">
+                <Sparkles size={12} color={activeChar.accent} />
+                <span className="poke-comic-name">{activeChar.name}</span>
+              </div>
+              <div className="poke-comic-text">{pokeBubble}</div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </FloatingPortal>
+  )
+
   // ==================== 模式二：Galgame 剧场模式 ====================
   if (viewMode === 'theater') {
     const dialogueText = streaming
@@ -690,6 +769,7 @@ export function TwinPage({
         {/* 中央可互动二次元立绘 */}
         <div className="vn-stage-center">
           <div
+            ref={pokeRefs.setReference}
             className={`vn-portrait-frame mood-${moodKey} ${poking ? 'poking' : ''}`}
             onClick={handlePokePortrait}
             title={`戳一戳 ${activeChar.name}`}
@@ -705,23 +785,8 @@ export function TwinPage({
             />
             <div className="vn-portrait-hint">戳一戳互动</div>
           </div>
-
-          <AnimatePresence>
-            {pokeBubble && (
-              <motion.div
-                key={pokeBubble}
-                className="vn-poke-bubble"
-                initial={{ opacity: 0, scale: 0.88, y: 12 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.92, y: -6 }}
-                transition={SPRING_POP}
-              >
-                <Sparkles size={13} color={activeChar.accent} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>{pokeBubble}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </div>
+        {renderPokePortal()}
 
         {/* 底部经典 Galgame 对话框 */}
         <div className="vn-dialogue-shell">
@@ -925,6 +990,7 @@ export function TwinPage({
         <div className="col" style={{ minHeight: 0, overflow: 'hidden', gap: 12 }}>
           <div className="card" data-tour="twin-portrait" style={{ padding: 12, flexShrink: 0 }}>
             <div
+              ref={pokeRefs.setReference}
               className={`anime-stage-card mood-${moodKey} ${poking ? 'poking' : ''}`}
               onClick={handlePokePortrait}
               title={`点击戳一戳 ${activeChar.name}`}
@@ -956,22 +1022,6 @@ export function TwinPage({
                   戳一戳
                 </span>
               </div>
-
-              <AnimatePresence>
-                {pokeBubble && (
-                  <motion.div
-                    key={pokeBubble}
-                    className="anime-poke-bubble"
-                    initial={{ opacity: 0, scale: 0.86, y: 10 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.92, y: -6 }}
-                    transition={SPRING_POP}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {pokeBubble}
-                  </motion.div>
-                )}
-              </AnimatePresence>
 
               <div className="anime-stage-bottom">
                 <div className="between">
@@ -1399,6 +1449,7 @@ export function TwinPage({
         onSwitchAvatar={handleSwitchAvatar}
         onToast={onToast}
       />
+      {renderPokePortal()}
     </div>
   )
 }
