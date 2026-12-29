@@ -17,12 +17,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import type { CompanionMediaMap, CompanionSlot } from '../../electron/media'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { CompanionMediaStage } from '../components/CompanionMediaStage'
 import { CompanionStudioModal } from '../components/CompanionStudioModal'
+import { NumberTicker } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
+import { SPRING_DRAWER, SPRING_POP, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
 import {
   ANIME_COMPANIONS,
   buildCustomPersonaPayload,
@@ -695,12 +698,21 @@ export function TwinPage({
             <div className="vn-portrait-hint">戳一戳互动</div>
           </div>
 
-          {pokeBubble && (
-            <div className="vn-poke-bubble">
-              <Sparkles size={13} color={activeChar.accent} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span>{pokeBubble}</span>
-            </div>
-          )}
+          <AnimatePresence>
+            {pokeBubble && (
+              <motion.div
+                key={pokeBubble}
+                className="vn-poke-bubble"
+                initial={{ opacity: 0, scale: 0.88, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.92, y: -6 }}
+                transition={SPRING_POP}
+              >
+                <Sparkles size={13} color={activeChar.accent} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{pokeBubble}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* 底部经典 Galgame 对话框 */}
@@ -778,9 +790,25 @@ export function TwinPage({
         </div>
 
         {/* 剧场模式侧滑抽屉：对话回顾 / 长期记忆 */}
-        {theaterDrawer !== 'none' && (
-          <div className="studio-drawer-backdrop" onClick={() => setTheaterDrawer('none')}>
-            <div className="studio-drawer" style={{ width: 440 }} onClick={(e) => e.stopPropagation()}>
+        <AnimatePresence>
+          {theaterDrawer !== 'none' && (
+            <motion.div
+              className="studio-drawer-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={TRANSITION_FADE}
+              onClick={() => setTheaterDrawer('none')}
+            >
+              <motion.div
+                className="studio-drawer"
+                style={{ width: 440 }}
+                initial={{ x: '100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '100%' }}
+                transition={SPRING_DRAWER}
+                onClick={(e) => e.stopPropagation()}
+              >
               <div className="between" style={{ marginBottom: 14 }}>
                 <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 18 }}>
                   {theaterDrawer === 'log' ? `${activeChar.name} 的对话回顾` : `长期记忆（${memories.length}）`}
@@ -848,9 +876,10 @@ export function TwinPage({
                   )}
                 </div>
               )}
-            </div>
-          </div>
-        )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <CompanionStudioModal
           open={studioOpen}
@@ -920,11 +949,21 @@ export function TwinPage({
                 </span>
               </div>
 
-              {pokeBubble && (
-                <div className="anime-poke-bubble" onClick={(e) => e.stopPropagation()}>
-                  {pokeBubble}
-                </div>
-              )}
+              <AnimatePresence>
+                {pokeBubble && (
+                  <motion.div
+                    key={pokeBubble}
+                    className="anime-poke-bubble"
+                    initial={{ opacity: 0, scale: 0.86, y: 10 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.92, y: -6 }}
+                    transition={SPRING_POP}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {pokeBubble}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <div className="anime-stage-bottom">
                 <div className="between">
@@ -939,7 +978,7 @@ export function TwinPage({
                 </div>
                 <div style={{ marginTop: 8 }}>
                   <div className="between" style={{ fontSize: 11, opacity: 0.8, marginBottom: 4 }}>
-                    <span>羁绊值 {intimacy}</span>
+                    <span>羁绊值 <NumberTicker value={intimacy} /></span>
                     <span>{nextGoal ? `${intimacy} / ${nextGoal}` : 'MAX'}</span>
                   </div>
                   <div style={{ height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.2)', overflow: 'hidden' }}>
@@ -1062,12 +1101,29 @@ export function TwinPage({
                 <BookMarked size={14} color="var(--accent)" /> 长期记忆
               </span>
               <div className="tabs">
-                <button className={`tab ${memTab === 'list' ? 'active' : ''}`} style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setMemTab('list')}>
-                  全部 ({memories.length})
-                </button>
-                <button className={`tab ${memTab === 'search' ? 'active' : ''}`} style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setMemTab('search')}>
-                  搜索
-                </button>
+                {(
+                  [
+                    ['list', `全部 (${memories.length})`],
+                    ['search', '搜索'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    className={`tab tab-motion ${memTab === k ? 'active' : ''}`}
+                    style={{ padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => setMemTab(k)}
+                  >
+                    {memTab === k && (
+                      <motion.span
+                        layoutId="twin-mem-tab"
+                        className="tab-active-bg"
+                        transition={SPRING_SNAPPY}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="tab-content">{label}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1218,7 +1274,13 @@ export function TwinPage({
               </div>
 
               {messages.map((m) => (
-                <div key={m.id} className={`bubble-row ${m.role}`}>
+                <motion.div
+                  key={m.id}
+                  className={`bubble-row ${m.role}`}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                >
                   {m.role === 'assistant' && (
                     <div className="chat-avatar">
                       <img src={activePosterUrl} alt={activeChar.name} />
@@ -1237,18 +1299,23 @@ export function TwinPage({
                       {new Date(m.created_at).toLocaleTimeString()}
                     </div>
                   </div>
-                </div>
+                </motion.div>
               ))}
 
               {streaming && (
-                <div className="bubble-row assistant">
+                <motion.div
+                  className="bubble-row assistant"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.18 }}
+                >
                   <div className="chat-avatar">
                     <img src={activePosterUrl} alt={activeChar.name} />
                   </div>
                   <div className="bubble">
                     <MarkdownView content={streamDraft || '正在想怎么回复你…'} />
                   </div>
-                </div>
+                </motion.div>
               )}
               <div ref={streamEndRef} />
             </div>

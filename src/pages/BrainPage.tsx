@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from '@floating-ui/react'
 import {
   BookOpen,
   Calendar,
@@ -18,10 +19,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { api, KaroApiError } from '../api/client'
+import { BorderBeam, triggerCelebration } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
 import { SubjectSelect } from '../components/SubjectSelect'
 import { loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { SPRING_FLIP, SPRING_POP, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   buildSelectableSubjects,
   pickDefaultSubject,
@@ -59,8 +63,7 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 interface SelectionPopover {
   text: string
-  x: number
-  y: number
+  rect: { top: number; left: number; width: number; height: number; right: number; bottom: number }
   sourceType: 'note' | 'file' | 'manual'
   sourceId: number | null
   sourceTitle: string
@@ -103,8 +106,35 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
   const [noteDirty, setNoteDirty] = useState(false)
   const [savingNote, setSavingNote] = useState(false)
 
-  // Selection-to-card / Selection-to-ask floating popover
+  // Selection-to-card / Selection-to-ask floating popover (Floating UI auto flip/shift)
   const [selPop, setSelPop] = useState<SelectionPopover | null>(null)
+  const { refs: selRefs, floatingStyles: selFloatingStyles } = useFloating({
+    open: Boolean(selPop),
+    placement: 'top',
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(10), flip({ padding: 12 }), shift({ padding: 12 })],
+  })
+
+  useEffect(() => {
+    if (!selPop) {
+      selRefs.setPositionReference(null)
+      return
+    }
+    const r = selPop.rect
+    selRefs.setPositionReference({
+      getBoundingClientRect: () => ({
+        x: r.left,
+        y: r.top,
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+        toJSON: () => r,
+      }),
+    })
+  }, [selPop, selRefs])
 
   // RAG state
   const [ragQuestion, setRagQuestion] = useState('')
@@ -259,12 +289,30 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
       setSelPop(null)
       return
     }
-    const x = Math.min(window.innerWidth - 260, Math.max(16, e.clientX - 90))
-    const y = Math.max(48, e.clientY - 46)
+    let rect = {
+      top: e.clientY,
+      left: e.clientX,
+      right: e.clientX,
+      bottom: e.clientY,
+      width: 0,
+      height: 0,
+    }
+    if (sel && sel.rangeCount > 0) {
+      const r = sel.getRangeAt(0).getBoundingClientRect()
+      if (r.width > 0 || r.height > 0) {
+        rect = {
+          top: r.top,
+          left: r.left,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        }
+      }
+    }
     setSelPop({
       text: raw,
-      x,
-      y,
+      rect,
       sourceType: meta.sourceId ? meta.sourceType : 'manual',
       sourceId: meta.sourceId,
       sourceTitle: meta.sourceTitle,
@@ -546,11 +594,20 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
 
   async function handleReviewCard(id: number, quality: number) {
     try {
+      const wasLastDue = dueOnly && cards.length === 1 && quality >= 3
       const updated = await api.reviewFlashcard(id, quality)
       setCardFlipped(false)
       setFeynmanDraft('')
       setFeynmanAiResult(null)
-      onToast(`已记录，${updated.interval_days} 天后再次复习`, 'success')
+      onToast(
+        wasLastDue
+          ? `今日到期闪卡已全部通关！下次间隔 ${updated.interval_days} 天`
+          : `已记录，${updated.interval_days} 天后再次复习`,
+        'success'
+      )
+      if (wasLastDue) {
+        triggerCelebration({ x: 0.54, y: 0.44, count: 44 })
+      }
       await loadFlashcards()
     } catch (err) {
       onToast(err instanceof Error ? err.message : '评分失败', 'error')
@@ -687,21 +744,33 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
 
   return (
     <div className="page-full" onMouseDown={() => setSelPop(null)}>
-      {/* 划词悬浮工具条：选中即出卡 / 选中即问当前学伴 */}
-      {selPop && (
-        <div
-          className="brain-selection-pop"
-          style={{ left: selPop.x, top: selPop.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <button className="btn btn-primary btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionToCard}>
-            <Layers size={12} /> 选中生成闪卡
-          </button>
-          <button className="btn btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionAskCompanion}>
-            <Sparkles size={12} color={activeCompanion.accent} /> 让 {activeCompanion.name} 讲透
-          </button>
-        </div>
-      )}
+      {/* 划词悬浮工具条（Floating UI 自动避边防溢出 + Motion 弹簧弹出） */}
+      <FloatingPortal>
+        <AnimatePresence>
+          {selPop && (
+            <div
+              ref={selRefs.setFloating}
+              style={{ ...selFloatingStyles, zIndex: 980 }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <motion.div
+                className="brain-selection-pop brain-selection-pop-floating"
+                initial={{ opacity: 0, scale: 0.92, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 4 }}
+                transition={SPRING_POP}
+              >
+                <button className="btn btn-primary btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionToCard}>
+                  <Layers size={12} /> 选中生成闪卡
+                </button>
+                <button className="btn btn-sm" style={{ padding: '5px 10px' }} onClick={handleSelectionAskCompanion}>
+                  <Sparkles size={12} color={activeCompanion.accent} /> 让 {activeCompanion.name} 讲透
+                </button>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+      </FloatingPortal>
 
       <div className="page-header">
         <div>
@@ -709,24 +778,33 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
           <p className="page-desc">划词即出闪卡 · 学伴陪读资料 · 知识星图全景复盘</p>
         </div>
         <div className="tabs" data-tour="brain-tabs">
-          <button className={`tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
-            <BookOpen size={13} /> 笔记 ({notes.length})
-          </button>
-          <button className={`tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>
-            <FileText size={13} /> 资料库 ({files.length})
-          </button>
-          <button className={`tab ${tab === 'rag' ? 'active' : ''}`} onClick={() => setTab('rag')}>
-            <MessageSquare size={13} /> 学伴陪读
-          </button>
-          <button className={`tab ${tab === 'flashcards' ? 'active' : ''}`} onClick={() => setTab('flashcards')}>
-            <Layers size={13} /> 闪卡 {dueCount > 0 ? `(${dueCount})` : ''}
-          </button>
-          <button className={`tab ${tab === 'starmap' ? 'active' : ''}`} onClick={() => setTab('starmap')}>
-            <Sparkles size={13} /> 知识星图
-          </button>
-          <button className={`tab ${tab === 'diaries' ? 'active' : ''}`} onClick={() => setTab('diaries')}>
-            <Calendar size={13} /> 日记
-          </button>
+          {(
+            [
+              ['notes', `笔记 (${notes.length})`, BookOpen],
+              ['files', `资料库 (${files.length})`, FileText],
+              ['rag', '学伴陪读', MessageSquare],
+              ['flashcards', `闪卡${dueCount > 0 ? ` (${dueCount})` : ''}`, Layers],
+              ['starmap', '知识星图', Sparkles],
+              ['diaries', '日记', Calendar],
+            ] as const
+          ).map(([key, label, Icon]) => (
+            <button
+              key={key}
+              className={`tab tab-motion ${tab === key ? 'active' : ''}`}
+              onClick={() => setTab(key)}
+            >
+              {tab === key && (
+                <motion.span
+                  layoutId="brain-main-tab"
+                  className="tab-active-bg"
+                  transition={SPRING_SNAPPY}
+                  aria-hidden="true"
+                />
+              )}
+              <Icon size={13} className="tab-content" />
+              <span className="tab-content">{label}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -1114,7 +1192,8 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 18, flex: 1, minHeight: 0 }}>
-            <div className="card-subtle" style={{ overflowY: 'auto', padding: 20 }}>
+            <div className="card-subtle" style={{ position: 'relative', overflowY: 'auto', padding: 20 }}>
+              <BorderBeam active={ragStreaming} borderRadius={12} durationSec={5.5} />
               {ragAnswer ? (
                 <MarkdownView content={ragAnswer} />
               ) : (
@@ -1187,38 +1266,49 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
             </div>
           </div>
 
-          {showCardForm && (
-            <div className="card-subtle col" style={{ maxWidth: 680, width: '100%', margin: '0 auto' }}>
-              <div className="between">
-                <strong>{draftingCardAi ? 'AI 正在提炼高质量问答闪卡…' : '新增复习闪卡'}</strong>
-                <SubjectSelect
-                  subjects={userSubjects}
-                  value={cardSubject}
-                  onChange={setCardSubject}
-                  onAddSubject={onAddSubject}
-                  width={136}
-                />
-              </div>
-              <textarea
-                className="textarea"
-                style={{ minHeight: 72 }}
-                placeholder="正面：问题 / 概念 / 公式提示…"
-                value={cardFront}
-                onChange={(e) => setCardFront(e.target.value)}
-              />
-              <textarea
-                className="textarea"
-                style={{ minHeight: 88 }}
-                placeholder="背面：写下答案或要点…"
-                value={cardBack}
-                onChange={(e) => setCardBack(e.target.value)}
-              />
-              <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button className="btn btn-sm" onClick={() => setShowCardForm(false)}>取消</button>
-                <button className="btn btn-primary btn-sm" onClick={() => void handleCreateCard()}>保存并入队</button>
-              </div>
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {showCardForm && (
+              <motion.div
+                key="brain-card-form"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={TRANSITION_COLLAPSE}
+                style={{ overflow: 'hidden', width: '100%' }}
+              >
+                <div className="card-subtle col" style={{ maxWidth: 680, width: '100%', margin: '0 auto 6px' }}>
+                  <div className="between">
+                    <strong>{draftingCardAi ? 'AI 正在提炼高质量问答闪卡…' : '新增复习闪卡'}</strong>
+                    <SubjectSelect
+                      subjects={userSubjects}
+                      value={cardSubject}
+                      onChange={setCardSubject}
+                      onAddSubject={onAddSubject}
+                      width={136}
+                    />
+                  </div>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 72 }}
+                    placeholder="正面：问题 / 概念 / 公式提示…"
+                    value={cardFront}
+                    onChange={(e) => setCardFront(e.target.value)}
+                  />
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 88 }}
+                    placeholder="背面：写下答案或要点…"
+                    value={cardBack}
+                    onChange={(e) => setCardBack(e.target.value)}
+                  />
+                  <div className="row" style={{ justifyContent: 'flex-end' }}>
+                    <button className="btn btn-sm" onClick={() => setShowCardForm(false)}>取消</button>
+                    <button className="btn btn-primary btn-sm" onClick={() => void handleCreateCard()}>保存并入队</button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {!currentCard ? (
             <div className="empty-state" style={{ flex: 1 }}>
@@ -1235,32 +1325,85 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
               </div>
 
               <div className="flashcard-stage">
-                <div className="flashcard-surface" onClick={() => setCardFlipped((v) => !v)}>
-                  <div className="between">
-                    <span className="badge badge-gold">{currentCard.subject_tag}</span>
-                    <span className="row muted" style={{ fontSize: 12 }}>
-                      <RotateCw size={12} /> {cardFlipped ? '答案面（Space 翻回）' : '问题面（Space 翻转看答案）'}
-                    </span>
-                  </div>
-
-                  <div style={{ margin: '20px 0', fontSize: 16 }}>
-                    <MarkdownView content={cardFlipped ? currentCard.back : currentCard.front} />
-                  </div>
-
-                  <div className="between">
-                    <span className="muted">已复习 {currentCard.repetitions} 次</span>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      style={{ color: 'var(--danger)' }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleDeleteCard(currentCard.id)
-                      }}
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={currentCard.id}
+                    initial={{ opacity: 0, x: 26, scale: 0.98 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: -26, scale: 0.98 }}
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ perspective: 1200 }}
+                  >
+                    <motion.div
+                      className="flashcard-3d-inner"
+                      animate={{ rotateY: cardFlipped ? 180 : 0 }}
+                      transition={SPRING_FLIP}
+                      onClick={() => setCardFlipped((v) => !v)}
                     >
-                      <Trash2 size={13} /> 删除
-                    </button>
-                  </div>
-                </div>
+                      {/* 正面：问题面 */}
+                      <div
+                        className="flashcard-surface flashcard-face flashcard-face-front"
+                        style={{ pointerEvents: cardFlipped ? 'none' : 'auto' }}
+                      >
+                        <div className="between">
+                          <span className="badge badge-gold">{currentCard.subject_tag}</span>
+                          <span className="row muted" style={{ fontSize: 12 }}>
+                            <RotateCw size={12} /> 问题面（Space 翻转看答案）
+                          </span>
+                        </div>
+
+                        <div style={{ margin: '20px 0', fontSize: 16 }}>
+                          <MarkdownView content={currentCard.front} />
+                        </div>
+
+                        <div className="between">
+                          <span className="muted">已复习 {currentCard.repetitions} 次</span>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: 'var(--danger)' }}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void handleDeleteCard(currentCard.id)
+                            }}
+                          >
+                            <Trash2 size={13} /> 删除
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 背面：答案面 */}
+                      <div
+                        className="flashcard-surface flashcard-face flashcard-face-back"
+                        style={{ pointerEvents: cardFlipped ? 'auto' : 'none' }}
+                      >
+                        <div className="between">
+                          <span className="badge badge-success">{currentCard.subject_tag} · 答案</span>
+                          <span className="row muted" style={{ fontSize: 12 }}>
+                            <RotateCw size={12} /> 答案面（Space 翻回）
+                          </span>
+                        </div>
+
+                        <div style={{ margin: '20px 0', fontSize: 16 }}>
+                          <MarkdownView content={currentCard.back} />
+                        </div>
+
+                        <div className="between">
+                          <span className="muted">已复习 {currentCard.repetitions} 次</span>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: 'var(--danger)' }}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void handleDeleteCard(currentCard.id)
+                            }}
+                          >
+                            <Trash2 size={13} /> 删除
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                </AnimatePresence>
               </div>
 
               {showFeynmanBox && !cardFlipped && (

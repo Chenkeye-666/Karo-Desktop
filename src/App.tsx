@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { MotionConfig, motion } from 'motion/react'
 import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
 import { api } from './api/client'
 import { XingyeAppIcon } from './components/BrandLogo'
+import { CelebrationOverlay } from './components/MagicEffects'
 import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/OnboardingGuide'
 import { NavKey, Sidebar } from './components/Sidebar'
-import { ToastMessage, ToastStack } from './components/Toast'
+import { AppToaster, notifyToast } from './components/Toast'
 import { WindowControls } from './components/WindowControls'
+import { TRANSITION_FADE } from './constants/motion'
 import {
   DEFAULT_CUSTOM_SUBJECTS,
   loadWebSubjectsFallback,
@@ -55,7 +58,6 @@ export function App() {
   const [settings, setSettings] = useState<DesktopSettings>(FALLBACK_SETTINGS)
   const [user, setUser] = useState<UserAccount | null>(null)
   const [activeTimerBadge, setActiveTimerBadge] = useState<string | null>(null)
-  const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [guideOpen, setGuideOpen] = useState(false)
   const [twinTheater, setTwinTheater] = useState(false)
   const [palaceImmersiveSurface, setPalaceImmersiveSurface] = useState<'none' | 'dark' | 'light'>('none')
@@ -78,11 +80,7 @@ export function App() {
       : isDarkAppTheme(settings.theme) || (nav === 'twin' && twinTheater)
 
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
-    const id = Date.now() + Math.random()
-    setToasts((prev) => [...prev, { id, text, type }])
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 3400)
+    notifyToast(text, type)
   }, [])
 
   const bootstrap = useCallback(async () => {
@@ -295,6 +293,7 @@ export function App() {
   }
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="app-shell">
       {!immersive && <div className="window-drag-strip" aria-hidden="true" />}
       {!immersive && <WindowControls isDarkSurface={isDarkSurface} />}
@@ -312,7 +311,13 @@ export function App() {
       )}
 
       <main className="main-area">
-        <div className="tab-pane" style={{ display: nav === 'timer' ? 'flex' : 'none' }}>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'timer' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'timer' ? 'flex' : 'none' }}
+        >
           <TimerPage
             onToast={pushToast}
             onActiveBadgeChange={setActiveTimerBadge}
@@ -325,24 +330,42 @@ export function App() {
             onRemoveSubject={handleRemoveSubject}
             onResetSubjects={handleResetSubjects}
           />
-        </div>
-        <div className="tab-pane" style={{ display: nav === 'twin' ? 'flex' : 'none' }}>
+        </motion.div>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'twin' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'twin' ? 'flex' : 'none' }}
+        >
           <TwinPage
             onToast={pushToast}
             isActive={nav === 'twin'}
             focusSceneId={settings.focusSceneId}
             onViewModeChange={(mode) => setTwinTheater(mode === 'theater')}
           />
-        </div>
-        <div className="tab-pane" style={{ display: nav === 'brain' ? 'flex' : 'none' }}>
+        </motion.div>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'brain' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'brain' ? 'flex' : 'none' }}
+        >
           <BrainPage
             onToast={pushToast}
             isActive={nav === 'brain'}
             userSubjects={userSubjects}
             onAddSubject={handleAddSubject}
           />
-        </div>
-        <div className="tab-pane" style={{ display: nav === 'solve' ? 'flex' : 'none' }}>
+        </motion.div>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'solve' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'solve' ? 'flex' : 'none' }}
+        >
           <SolvePage
             onToast={pushToast}
             isActive={nav === 'solve'}
@@ -351,11 +374,23 @@ export function App() {
             userSubjects={userSubjects}
             onAddSubject={handleAddSubject}
           />
-        </div>
-        <div className="tab-pane" style={{ display: nav === 'palace' ? 'flex' : 'none' }}>
+        </motion.div>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'palace' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'palace' ? 'flex' : 'none' }}
+        >
           <PalacePage onToast={pushToast} onImmersiveSurfaceChange={setPalaceImmersiveSurface} />
-        </div>
-        <div className="tab-pane" style={{ display: nav === 'settings' ? 'flex' : 'none' }}>
+        </motion.div>
+        <motion.div
+          className="tab-pane"
+          initial={false}
+          animate={{ opacity: nav === 'settings' ? 1 : 0 }}
+          transition={TRANSITION_FADE}
+          style={{ display: nav === 'settings' ? 'flex' : 'none' }}
+        >
           <SettingsPage
             onToast={pushToast}
             sidecarStatus={sidecarStatus}
@@ -369,7 +404,7 @@ export function App() {
             onRemoveSubject={handleRemoveSubject}
             onResetSubjects={handleResetSubjects}
           />
-        </div>
+        </motion.div>
       </main>
 
       <OnboardingGuide
@@ -380,7 +415,9 @@ export function App() {
         onFinish={handleFinishGuide}
       />
 
-      <ToastStack items={toasts} />
+      <CelebrationOverlay />
+      <AppToaster theme={settings.theme} />
     </div>
+    </MotionConfig>
   )
 }

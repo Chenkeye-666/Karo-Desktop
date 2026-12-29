@@ -35,7 +35,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { api } from '../api/client'
+import { triggerCelebration } from '../components/MagicEffects'
 import { PalaceCabinetModal } from '../components/PalaceCabinetModal'
 import {
   type PalaceCameraFocusTarget,
@@ -43,6 +45,7 @@ import {
   PalaceIsoStage,
 } from '../components/PalaceIsoStage'
 import { getCompanionCardPortrait, loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { EASE_SMOOTH, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   applySkinPackToItem,
   buildNewItemSkinId,
@@ -406,6 +409,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         const r = await api.getPalaceRewards().catch(() => null)
         if (r) setRewards(r.items)
         onToast(`已将「${pendingReward.name}」摆进「${currentRoomName}」`, 'success')
+        triggerCelebration({ x: 0.44, y: 0.46, count: 48 })
       } catch (err) {
         onToast(err instanceof Error ? err.message : '摆放纪念摆件失败', 'error')
       }
@@ -826,17 +830,25 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             return (
               <button
                 key={rs.theme}
-                className={`palace-theme-pill ${active ? 'active' : ''}`}
+                className={`palace-theme-pill palace-theme-pill-motion ${active ? 'active' : ''}`}
                 title={`${rs.name}（${meta.desc}）· ${rs.item_count}/20 件家具`}
                 onClick={() => {
                   if (!active) void enterRoom(rs.theme)
                 }}
               >
-                <span className="palace-room-icon" aria-hidden="true">
+                {active && (
+                  <motion.span
+                    layoutId="palace-room-pill-bg"
+                    className="palace-theme-pill-active-bg"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="palace-room-icon palace-pill-content" aria-hidden="true">
                   {renderPalaceRoomIcon(rs.theme, 13)}
                 </span>
-                <span className="palace-theme-pill-label">{rs.name}</span>
-                <span className="palace-room-meta">{statusText}</span>
+                <span className="palace-theme-pill-label palace-pill-content">{rs.name}</span>
+                <span className="palace-room-meta palace-pill-content">{statusText}</span>
               </button>
             )
           })}
@@ -948,35 +960,43 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             </div>
           )}
 
-          <PalaceIsoStage
-            theme={room?.theme}
-            gridW={gridW}
-            gridH={gridH}
-            items={items}
-            selectedId={selectedId}
-            tourFocusId={currentTourItem?.id ?? null}
-            movingMode={movingMode}
-            focusTarget={cameraFocus}
-            placingLabel={placingLabel}
-            companion={companionStandee}
-            showCompanion={showCompanion}
-            onToggleImmersive={() => {
-              setImmersiveRoom(true)
-              setImmersiveEditMode(false)
-            }}
-            onSelectItem={(it) => {
-              setSelectedId(it ? it.id : null)
-              setMovingMode(false)
-            }}
-            onPlaceAtTile={(gx, gy) => void handlePlaceAtTile(gx, gy)}
-            onMoveItem={(item, gx, gy) => void handleMoveItem(item, gx, gy)}
-            onDragBlocked={(occupant, gx, gy) => {
-              const label = occupant.name || ITEM_META[occupant.item_type]?.label || '家具'
-              const extra = occupant.item_type === 'frame' ? '（墙上挂画占用了这个墙脚格）' : ''
-              onToast(`(${gx}, ${gy}) 已被「${label}」占用${extra}`, 'info')
-            }}
-            onDoubleClickItem={handleDoubleClickItem}
-          />
+          <motion.div
+            key={activeTheme.id}
+            initial={{ opacity: 0.55 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.24, ease: EASE_SMOOTH }}
+            style={{ flex: 1, minHeight: 0, display: 'flex' }}
+          >
+            <PalaceIsoStage
+              theme={room?.theme}
+              gridW={gridW}
+              gridH={gridH}
+              items={items}
+              selectedId={selectedId}
+              tourFocusId={currentTourItem?.id ?? null}
+              movingMode={movingMode}
+              focusTarget={cameraFocus}
+              placingLabel={placingLabel}
+              companion={companionStandee}
+              showCompanion={showCompanion}
+              onToggleImmersive={() => {
+                setImmersiveRoom(true)
+                setImmersiveEditMode(false)
+              }}
+              onSelectItem={(it) => {
+                setSelectedId(it ? it.id : null)
+                setMovingMode(false)
+              }}
+              onPlaceAtTile={(gx, gy) => void handlePlaceAtTile(gx, gy)}
+              onMoveItem={(item, gx, gy) => void handleMoveItem(item, gx, gy)}
+              onDragBlocked={(occupant, gx, gy) => {
+                const label = occupant.name || ITEM_META[occupant.item_type]?.label || '家具'
+                const extra = occupant.item_type === 'frame' ? '（墙上挂画占用了这个墙脚格）' : ''
+                onToast(`(${gx}, ${gy}) 已被「${label}」占用${extra}`, 'info')
+              }}
+              onDoubleClickItem={handleDoubleClickItem}
+            />
+          </motion.div>
         </div>
 
         {/* 右侧：漫步导览 / 成就摆件 / 家具检视器 */}
@@ -1014,8 +1034,17 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
             </div>
           )}
 
-          {showRewards && (
-            <div className="card col" style={{ gap: 10 }}>
+          <AnimatePresence initial={false}>
+            {showRewards && (
+              <motion.div
+                key="palace-rewards-card"
+                className="card col"
+                style={{ gap: 10 }}
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={TRANSITION_COLLAPSE}
+              >
               <div className="between">
                 <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
                   <Award size={15} color="var(--accent)" /> 成就纪念摆件（全宫殿唯一）
@@ -1109,11 +1138,21 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   )
                 })}
               </div>
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-          {showInventory && (
-            <div className="card col" style={{ gap: 8 }}>
+          <AnimatePresence initial={false}>
+            {showInventory && (
+              <motion.div
+                key="palace-inventory-card"
+                className="card col"
+                style={{ gap: 8 }}
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={TRANSITION_COLLAPSE}
+              >
               <div className="between">
                 <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 14 }}>
                   <List size={15} color="var(--accent)" /> {currentRoomName}家具 ({items.length}/20)
@@ -1179,8 +1218,9 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
                   })}
                 </div>
               )}
-            </div>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {!selectedItem ? (
             <div className="card empty-state" style={{ flex: 1 }}>
@@ -1585,18 +1625,21 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
       )}
 
       {/* 拉近书架实体放书 / 翻书阅读器弹窗 */}
-      {cabinetItem && (
-        <PalaceCabinetModal
-          item={cabinetItem}
-          notes={notes}
-          files={files}
-          wrongs={wrongs}
-          onClose={() => setCabinetItemId(null)}
-          onAddBook={handleAddBookToCabinet}
-          onRemoveBook={handleRemoveBookFromCabinet}
-          onReviewBook={handleReviewBookInCabinet}
-        />
-      )}
+      <AnimatePresence>
+        {cabinetItem && (
+          <PalaceCabinetModal
+            key={cabinetItem.id}
+            item={cabinetItem}
+            notes={notes}
+            files={files}
+            wrongs={wrongs}
+            onClose={() => setCabinetItemId(null)}
+            onAddBook={handleAddBookToCabinet}
+            onRemoveBook={handleRemoveBookFromCabinet}
+            onReviewBook={handleReviewBookInCabinet}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Film, Heart, ImagePlus, Lock, Play, Plus, RotateCcw, Save, Sparkles, Trash2, Upload, UserCheck, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import type { CompanionMediaMap, CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 import {
   type CompanionCharacter,
@@ -7,11 +8,13 @@ import {
   type CustomOcProfile,
   isCustomAvatarId,
 } from '../constants/companions'
+import { SPRING_DRAWER, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
 import type { TwinAvatarId } from '../types/api'
 import {
   COMPANION_SLOT_META,
   type CompanionMotionState,
 } from '../utils/companionMotion'
+import { NumberTicker } from './MagicEffects'
 
 interface CompanionStudioModalProps {
   open: boolean
@@ -94,7 +97,14 @@ export function CompanionStudioModal({
     if (open) setCallDraft(callName)
   }, [callName, open])
 
-  if (!open) return null
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
   function selectOcForEdit(oc: CustomOcProfile) {
     setEditingOcId(oc.id)
@@ -143,24 +153,56 @@ export function CompanionStudioModal({
   }
 
   return (
-    <div className="studio-drawer-backdrop" onClick={onClose}>
-      <div className="studio-drawer" style={{ width: 500 }} onClick={(e) => e.stopPropagation()}>
-        <div className="between" style={{ marginBottom: 14 }}>
-          <div className="tabs">
-            <button className={`tab ${tab === 'bond' ? 'active' : ''}`} onClick={() => setTab('bond')}>
-              <Heart size={13} /> 羁绊档案
-            </button>
-            <button className={`tab ${tab === 'motion' ? 'active' : ''}`} onClick={() => setTab('motion')}>
-              <Film size={13} /> 动态立绘
-            </button>
-            <button className={`tab ${tab === 'oc' ? 'active' : ''}`} onClick={() => setTab('oc')}>
-              <Sparkles size={13} /> 自定义角色
-            </button>
-          </div>
-          <button className="btn btn-ghost btn-sm" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="studio-drawer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={TRANSITION_FADE}
+          onClick={onClose}
+        >
+          <motion.div
+            className="studio-drawer"
+            style={{ width: 500 }}
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={SPRING_DRAWER}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="between" style={{ marginBottom: 14 }}>
+              <div className="tabs">
+                {(
+                  [
+                    ['bond', '羁绊档案', Heart],
+                    ['motion', '动态立绘', Film],
+                    ['oc', '自定义角色', Sparkles],
+                  ] as const
+                ).map(([key, label, Icon]) => (
+                  <button
+                    key={key}
+                    className={`tab tab-motion ${tab === key ? 'active' : ''}`}
+                    onClick={() => setTab(key)}
+                  >
+                    {tab === key && (
+                      <motion.span
+                        layoutId="companion-studio-tab"
+                        className="tab-active-bg"
+                        transition={SPRING_SNAPPY}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <Icon size={13} className="tab-content" />
+                    <span className="tab-content">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={onClose}>
+                <X size={16} />
+              </button>
+            </div>
 
         <div className="studio-drawer-scroll col" style={{ gap: 16 }}>
           {tab === 'bond' && (
@@ -199,7 +241,7 @@ export function CompanionStudioModal({
               {/* 羁绊进度 */}
               <div className="card-subtle col" style={{ gap: 8 }}>
                 <div className="between" style={{ fontSize: 12.5 }}>
-                  <strong>当前羁绊值：{intimacy}</strong>
+                  <strong>当前羁绊值：<NumberTicker value={intimacy} /></strong>
                   <span className="muted">
                     {nextThreshold ? `距离 Lv.${level + 1} 还差 ${Math.max(0, nextThreshold - intimacy)} 点` : '已达成最高羁绊'}
                   </span>
@@ -622,7 +664,9 @@ export function CompanionStudioModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }

@@ -7,6 +7,8 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { SPRING_POP, SPRING_SNAPPY } from '../constants/motion'
 import type { AppThemeId } from '../constants/themes'
 import { XingyeAppIcon } from './BrandLogo'
 import { SidebarThemePicker } from './ThemePalettePicker'
@@ -52,36 +54,68 @@ export function Sidebar({
         </div>
       </div>
 
-      {activeTimerBadge && active !== 'timer' && (
-        <button className="sidebar-timer-pill" onClick={() => onSelect('timer')} title="回到专注圣殿">
-          <span className="row" style={{ gap: 8, fontSize: 12.5, fontWeight: 600 }}>
-            <span className="pulse-dot" />
-            专注中
-          </span>
-          <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--accent)', fontSize: 13 }}>
-            {activeTimerBadge}
-          </span>
-        </button>
-      )}
+      <AnimatePresence initial={false}>
+        {activeTimerBadge && active !== 'timer' && (
+          <motion.button
+            key="sidebar-timer-pill"
+            className="sidebar-timer-pill"
+            initial={{ opacity: 0, y: -8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={SPRING_POP}
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={() => onSelect('timer')}
+            title="回到专注圣殿"
+          >
+            <span className="row" style={{ gap: 8, fontSize: 12.5, fontWeight: 600 }}>
+              <span className="pulse-dot" />
+              专注中
+            </span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--accent)', fontSize: 13 }}>
+              {activeTimerBadge}
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       <div className="nav-list">
         <div className="nav-group-label">学习空间</div>
-        {STUDY_NAV.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            data-tour={`nav-${key}`}
-            className={`nav-item ${active === key ? 'active' : ''}`}
-            onClick={() => onSelect(key)}
-          >
-            <Icon size={17} strokeWidth={1.9} />
-            <span style={{ flex: 1 }}>{label}</span>
-            {key === 'timer' && activeTimerBadge && active === 'timer' && (
-              <span className="badge badge-gold" style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>
-                {activeTimerBadge}
-              </span>
-            )}
-          </button>
-        ))}
+        {STUDY_NAV.map(({ key, label, icon: Icon }) => {
+          const isCurrent = active === key
+          return (
+            <button
+              key={key}
+              data-tour={`nav-${key}`}
+              className={`nav-item ${isCurrent ? 'active' : ''}`}
+              onClick={() => onSelect(key)}
+            >
+              {isCurrent && (
+                <>
+                  <motion.span
+                    layoutId="sidebar-nav-bg"
+                    className="nav-item-active-bg"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden="true"
+                  />
+                  <motion.span
+                    layoutId="sidebar-nav-bar"
+                    className="nav-item-active-bar"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden="true"
+                  />
+                </>
+              )}
+              <Icon size={17} strokeWidth={1.9} className="nav-item-content" />
+              <span className="nav-item-content" style={{ flex: 1 }}>{label}</span>
+              {key === 'timer' && activeTimerBadge && active === 'timer' && (
+                <span className="badge badge-gold nav-item-content" style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>
+                  {activeTimerBadge}
+                </span>
+              )}
+            </button>
+          )
+        })}
 
         <div className="nav-group-label" style={{ marginTop: 14 }}>偏好</div>
         <button
@@ -89,8 +123,24 @@ export function Sidebar({
           className={`nav-item ${active === 'settings' ? 'active' : ''}`}
           onClick={() => onSelect('settings')}
         >
-          <Settings size={17} strokeWidth={1.9} />
-          <span>设置</span>
+          {active === 'settings' && (
+            <>
+              <motion.span
+                layoutId="sidebar-nav-bg"
+                className="nav-item-active-bg"
+                transition={SPRING_SNAPPY}
+                aria-hidden="true"
+              />
+              <motion.span
+                layoutId="sidebar-nav-bar"
+                className="nav-item-active-bar"
+                transition={SPRING_SNAPPY}
+                aria-hidden="true"
+              />
+            </>
+          )}
+          <Settings size={17} strokeWidth={1.9} className="nav-item-content" />
+          <span className="nav-item-content">设置</span>
         </button>
       </div>
 

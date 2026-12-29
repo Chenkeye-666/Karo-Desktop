@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   Check,
   FolderPlus,
@@ -17,8 +18,10 @@ import {
   Wind,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import type { CustomAudioTrack, CustomWallpaper } from '../../electron/media'
 import { AMBIENT_SOUNDS, BUILTIN_MUSIC, BUILTIN_SCENES } from '../constants/focusScenes'
+import { SPRING_DRAWER, TRANSITION_FADE } from '../constants/motion'
 
 export type PlayMode = 'list' | 'single' | 'shuffle'
 
@@ -43,11 +46,34 @@ export function FocusSceneDrawer({
   onImportWallpaperEngine,
   onRemoveWallpaper,
 }: SceneDrawerProps) {
-  if (!open) return null
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
   return (
-    <div className="studio-drawer-backdrop" onClick={onClose}>
-      <div className="studio-drawer" onClick={(e) => e.stopPropagation()}>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="studio-drawer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={TRANSITION_FADE}
+          onClick={onClose}
+        >
+          <motion.div
+            className="studio-drawer"
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={SPRING_DRAWER}
+            onClick={(e) => e.stopPropagation()}
+          >
         <div className="between" style={{ marginBottom: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
@@ -71,27 +97,29 @@ export function FocusSceneDrawer({
 
         <div className="studio-drawer-scroll">
           <div className="muted" style={{ marginBottom: 8, fontWeight: 600 }}>精选场景</div>
-          <div className="scene-grid">
-            {BUILTIN_SCENES.map((scene) => {
-              const active = selectedSceneId === scene.id
-              return (
-                <button
-                  key={scene.id}
-                  className={`scene-tile ${active ? 'active' : ''}`}
-                  onClick={() => onSelectScene(scene.id)}
-                >
-                  <img src={scene.url} alt={scene.name} />
-                  <div className="scene-tile-overlay">
-                    <div className="between">
-                      <strong>{scene.name}</strong>
-                      {active && <span className="scene-check"><Check size={12} /></span>}
+            <div className="scene-grid">
+              {BUILTIN_SCENES.map((scene) => {
+                const active = selectedSceneId === scene.id
+                return (
+                  <motion.button
+                    key={scene.id}
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.985 }}
+                    className={`scene-tile ${active ? 'active' : ''}`}
+                    onClick={() => onSelectScene(scene.id)}
+                  >
+                    <img src={scene.url} alt={scene.name} />
+                    <div className="scene-tile-overlay">
+                      <div className="between">
+                        <strong>{scene.name}</strong>
+                        {active && <span className="scene-check"><Check size={12} /></span>}
+                      </div>
+                      <span className="scene-tile-sub">{scene.subtitle}</span>
                     </div>
-                    <span className="scene-tile-sub">{scene.subtitle}</span>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
+                  </motion.button>
+                )
+              })}
+            </div>
 
           {customWallpapers.length > 0 && (
             <>
@@ -137,8 +165,10 @@ export function FocusSceneDrawer({
             </>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }
 
@@ -186,7 +216,14 @@ export function FocusAudioDrawer({
   onImportMusic,
   onRemoveCustomTrack,
 }: AudioDrawerProps) {
-  if (!open) return null
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
   const allTracks = [
     ...BUILTIN_MUSIC.map((t) => ({ ...t, custom: false, filename: '' })),
@@ -195,8 +232,24 @@ export function FocusAudioDrawer({
   const activeTrack = allTracks.find((t) => t.id === activeTrackId) || allTracks[0]
 
   return (
-    <div className="studio-drawer-backdrop" onClick={onClose}>
-      <div className="studio-drawer" onClick={(e) => e.stopPropagation()}>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="studio-drawer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={TRANSITION_FADE}
+          onClick={onClose}
+        >
+          <motion.div
+            className="studio-drawer"
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={SPRING_DRAWER}
+            onClick={(e) => e.stopPropagation()}
+          >
         <div className="between" style={{ marginBottom: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 700 }}>
@@ -359,7 +412,9 @@ export function FocusAudioDrawer({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }

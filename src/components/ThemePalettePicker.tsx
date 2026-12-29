@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import {
+  autoUpdate,
+  flip,
+  FloatingPortal,
+  offset,
+  shift,
+  useClick,
+  useDismiss,
+  useFloating,
+  useInteractions,
+  useRole,
+} from '@floating-ui/react'
 import { Check, ChevronUp, Coffee, Gem, LampDesk, Moon, MoonStar, Palette, Sun, Trees } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { SPRING_POP } from '../constants/motion'
 import { APP_THEMES, type AppThemeId, type AppThemeMeta, resolveAppTheme } from '../constants/themes'
 
 function renderThemeIcon(themeId: AppThemeId, size = 14) {
@@ -49,106 +63,127 @@ interface SidebarThemePickerProps {
 
 export function SidebarThemePicker({ currentTheme, onSelectTheme }: SidebarThemePickerProps) {
   const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLDivElement | null>(null)
   const active = resolveAppTheme(currentTheme)
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open])
+  const { refs, floatingStyles, context } = useFloating({
+    open,
+    onOpenChange: setOpen,
+    placement: 'top-start',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(10),
+      flip({ padding: 12, fallbackPlacements: ['right-end', 'bottom-start'] }),
+      shift({ padding: 12 }),
+    ],
+  })
+
+  const click = useClick(context)
+  const dismiss = useDismiss(context)
+  const role = useRole(context, { role: 'dialog' })
+  const { getReferenceProps, getFloatingProps } = useInteractions([click, dismiss, role])
 
   const lightThemes = APP_THEMES.filter((t) => t.group === 'light')
   const darkThemes = APP_THEMES.filter((t) => t.group === 'dark')
 
   return (
-    <div className="theme-picker-wrap" data-tour="sidebar-theme" ref={wrapRef}>
-      {open && (
-        <div className="theme-popover" role="dialog" aria-label="选择外观主题">
-          <div className="theme-popover-header">
-            <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 13 }}>
-              <Palette size={14} color="var(--accent)" /> 星页外观主题
-            </span>
-            <span className="muted" style={{ fontSize: 11 }}>
-              点击即时预览切换
-            </span>
-          </div>
-
-          <div className="theme-group-title">
-            <Sun size={11} /> 日间绘本 · 2 套
-          </div>
-          <div className="theme-option-list">
-            {lightThemes.map((t) => {
-              const selected = active.id === t.id
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`theme-option-card ${selected ? 'active' : ''}`}
-                  onClick={() => onSelectTheme(t.id)}
-                >
-                  <ThemeMiniPreview theme={t} />
-                  <span className="theme-option-info">
-                    <span className="theme-option-name">{t.label}</span>
-                    <span className="theme-option-desc">{t.desc}</span>
+    <div className="theme-picker-wrap" data-tour="sidebar-theme">
+      <FloatingPortal>
+        <AnimatePresence>
+          {open && (
+            <div
+              ref={refs.setFloating}
+              style={{ ...floatingStyles, zIndex: 960 }}
+              {...getFloatingProps()}
+            >
+              <motion.div
+                className="theme-popover theme-popover-floating"
+                aria-label="选择外观主题"
+                initial={{ opacity: 0, scale: 0.95, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 6 }}
+                transition={SPRING_POP}
+                style={{ transformOrigin: 'bottom left' }}
+              >
+                <div className="theme-popover-header">
+                  <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 13 }}>
+                    <Palette size={14} color="var(--accent)" /> 星页外观主题
                   </span>
-                  {selected && (
-                    <span className="theme-option-check">
-                      <Check size={13} />
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="theme-group-title" style={{ marginTop: 10 }}>
-            <Moon size={11} /> 夜间氛围 · 4 套精选
-          </div>
-          <div className="theme-option-list">
-            {darkThemes.map((t) => {
-              const selected = active.id === t.id
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`theme-option-card ${selected ? 'active' : ''}`}
-                  onClick={() => onSelectTheme(t.id)}
-                >
-                  <ThemeMiniPreview theme={t} />
-                  <span className="theme-option-info">
-                    <span className="theme-option-name">{t.label}</span>
-                    <span className="theme-option-desc">{t.desc}</span>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    点击即时预览切换
                   </span>
-                  {selected && (
-                    <span className="theme-option-check">
-                      <Check size={13} />
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
+                </div>
+
+                <div className="theme-group-title">
+                  <Sun size={11} /> 日间绘本 · 2 套
+                </div>
+                <div className="theme-option-list">
+                  {lightThemes.map((t) => {
+                    const selected = active.id === t.id
+                    return (
+                      <motion.button
+                        key={t.id}
+                        type="button"
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.985 }}
+                        className={`theme-option-card ${selected ? 'active' : ''}`}
+                        onClick={() => onSelectTheme(t.id)}
+                      >
+                        <ThemeMiniPreview theme={t} />
+                        <span className="theme-option-info">
+                          <span className="theme-option-name">{t.label}</span>
+                          <span className="theme-option-desc">{t.desc}</span>
+                        </span>
+                        {selected && (
+                          <span className="theme-option-check">
+                            <Check size={13} />
+                          </span>
+                        )}
+                      </motion.button>
+                    )
+                  })}
+                </div>
+
+                <div className="theme-group-title" style={{ marginTop: 10 }}>
+                  <Moon size={11} /> 夜间氛围 · 4 套精选
+                </div>
+                <div className="theme-option-list">
+                  {darkThemes.map((t) => {
+                    const selected = active.id === t.id
+                    return (
+                      <motion.button
+                        key={t.id}
+                        type="button"
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.985 }}
+                        className={`theme-option-card ${selected ? 'active' : ''}`}
+                        onClick={() => onSelectTheme(t.id)}
+                      >
+                        <ThemeMiniPreview theme={t} />
+                        <span className="theme-option-info">
+                          <span className="theme-option-name">{t.label}</span>
+                          <span className="theme-option-desc">{t.desc}</span>
+                        </span>
+                        {selected && (
+                          <span className="theme-option-check">
+                            <Check size={13} />
+                          </span>
+                        )}
+                      </motion.button>
+                    )
+                  })}
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+      </FloatingPortal>
 
       <button
+        ref={refs.setReference}
         type="button"
         className={`btn btn-ghost theme-trigger-btn ${open ? 'open' : ''}`}
-        onClick={() => setOpen((v) => !v)}
         title="切换日间宣纸、茶杯绘本或 4 套精选深色主题"
+        {...getReferenceProps()}
       >
         <span className="theme-trigger-icon" aria-hidden="true">
           {renderThemeIcon(active.id, 13)}
@@ -159,7 +194,7 @@ export function SidebarThemePicker({ currentTheme, onSelectTheme }: SidebarTheme
           style={{
             opacity: 0.65,
             transform: open ? 'rotate(180deg)' : 'none',
-            transition: 'transform 0.16s ease',
+            transition: 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
       </button>
@@ -179,9 +214,11 @@ export function SettingsThemeGrid({ currentTheme, onSelectTheme }: SettingsTheme
       {APP_THEMES.map((t) => {
         const selected = active.id === t.id
         return (
-          <button
+          <motion.button
             key={t.id}
             type="button"
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.985 }}
             className={`theme-option-card ${selected ? 'active' : ''}`}
             onClick={() => onSelectTheme(t.id)}
           >
@@ -198,7 +235,7 @@ export function SettingsThemeGrid({ currentTheme, onSelectTheme }: SettingsTheme
                 <Check size={13} />
               </span>
             )}
-          </button>
+          </motion.button>
         )
       })}
     </div>

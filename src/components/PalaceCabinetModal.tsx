@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, CheckCircle2, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { motion } from 'motion/react'
+import { SPRING_DRAWER, SPRING_POP, TRANSITION_FADE } from '../constants/motion'
 import type {
   BrainFile,
   BrainNote,
@@ -125,15 +127,34 @@ export function PalaceCabinetModal({
 
   const activeBook = books.find((b) => b.id === activeBookId) || null
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   return (
-    <div
+    <motion.div
       className="modal-backdrop"
       style={{ zIndex: 920 }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={TRANSITION_FADE}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="palace-cabinet-modal" onClick={(e) => e.stopPropagation()}>
+      <motion.div
+        className="palace-cabinet-modal"
+        initial={{ opacity: 0, scale: 0.94, y: 18 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 14 }}
+        transition={SPRING_DRAWER}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="palace-cabinet-header">
           <div className="row" style={{ gap: 10 }}>
             <div className="palace-cabinet-badge">
@@ -171,8 +192,14 @@ export function PalaceCabinetModal({
                           book.link_type === 'note' ? '笔记' : book.link_type === 'file' ? '资料' : '错题'
                         const heightPx = 124 + ((book.id + idx) % 3) * 10
                         return (
-                          <div
+                          <motion.div
                             key={book.id}
+                            layout
+                            initial={{ opacity: 0, y: 12 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            whileHover={{ y: -8, scale: 1.03 }}
+                            whileTap={{ scale: 0.98 }}
+                            transition={SPRING_POP}
                             className={`palace-book-spine ${isOpen ? 'is-open' : ''}`}
                             style={{
                               background: `linear-gradient(90deg, rgba(0,0,0,0.22) 0%, ${book.spine_color} 18%, ${book.spine_color} 84%, rgba(255,255,255,0.16) 100%)`,
@@ -199,7 +226,7 @@ export function PalaceCabinetModal({
                             >
                               <Trash2 size={11} />
                             </button>
-                          </div>
+                          </motion.div>
                         )
                       })
                     )}
@@ -338,7 +365,7 @@ export function PalaceCabinetModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }

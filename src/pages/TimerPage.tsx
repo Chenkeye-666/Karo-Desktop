@@ -23,12 +23,14 @@ import {
   Wind,
   X,
 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import type { DndStatus } from '../../electron/dndManager'
 import type { CustomAudioTrack, CustomWallpaper } from '../../electron/media'
 import type { DesktopSettings } from '../../electron/sidecar'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { FocusAudioDrawer, FocusSceneDrawer, type PlayMode } from '../components/FocusStudioDrawers'
+import { BorderBeam, NumberTicker, triggerCelebration } from '../components/MagicEffects'
 import { SubjectSelect } from '../components/SubjectSelect'
 import {
   AMBIENT_SOUNDS,
@@ -36,6 +38,7 @@ import {
   BUILTIN_SCENES,
   type AmbientParticlePreset,
 } from '../constants/focusScenes'
+import { SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   buildSelectableSubjects,
   getSubjectColor,
@@ -431,6 +434,7 @@ export function TimerPage({
       setActive(null)
       const checkinTip = res.checkin ? ` · 已连签 ${res.checkin.streak} 天！` : ''
       onToast(`专注结算完成（${formatDurationHuman(res.session.duration_sec || 0)}）${checkinTip}`, 'success')
+      triggerCelebration({ x: 0.42, y: 0.45, count: 52 })
       if (desktopSettings.focusAutoDnd && dndStatus.enabled) {
         void window.karoDesktop?.setDndEnabled(false)
       }
@@ -799,6 +803,7 @@ export function TimerPage({
 
         {/* 左下角液态磨砂玻璃倒计时 HUD */}
         <div className="immersive-hud">
+          <BorderBeam active={active?.status === 'ongoing'} borderRadius={20} durationSec={8} />
           <div className="between" style={{ marginBottom: 6 }}>
             <div className="row" style={{ gap: 7, fontSize: 12.5, opacity: 0.9 }}>
               <span className={`floating-dot ${active?.status === 'ongoing' ? 'live' : ''}`} />
@@ -925,7 +930,7 @@ export function TimerPage({
           >
             <PictureInPicture2 size={14} /> 悬浮小窗
           </button>
-          <button className="btn btn-primary btn-sm" onClick={() => void onSetImmersive(true)}>
+          <button className="btn btn-primary btn-sm btn-shimmer" onClick={() => void onSetImmersive(true)}>
             <Maximize2 size={14} /> 沉浸全屏
           </button>
         </div>
@@ -934,6 +939,7 @@ export function TimerPage({
       {/* 非对称主次布局 */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(440px, 1.32fr) minmax(320px, 1fr)', gap: 20, alignItems: 'start' }}>
         <div className="sanctuary-card" data-tour="timer-card">
+          <BorderBeam active={active?.status === 'ongoing'} borderRadius={20} durationSec={8} />
           <div className="sanctuary-banner" style={{ height: 172 }}>
             {currentScene.kind === 'video' ? (
               <video
@@ -1039,8 +1045,18 @@ export function TimerPage({
               <>
                 <div className="tabs">
                   {(['pomodoro', 'focus', 'countdown'] as TimerMode[]).map((m) => (
-                    <button key={m} className={`tab ${mode === m ? 'active' : ''}`} onClick={() => setMode(m)}>
-                      {m === 'pomodoro' ? '番茄钟' : m === 'focus' ? '自由正向' : '倒计时'}
+                    <button key={m} className={`tab tab-motion ${mode === m ? 'active' : ''}`} onClick={() => setMode(m)}>
+                      {mode === m && (
+                        <motion.span
+                          layoutId="timer-mode-tab"
+                          className="tab-active-bg"
+                          transition={SPRING_SNAPPY}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="tab-content">
+                        {m === 'pomodoro' ? '番茄钟' : m === 'focus' ? '自由正向' : '倒计时'}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -1251,7 +1267,7 @@ export function TimerPage({
                 </div>
 
                 <button
-                  className="btn btn-primary"
+                  className="btn btn-primary btn-shimmer"
                   disabled={busy || (mode === 'countdown' && !countdownPreview.valid)}
                   onClick={() => void handleStart()}
                   style={{ width: '100%', maxWidth: 300, padding: '12px 24px', fontSize: 15, borderRadius: 12 }}
@@ -1287,20 +1303,25 @@ export function TimerPage({
             <div className="card" style={{ padding: '16px 18px' }}>
               <div className="muted">今日有效专注</div>
               <div className="stat-value" style={{ marginTop: 6, color: 'var(--accent)' }}>
-                {formatDurationHuman(stats?.today_duration_sec ?? 0)}
+                <NumberTicker
+                  value={stats?.today_duration_sec ?? 0}
+                  format={(s) => formatDurationHuman(Math.round(s))}
+                />
               </div>
               <div className="muted" style={{ marginTop: 4 }}>本周 {formatDurationHuman(stats?.week_duration_sec ?? 0)}</div>
             </div>
             <div className="card" style={{ padding: '16px 18px' }}>
               <div className="muted">连续打卡</div>
               <div className="stat-value row" style={{ marginTop: 6, color: 'var(--teal)' }}>
-                <Flame size={21} /> {stats?.streak ?? 0} 天
+                <Flame size={21} /> <NumberTicker value={stats?.streak ?? 0} /> 天
               </div>
               <div className="muted" style={{ marginTop: 4 }}>累计 {stats?.total_checkin_days ?? 0} 天</div>
             </div>
             <div className="card" style={{ padding: '16px 18px' }}>
               <div className="muted">本周完成</div>
-              <div className="stat-value" style={{ marginTop: 6 }}>{stats?.session_count ?? 0} 次</div>
+              <div className="stat-value" style={{ marginTop: 6 }}>
+                <NumberTicker value={stats?.session_count ?? 0} /> 次
+              </div>
               <div className="muted" style={{ marginTop: 4 }}>有效 {stats?.valid_session_count ?? 0} 次</div>
             </div>
             <div className="card" style={{ padding: '16px 18px' }}>
@@ -1321,7 +1342,10 @@ export function TimerPage({
                 />
               </div>
               <div className="stat-value" style={{ marginTop: 6 }}>
-                {formatDurationHuman(monthStats?.month_duration_sec ?? 0)}
+                <NumberTicker
+                  value={monthStats?.month_duration_sec ?? 0}
+                  format={(s) => formatDurationHuman(Math.round(s))}
+                />
               </div>
               <div className="muted" style={{ marginTop: 4 }}>打卡 {monthStats?.month_checkin_days ?? 0} 天</div>
             </div>
@@ -1415,7 +1439,8 @@ export function TimerPage({
                 {showLos ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </div>
             </div>
-            {showLos && (() => {
+            <AnimatePresence initial={false}>
+              {showLos && (() => {
               const focus = losProfile?.focus_summary
               const weakness = losProfile?.weakness_summary
               const emotion = losProfile?.emotion_summary
@@ -1451,6 +1476,14 @@ export function TimerPage({
               const aiPowered = Boolean(emotion?.ai_powered)
               const hasAnyData = focusReady || weakReady || emoReady || revReady
               return (
+                <motion.div
+                  key="los-collapse-panel"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={TRANSITION_COLLAPSE}
+                  style={{ overflow: 'hidden' }}
+                >
                 <div className="col" style={{ marginTop: 12, gap: 10 }}>
                   <div className="grid-2" style={{ gap: 10 }}>
                     <div className="card-subtle" style={{ padding: 12 }}>
@@ -1536,8 +1569,10 @@ export function TimerPage({
                     </button>
                   ) : null}
                 </div>
+                </motion.div>
               )
             })()}
+            </AnimatePresence>
           </div>
         </div>
       </div>

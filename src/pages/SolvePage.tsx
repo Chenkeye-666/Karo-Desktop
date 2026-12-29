@@ -15,10 +15,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { motion } from 'motion/react'
 import { api, KaroApiError } from '../api/client'
+import { BorderBeam, triggerCelebration } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
 import { SubjectSelect } from '../components/SubjectSelect'
 import { loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { EASE_SMOOTH, SPRING_SNAPPY } from '../constants/motion'
 import {
   buildSelectableSubjects,
   isCodingSubject,
@@ -358,7 +361,10 @@ export function SolvePage({
     try {
       const updated = await api.updateWrong(id, { review_status: status })
       setWrongs((prev) => prev.map((w) => (w.id === id ? updated : w)))
-      onToast('错题状态已更新', 'success')
+      onToast(status === 'mastered' ? '恭喜攻克一道错题！已标记为已掌握' : '错题状态已更新', 'success')
+      if (status === 'mastered') {
+        triggerCelebration({ x: 0.58, y: 0.42, count: 40 })
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '更新失败', 'error')
     }
@@ -416,15 +422,30 @@ export function SolvePage({
             </button>
           )}
           <div className="tabs">
-            <button className={`tab ${tab === 'solve' ? 'active' : ''}`} onClick={() => setTab('solve')}>
-              解题台
-            </button>
-            <button className={`tab ${tab === 'wrongs' ? 'active' : ''}`} onClick={() => setTab('wrongs')}>
-              错题本 ({wrongs.length})
-            </button>
-            <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-              <History size={13} /> 历史 ({historyItems.length})
-            </button>
+            {(
+              [
+                ['solve', '解题台', false],
+                ['wrongs', `错题本 (${wrongs.length})`, false],
+                ['history', `历史 (${historyItems.length})`, true],
+              ] as const
+            ).map(([k, label, withIcon]) => (
+              <button
+                key={k}
+                className={`tab tab-motion ${tab === k ? 'active' : ''}`}
+                onClick={() => setTab(k)}
+              >
+                {tab === k && (
+                  <motion.span
+                    layoutId="solve-main-tab"
+                    className="tab-active-bg"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden="true"
+                  />
+                )}
+                {withIcon && <History size={13} className="tab-content" />}
+                <span className="tab-content">{label}</span>
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -543,7 +564,8 @@ export function SolvePage({
           </div>
 
           {/* 右侧演草纸：支持「苏格拉底渐进引导」与「分步演算全解」双视图 */}
-          <div className="card col" data-tour="solve-stage" style={{ minHeight: 0, overflow: 'hidden' }}>
+          <div className="card col" data-tour="solve-stage" style={{ position: 'relative', minHeight: 0, overflow: 'hidden' }}>
+            <BorderBeam active={streaming || hintBusy} borderRadius={16} durationSec={5.5} />
             <div className="between" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
               <div className="row" style={{ gap: 9 }}>
                 <img
@@ -559,20 +581,30 @@ export function SolvePage({
                 )}
               </div>
               <div className="tabs">
-                <button
-                  className={`tab ${solveMode === 'socratic' ? 'active' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => setSolveMode('socratic')}
-                >
-                  <Compass size={12} /> 引导模式
-                </button>
-                <button
-                  className={`tab ${solveMode === 'direct' ? 'active' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => setSolveMode('direct')}
-                >
-                  <Sparkles size={12} /> 完整推导
-                </button>
+                {(
+                  [
+                    ['socratic', '引导模式', Compass],
+                    ['direct', '完整推导', Sparkles],
+                  ] as const
+                ).map(([m, label, Icon]) => (
+                  <button
+                    key={m}
+                    className={`tab tab-motion ${solveMode === m ? 'active' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setSolveMode(m)}
+                  >
+                    {solveMode === m && (
+                      <motion.span
+                        layoutId="solve-mode-tab"
+                        className="tab-active-bg"
+                        transition={SPRING_SNAPPY}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <Icon size={12} className="tab-content" />
+                    <span className="tab-content">{label}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -597,8 +629,15 @@ export function SolvePage({
                   </div>
                 ) : (
                   <div className="col" style={{ gap: 12 }}>
-                    {hintSteps.map((h) => (
-                      <div key={h.step} className="card-subtle col" style={{ gap: 8, padding: '14px 16px' }}>
+                    {hintSteps.map((h, idx) => (
+                      <motion.div
+                        key={h.step}
+                        className="card-subtle col"
+                        style={{ gap: 8, padding: '14px 16px' }}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.24, delay: Math.min(idx * 0.05, 0.2), ease: EASE_SMOOTH }}
+                      >
                         <div className="between">
                           <span className="badge badge-gold">{h.stage_label}</span>
                           <span className="muted" style={{ fontSize: 11.5 }}>{activeCompanion.name} 的点拨</span>
@@ -617,7 +656,7 @@ export function SolvePage({
                             {h.follow_up_question}
                           </div>
                         )}
-                      </div>
+                      </motion.div>
                     ))}
 
                     <div className="card-subtle col" style={{ gap: 8 }}>
@@ -656,10 +695,16 @@ export function SolvePage({
                 <div className="col" style={{ gap: 16 }}>
                   <div className="step-timeline">
                     {detail.solution_steps.map((step, i) => (
-                      <div key={i} className="step-node">
+                      <motion.div
+                        key={i}
+                        className="step-node"
+                        initial={{ opacity: 0, x: 8 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ duration: 0.22, delay: Math.min(i * 0.045, 0.3), ease: EASE_SMOOTH }}
+                      >
                         <span className="step-dot">{i + 1}</span>
                         <MarkdownView content={step} />
-                      </div>
+                      </motion.div>
                     ))}
                   </div>
 
