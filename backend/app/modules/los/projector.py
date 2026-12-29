@@ -3,7 +3,7 @@
 from collections import Counter
 import math
 
-from app.common.subjects import normalize_subject_tag
+from app.common.subjects import MAX_SUBJECT_TAG_LEN, normalize_subject_tag
 
 VALID_EMOTIONS = frozenset({"calm", "anxious", "crushed", "happy"})
 
@@ -61,12 +61,12 @@ def project_events(events) -> dict:
             focus_duration_sec += dur
             if payload.get("interrupted") is True:
                 focus_interrupted += 1
-            subj = normalize_subject_tag(payload.get("subject_tag"))
+            subj = normalize_subject_tag(payload.get("subject_tag"), max_len=MAX_SUBJECT_TAG_LEN)
             focus_by_subject[subj] += dur
 
         elif ev_name == "solve.wrong_added":
             wrong_added += 1
-            subj = normalize_subject_tag(payload.get("subject_tag"))
+            subj = normalize_subject_tag(payload.get("subject_tag"), max_len=MAX_SUBJECT_TAG_LEN)
             wrong_by_subject[subj] += 1
 
         elif ev_name == "solve.wrong_mastered":

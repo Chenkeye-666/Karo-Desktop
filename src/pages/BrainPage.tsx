@@ -20,8 +20,14 @@ import {
 } from 'lucide-react'
 import { api, KaroApiError } from '../api/client'
 import { MarkdownView } from '../components/MarkdownView'
+import { SubjectSelect } from '../components/SubjectSelect'
 import { loadCustomOcs, resolveCompanion } from '../constants/companions'
-import { SUBJECTS } from '../constants/subjects'
+import {
+  buildSelectableSubjects,
+  pickDefaultSubject,
+  sanitizeSubjectName,
+  UNCATEGORIZED_SUBJECT,
+} from '../constants/subjects'
 import type {
   BrainCitation,
   BrainDiary,
@@ -41,6 +47,8 @@ import {
 interface BrainPageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   isActive?: boolean
+  userSubjects: string[]
+  onAddSubject: (rawName: string) => string | null
 }
 
 type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'starmap' | 'diaries'
@@ -59,7 +67,7 @@ interface SelectionPopover {
   subjectTag: string
 }
 
-export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
+export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject }: BrainPageProps) {
   const [tab, setTab] = useState<BrainTab>('notes')
   const [editorView, setEditorView] = useState<EditorView>('split')
 
@@ -71,9 +79,12 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     [activeAvatarId]
   )
 
+  const defaultSubject = useMemo(() => pickDefaultSubject(userSubjects), [userSubjects])
+  const selectableSubjects = useMemo(() => buildSelectableSubjects(userSubjects), [userSubjects])
+
   // Files state
   const [files, setFiles] = useState<BrainFile[]>([])
-  const [fileSubject, setFileSubject] = useState('编程')
+  const [fileSubject, setFileSubject] = useState(() => pickDefaultSubject(userSubjects))
   const [fileFilterSubject, setFileFilterSubject] = useState('')
   const [selectedFile, setSelectedFile] = useState<BrainFile | null>(null)
   const [highlightChunkSeq, setHighlightChunkSeq] = useState<number | null>(null)
@@ -110,7 +121,15 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
   const [dueOnly, setDueOnly] = useState(true)
   const [cardFront, setCardFront] = useState('')
   const [cardBack, setCardBack] = useState('')
-  const [cardSubject, setCardSubject] = useState('编程')
+  const [cardSubject, setCardSubject] = useState(() => pickDefaultSubject(userSubjects))
+
+  useEffect(() => {
+    if (!selectableSubjects.includes(fileSubject)) setFileSubject(defaultSubject)
+  }, [defaultSubject, fileSubject, selectableSubjects])
+
+  useEffect(() => {
+    if (!selectableSubjects.includes(cardSubject)) setCardSubject(defaultSubject)
+  }, [cardSubject, defaultSubject, selectableSubjects])
   const [cardSourceType, setCardSourceType] = useState<'manual' | 'file' | 'note'>('manual')
   const [cardSourceId, setCardSourceId] = useState<number | null>(null)
   const [showCardForm, setShowCardForm] = useState(false)
@@ -257,7 +276,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
     if (!selPop) return
     const snapshot = selPop
     const localDraft = buildFlashcardDraftFromSelection(snapshot.text, snapshot.sourceTitle)
-    const subj = SUBJECTS.includes(snapshot.subjectTag as (typeof SUBJECTS)[number]) ? snapshot.subjectTag : '编程'
+    const subj = sanitizeSubjectName(snapshot.subjectTag) || defaultSubject
     setCardFront(localDraft.front)
     setCardBack(localDraft.back)
     setCardSubject(subj)
@@ -580,8 +599,8 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
 
   // Knowledge StarMap data
   const starMap = useMemo(
-    () => buildKnowledgeStarMap(notes, files, allCardsForMap, wrongs),
-    [notes, files, allCardsForMap, wrongs]
+    () => buildKnowledgeStarMap(notes, files, allCardsForMap, wrongs, Date.now(), userSubjects),
+    [notes, files, allCardsForMap, wrongs, userSubjects]
   )
   const selectedStar: StarMapNode | null = useMemo(() => {
     if (starMap.nodes.length === 0) return null
@@ -861,7 +880,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                       sourceType: 'note',
                       sourceId: activeNote?.id ?? null,
                       sourceTitle: noteTitle || '当前笔记',
-                      subjectTag: (activeNote?.tags?.[0] || '编程'),
+                      subjectTag: activeNote?.tags?.[0] || defaultSubject,
                     })
                   }
                 >
@@ -889,14 +908,22 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             <div className="between">
               <div className="row">
                 <span className="muted">上传归类：</span>
-                <select className="select" style={{ width: 116 }} value={fileSubject} onChange={(e) => setFileSubject(e.target.value)}>
-                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
+                <SubjectSelect
+                  subjects={userSubjects}
+                  value={fileSubject}
+                  onChange={setFileSubject}
+                  onAddSubject={onAddSubject}
+                  width={132}
+                />
               </div>
-              <select className="select" style={{ width: 140 }} value={fileFilterSubject} onChange={(e) => setFileFilterSubject(e.target.value)}>
-                <option value="">全部科目</option>
-                {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <SubjectSelect
+                subjects={userSubjects}
+                value={fileFilterSubject}
+                onChange={setFileFilterSubject}
+                includeAllOption
+                extraSubjects={files.map((f) => f.subject_tag)}
+                width={142}
+              />
             </div>
 
             <div
@@ -997,7 +1024,7 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
                     sourceType: 'file',
                     sourceId: selectedFile.id,
                     sourceTitle: selectedFile.title,
-                    subjectTag: selectedFile.subject_tag || '编程',
+                    subjectTag: selectedFile.subject_tag || UNCATEGORIZED_SUBJECT,
                   })
                 }
               >
@@ -1164,9 +1191,13 @@ export function BrainPage({ onToast, isActive = true }: BrainPageProps) {
             <div className="card-subtle col" style={{ maxWidth: 680, width: '100%', margin: '0 auto' }}>
               <div className="between">
                 <strong>{draftingCardAi ? 'AI 正在提炼高质量问答闪卡…' : '新增复习闪卡'}</strong>
-                <select className="select" style={{ width: 120 }} value={cardSubject} onChange={(e) => setCardSubject(e.target.value)}>
-                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
+                <SubjectSelect
+                  subjects={userSubjects}
+                  value={cardSubject}
+                  onChange={setCardSubject}
+                  onAddSubject={onAddSubject}
+                  width={136}
+                />
               </div>
               <textarea
                 className="textarea"

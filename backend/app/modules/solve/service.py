@@ -13,7 +13,12 @@ from app.common import ai_client, storage
 from app.common.errors import ApiError
 from app.common.response import iso_utc
 from app.common.streaming import ndjson_delta, ndjson_done
-from app.common.subjects import DEFAULT_SUBJECT_TAG, normalize_subject_filter, normalize_subject_tag
+from app.common.subjects import (
+    DEFAULT_SUBJECT_TAG,
+    is_coding_subject,
+    normalize_subject_filter,
+    normalize_subject_tag,
+)
 from app.extensions import db
 from app.modules.account import service as account_service
 from app.modules.solve import repository
@@ -239,7 +244,7 @@ def _parse_solution(text: str, subject_tag: str) -> dict:
 
 def _build_solve_messages(question_text: str, subject_tag: str) -> list[dict]:
     hint = f"科目：{subject_tag}\n" if subject_tag and subject_tag != SUBJECT_UNCATEGORIZED else ""
-    sys_prompt = SOLVE_CODING_SYSTEM_PROMPT if subject_tag == "编程" else SOLVE_SYSTEM_PROMPT
+    sys_prompt = SOLVE_CODING_SYSTEM_PROMPT if is_coding_subject(subject_tag) else SOLVE_SYSTEM_PROMPT
     return [
         {"role": "system", "content": sys_prompt},
         {"role": "user", "content": f"{hint}题目：{question_text}"},

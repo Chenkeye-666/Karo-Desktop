@@ -71,7 +71,7 @@ def test_upload_txt_docx_pdf_image_parse_dedupe_and_failed_retry(client):
     f_txt = r_txt.get_json()["data"]
     assert f_txt["file_type"] == "txt"
     assert f_txt["parse_status"] == "ok"
-    assert f_txt["subject_tag"] == "数学"
+    assert f_txt["subject_tag"] == "高数"
     assert "拉格朗日中值定理" in f_txt["summary"]
 
     detail = client.get(f"/api/v1/brain/files/{f_txt['id']}", headers=auth(t1)).get_json()["data"]
@@ -115,7 +115,7 @@ def test_upload_txt_docx_pdf_image_parse_dedupe_and_failed_retry(client):
     r_retry_update = _upload(client, t1, "坏文件.pdf", bad_pdf, subject_tag="高数")
     assert r_retry_update.status_code == 201
     assert r_retry_update.get_json()["data"]["id"] == r_fail.get_json()["data"]["id"]
-    assert r_retry_update.get_json()["data"]["subject_tag"] == "数学"
+    assert r_retry_update.get_json()["data"]["subject_tag"] == "高数"
 
 
 def test_upload_validation_and_413_too_large(app, client, monkeypatch):
@@ -190,12 +190,14 @@ def test_list_files_filters_pagination_and_isolation(client):
     by_subj = client.get("/api/v1/brain/files?subject_tag=英语&file_type=txt", headers=auth(t1)).get_json()["data"]
     assert by_subj["total"] == 2
 
-    # 历史别名「高数」筛选与标准「数学」等价，且未知科目不误返回「未分类」
+    # 自定义科目原样保存与精确筛选，空白上传归「未分类」，未命中科目绝不误返回「未分类」
     assert client.get("/api/v1/brain/files?subject_tag=高数", headers=auth(t1)).get_json()["data"]["total"] == 1
-    assert client.get("/api/v1/brain/files?subject_tag=数学", headers=auth(t1)).get_json()["data"]["total"] == 1
-    _upload(client, t1, "无科目资料.txt", "随手记的资料".encode("utf-8"), subject_tag="火星文")
+    assert client.get("/api/v1/brain/files?subject_tag=数学", headers=auth(t1)).get_json()["data"]["total"] == 0
+    _upload(client, t1, "数据结构讲义.txt", "二叉树遍历与红黑树".encode("utf-8"), subject_tag="数据结构")
+    assert client.get("/api/v1/brain/files?subject_tag=数据结构", headers=auth(t1)).get_json()["data"]["total"] == 1
+    _upload(client, t1, "无科目资料.txt", "随手记的资料".encode("utf-8"), subject_tag="   ")
     assert client.get("/api/v1/brain/files?subject_tag=未分类", headers=auth(t1)).get_json()["data"]["total"] == 1
-    assert client.get("/api/v1/brain/files?subject_tag=火星文", headers=auth(t1)).get_json()["data"]["total"] == 0
+    assert client.get("/api/v1/brain/files?subject_tag=不存在科目", headers=auth(t1)).get_json()["data"]["total"] == 0
 
     by_kw = client.get("/api/v1/brain/files?keyword=作文", headers=auth(t1)).get_json()["data"]
     assert by_kw["total"] == 1 and by_kw["items"][0]["id"] == f1["id"]

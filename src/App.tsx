@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
 import { api } from './api/client'
 import { XingyeAppIcon } from './components/BrandLogo'
@@ -6,6 +6,15 @@ import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/Onboarding
 import { NavKey, Sidebar } from './components/Sidebar'
 import { ToastMessage, ToastStack } from './components/Toast'
 import { WindowControls } from './components/WindowControls'
+import {
+  DEFAULT_CUSTOM_SUBJECTS,
+  loadWebSubjectsFallback,
+  MAX_CUSTOM_SUBJECTS,
+  normalizeSubjectList,
+  sanitizeSubjectName,
+  saveWebSubjectsFallback,
+  UNCATEGORIZED_SUBJECT,
+} from './constants/subjects'
 import { applyAppThemeToDocument, type AppThemeId, isDarkAppTheme, resolveAppTheme } from './constants/themes'
 import { BrainPage } from './pages/BrainPage'
 import { PalacePage } from './pages/PalacePage'
@@ -33,6 +42,7 @@ const FALLBACK_SETTINGS: DesktopSettings = {
   focusAmbientId: 'none',
   focusAmbientVolume: 0.45,
   focusMusicVolume: 0.5,
+  subjects: [...DEFAULT_CUSTOM_SUBJECTS],
 }
 
 export function App() {
@@ -83,12 +93,17 @@ export function App() {
 
       if (window.karoDesktop) {
         currentSettings = { ...FALLBACK_SETTINGS, ...(await window.karoDesktop.getSettings()) }
+        currentSettings.subjects = normalizeSubjectList(currentSettings.subjects)
         status = await window.karoDesktop.getStatus()
         if (status?.apiBaseUrl) {
           api.setBaseUrl(status.apiBaseUrl)
         }
       } else {
         api.setBaseUrl('http://127.0.0.1:15080/api/v1')
+        const savedWebSubjects = loadWebSubjectsFallback()
+        if (savedWebSubjects !== undefined) {
+          currentSettings = { ...currentSettings, subjects: savedWebSubjects }
+        }
       }
 
       setSettings(currentSettings)
@@ -163,6 +178,10 @@ export function App() {
       } else {
         setSettings((prev) => {
           const next = { ...prev, ...partial }
+          if (partial.subjects !== undefined) {
+            next.subjects = normalizeSubjectList(partial.subjects)
+            saveWebSubjectsFallback(next.subjects)
+          }
           applyAppThemeToDocument(next.theme)
           return next
         })
@@ -170,6 +189,49 @@ export function App() {
     },
     []
   )
+
+  const userSubjects = useMemo(() => normalizeSubjectList(settings.subjects), [settings.subjects])
+
+  const handleAddSubject = useCallback(
+    (rawName: string): string | null => {
+      const cleaned = sanitizeSubjectName(rawName)
+      if (!cleaned) {
+        pushToast('请输入有效的科目名称', 'error')
+        return null
+      }
+      if (cleaned === UNCATEGORIZED_SUBJECT) {
+        return UNCATEGORIZED_SUBJECT
+      }
+      if (userSubjects.includes(cleaned)) {
+        pushToast(`科目「${cleaned}」已在列表中，已为你选中`, 'info')
+        return cleaned
+      }
+      if (userSubjects.length >= MAX_CUSTOM_SUBJECTS) {
+        pushToast(`最多可保存 ${MAX_CUSTOM_SUBJECTS} 个自定义科目，请先移除不常用的科目`, 'error')
+        return null
+      }
+      const next = [...userSubjects, cleaned]
+      void handleSaveSettings({ subjects: next }, false)
+      pushToast(`已添加科目「${cleaned}」`, 'success')
+      return cleaned
+    },
+    [handleSaveSettings, pushToast, userSubjects]
+  )
+
+  const handleRemoveSubject = useCallback(
+    (name: string) => {
+      if (name === UNCATEGORIZED_SUBJECT) return
+      const next = userSubjects.filter((s) => s !== name)
+      void handleSaveSettings({ subjects: next }, false)
+      pushToast(`已移除科目「${name}」（历史记录仍完整保留）`, 'info')
+    },
+    [handleSaveSettings, pushToast, userSubjects]
+  )
+
+  const handleResetSubjects = useCallback(() => {
+    void handleSaveSettings({ subjects: [...DEFAULT_CUSTOM_SUBJECTS] }, false)
+    pushToast('已恢复默认推荐科目', 'success')
+  }, [handleSaveSettings, pushToast])
 
   async function handleRestartBackend() {
     if (!window.karoDesktop) return
@@ -248,6 +310,10 @@ export function App() {
             onSetImmersive={handleSetImmersive}
             desktopSettings={settings}
             onUpdateDesktopSettings={(partial) => void handleSaveSettings(partial, false)}
+            userSubjects={userSubjects}
+            onAddSubject={handleAddSubject}
+            onRemoveSubject={handleRemoveSubject}
+            onResetSubjects={handleResetSubjects}
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'twin' ? 'flex' : 'none' }}>
@@ -259,7 +325,12 @@ export function App() {
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'brain' ? 'flex' : 'none' }}>
-          <BrainPage onToast={pushToast} isActive={nav === 'brain'} />
+          <BrainPage
+            onToast={pushToast}
+            isActive={nav === 'brain'}
+            userSubjects={userSubjects}
+            onAddSubject={handleAddSubject}
+          />
         </div>
         <div className="tab-pane" style={{ display: nav === 'solve' ? 'flex' : 'none' }}>
           <SolvePage
@@ -267,6 +338,8 @@ export function App() {
             isActive={nav === 'solve'}
             pendingSnipDataUrl={pendingSnipDataUrl}
             onConsumePendingSnip={() => setPendingSnipDataUrl(null)}
+            userSubjects={userSubjects}
+            onAddSubject={handleAddSubject}
           />
         </div>
         <div className="tab-pane" style={{ display: nav === 'palace' ? 'flex' : 'none' }}>
@@ -281,6 +354,10 @@ export function App() {
             onRestartBackend={handleRestartBackend}
             onUserUpdated={setUser}
             onOpenGuide={() => setGuideOpen(true)}
+            userSubjects={userSubjects}
+            onAddSubject={handleAddSubject}
+            onRemoveSubject={handleRemoveSubject}
+            onResetSubjects={handleResetSubjects}
           />
         </div>
       </main>

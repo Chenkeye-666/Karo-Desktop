@@ -17,8 +17,13 @@ import {
 } from 'lucide-react'
 import { api, KaroApiError } from '../api/client'
 import { MarkdownView } from '../components/MarkdownView'
+import { SubjectSelect } from '../components/SubjectSelect'
 import { loadCustomOcs, resolveCompanion } from '../constants/companions'
-import { SUBJECTS } from '../constants/subjects'
+import {
+  buildSelectableSubjects,
+  isCodingSubject,
+  pickDefaultSubject,
+} from '../constants/subjects'
 import type {
   SolveHintResult,
   SolveSessionDetail,
@@ -32,6 +37,8 @@ interface SolvePageProps {
   isActive?: boolean
   pendingSnipDataUrl?: string | null
   onConsumePendingSnip?: () => void
+  userSubjects: string[]
+  onAddSubject: (rawName: string) => string | null
 }
 
 function dataUrlToPngFile(dataUrl: string, filename = 'snip.png'): File {
@@ -48,6 +55,8 @@ export function SolvePage({
   isActive = true,
   pendingSnipDataUrl = null,
   onConsumePendingSnip,
+  userSubjects,
+  onAddSubject,
 }: SolvePageProps) {
   const [tab, setTab] = useState<'solve' | 'wrongs' | 'history'>('solve')
   const [solveMode, setSolveMode] = useState<'direct' | 'socratic'>('direct')
@@ -59,7 +68,10 @@ export function SolvePage({
     [activeAvatarId]
   )
 
-  const [subject, setSubject] = useState('编程')
+  const defaultSubject = useMemo(() => pickDefaultSubject(userSubjects, '编程'), [userSubjects])
+  const selectableSubjects = useMemo(() => buildSelectableSubjects(userSubjects), [userSubjects])
+  const [subject, setSubject] = useState(() => pickDefaultSubject(userSubjects, '编程'))
+  const codingMode = isCodingSubject(subject)
   const [questionText, setQuestionText] = useState('')
   const [source, setSource] = useState<'manual' | 'photo'>('manual')
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined)
@@ -74,6 +86,12 @@ export function SolvePage({
   const [wrongReasonDraft, setWrongReasonDraft] = useState('')
   const abortRef = useRef<AbortController | null>(null)
   const imgInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!detail && !selectableSubjects.includes(subject)) {
+      setSubject(defaultSubject)
+    }
+  }, [defaultSubject, detail, selectableSubjects, subject])
 
   // Socratic guided hint state (SLV-07)
   const [hintSteps, setHintSteps] = useState<SolveHintResult[]>([])
@@ -418,15 +436,20 @@ export function SolvePage({
             <div className="between">
               <div className="row" style={{ gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>题目输入区</strong>
-                {subject === '编程' && (
+                {codingMode && (
                   <span className="badge badge-gold" style={{ fontSize: 11 }}>
                     <Code2 size={11} /> 算法/排错模板
                   </span>
                 )}
               </div>
-              <select className="select" style={{ width: 112 }} value={subject} onChange={(e) => setSubject(e.target.value)}>
-                {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <SubjectSelect
+                subjects={userSubjects}
+                value={subject}
+                onChange={setSubject}
+                onAddSubject={onAddSubject}
+                extraSubjects={[subject]}
+                width={126}
+              />
             </div>
 
             {previewUrl ? (
@@ -477,7 +500,7 @@ export function SolvePage({
               className="textarea"
               style={{ flex: 1, minHeight: 145, fontFamily: 'var(--font-mono)', fontSize: 13 }}
               placeholder={
-                subject === '编程'
+                codingMode
                   ? '贴入算法题干、代码片段或报错堆栈…'
                   : '输入或校对题目内容…'
               }
@@ -649,7 +672,7 @@ export function SolvePage({
                     }}
                   >
                     <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, color: 'var(--accent)', marginBottom: 6 }}>
-                      {detail.subject_tag === '编程' ? '核心结论与复杂度总结' : '最终答案'}
+                      {isCodingSubject(detail.subject_tag) ? '核心结论与复杂度总结' : '最终答案'}
                     </div>
                     <MarkdownView content={detail.final_answer} />
                   </div>
@@ -715,10 +738,14 @@ export function SolvePage({
       {tab === 'wrongs' && (
         <div className="card col" style={{ flex: 1, minHeight: 0 }}>
           <div className="row">
-            <select className="select" style={{ width: 145 }} value={filterSubject} onChange={(e) => setFilterSubject(e.target.value)}>
-              <option value="">全部科目</option>
-              {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
+            <SubjectSelect
+              subjects={userSubjects}
+              value={filterSubject}
+              onChange={setFilterSubject}
+              includeAllOption
+              extraSubjects={wrongs.map((w) => w.subject_tag)}
+              width={148}
+            />
             <select className="select" style={{ width: 155 }} value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
               <option value="">全部掌握度</option>
               <option value="new">待复习</option>
@@ -898,15 +925,14 @@ export function SolvePage({
         <div className="card col" style={{ flex: 1, minHeight: 0 }}>
           <div className="between">
             <strong style={{ fontSize: 15 }}>历史推导记录（点击还原到解题演草纸）</strong>
-            <select
-              className="select"
-              style={{ width: 145 }}
+            <SubjectSelect
+              subjects={userSubjects}
               value={historyFilterSubject}
-              onChange={(e) => setHistoryFilterSubject(e.target.value)}
-            >
-              <option value="">全部科目</option>
-              {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
+              onChange={setHistoryFilterSubject}
+              includeAllOption
+              extraSubjects={historyItems.map((h) => h.subject_tag)}
+              width={148}
+            />
           </div>
           <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 10 }}>
             {historyItems.length === 0 ? (
@@ -918,7 +944,7 @@ export function SolvePage({
                   className="card-subtle col"
                   style={{ gap: 6, cursor: 'pointer' }}
                   onClick={() => {
-                    setSubject(item.subject_tag || '编程')
+                    setSubject(item.subject_tag || defaultSubject)
                     setQuestionText(item.question_text)
                     setDetail(item)
                     setSolveMode('direct')

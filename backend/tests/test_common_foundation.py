@@ -330,10 +330,11 @@ def test_ai_client_incomplete_read_invalid_scheme_and_iso_utc_aware(app, monkeyp
 
 
 def test_unified_subject_dictionary_write_and_filter_boundaries():
-    """公共 9 科字典边界：写侧降级「未分类」+「高数」→「数学」；查侧空串不筛、未知值绝不降级「未分类」。"""
+    """自由科目标签边界：标准科目与自定义科目均原样保留、空白与非字符串降级「未分类」；查侧空串不筛、未知值绝不降级「未分类」。"""
     from app.common.subjects import (
         DEFAULT_SUBJECT_TAG,
         STANDARD_SUBJECTS,
+        is_coding_subject,
         normalize_subject_filter,
         normalize_subject_tag,
     )
@@ -344,14 +345,14 @@ def test_unified_subject_dictionary_write_and_filter_boundaries():
         assert normalize_subject_tag(f"  {s}  ") == s
         assert normalize_subject_filter(f" {s} ") == s
 
-    # 历史别名「高数」在写/查两侧统一映射「数学」
-    assert normalize_subject_tag("高数") == "数学"
-    assert normalize_subject_tag("  高数 ") == "数学"
-    assert normalize_subject_filter("高数") == "数学"
-    assert normalize_subject_filter(" 高数 ") == "数学"
+    # 自定义科目（含「高数」「线性代数」「C++」「高等数学Ⅰ」）清洗空白后原样保留，不做 NFKC 坍缩
+    for custom in ("高数", "线性代数", "数据结构", "日语N1", "C++", "高等数学Ⅰ"):
+        assert normalize_subject_tag(f"  {custom}  ") == custom
+        assert normalize_subject_filter(f"  {custom}  ") == custom
+    assert normalize_subject_tag("数据\t结构\n算法") == "数据 结构 算法"
 
-    # 写侧空值/非法值静默降级「未分类」
-    for raw in (None, "", "   ", 123, "火星文", "线性代数"):
+    # 写侧空值/纯空白/控制字符/非字符串静默降级「未分类」
+    for raw in (None, "", "   ", "\n\t\r", 123):
         assert normalize_subject_tag(raw) == DEFAULT_SUBJECT_TAG
 
     # 查侧空值返回 None（不筛），未知值原样透传绝不降级为「未分类」
@@ -359,6 +360,17 @@ def test_unified_subject_dictionary_write_and_filter_boundaries():
         assert normalize_subject_filter(raw) is None
     assert normalize_subject_filter("火星文") == "火星文"
     assert normalize_subject_filter("  线性代数 ") == "线性代数"
+
+    # 编程/算法类科目自动识别且不误伤普通学科
+    assert is_coding_subject("编程") is True
+    assert is_coding_subject("数据结构") is True
+    assert is_coding_subject("Python实战") is True
+    assert is_coding_subject("C++") is True
+    assert is_coding_subject("Go语言") is True
+    assert is_coding_subject("高数") is False
+    assert is_coding_subject("维生素C") is False
+    assert is_coding_subject("CET-4") is False
+    assert is_coding_subject("Logo设计") is False
 
 
 def test_v02_predeclared_schemas_boundaries():

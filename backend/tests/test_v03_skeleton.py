@@ -96,23 +96,27 @@ def test_v03_twin_memory_list_schema():
 
 
 def test_v03_brain_flashcard_schemas_and_counterexamples():
-    # 手动建卡 + 科目归并（高数 -> 数学）
+    # 手动建卡 + 自定义科目原样保留
     loaded = FlashcardCreateSchema().load(
-        {"front": "  拉格朗日中值定理 ", "back": "  f(b)-f(a)=f'(ξ)(b-a) ", "subject_tag": "高数"}
+        {"front": "  拉格朗日中值定理 ", "back": "  f(b)-f(a)=f'(ξ)(b-a) ", "subject_tag": "  高数 "}
     )
     assert loaded == {
         "front": "拉格朗日中值定理",
         "back": "f(b)-f(a)=f'(ξ)(b-a)",
         "source_type": "manual",
         "source_id": None,
-        "subject_tag": "数学",
+        "subject_tag": "高数",
     }
 
-    # 关联笔记建卡合法；配对错误与整型溢出拦截
+    # 关联笔记建卡合法（自定义科目保留；空白回退未分类）；配对错误与整型溢出拦截
     linked = FlashcardCreateSchema().load(
-        {"front": "问", "back": "答", "source_type": "note", "source_id": 42, "subject_tag": "未知科"}
+        {"front": "问", "back": "答", "source_type": "note", "source_id": 42, "subject_tag": "数据结构"}
     )
-    assert linked["source_type"] == "note" and linked["source_id"] == 42 and linked["subject_tag"] == "未分类"
+    assert linked["source_type"] == "note" and linked["source_id"] == 42 and linked["subject_tag"] == "数据结构"
+    linked_blank = FlashcardCreateSchema().load(
+        {"front": "问", "back": "答", "source_type": "note", "source_id": 42, "subject_tag": "   "}
+    )
+    assert linked_blank["subject_tag"] == "未分类"
 
     for bad in (
         {"front": "   ", "back": "答"},
@@ -298,7 +302,7 @@ def test_los_projector_and_nonblocking_idempotent_record_event(app):
             "total_sessions": 1,
             "total_duration_sec": 1500,
             "interrupted_sessions": 1,
-            "by_subject": {"数学": 1500},
+            "by_subject": {"高数": 1500},
         }
         assert profile["weakness_summary"] == {
             "status": "ready",
@@ -473,7 +477,7 @@ def test_brn08_flashcards_crud_sm2_review_due_queue_and_isolation(client):
     )
     assert c1_resp.status_code == 201
     c1 = c1_resp.get_json()["data"]
-    assert c1["subject_tag"] == "数学"
+    assert c1["subject_tag"] == "高数"
     assert c1["source_type"] == "note" and c1["source_id"] == note_a["id"]
     assert c1["ease_factor"] == 2.5 and c1["interval_days"] == 0 and c1["repetitions"] == 0
 
@@ -790,7 +794,7 @@ def test_los01_los02_http_events_profile_rebuild_idempotency_and_isolation(clien
         "total_sessions": 1,
         "total_duration_sec": 1800,
         "interrupted_sessions": 0,
-        "by_subject": {"数学": 1800},
+        "by_subject": {"高数": 1800},
     }
     assert r_data["weakness_summary"] == {"status": "unknown"}
     assert r_data["emotion_summary"] == {"status": "ready", "latest_emotion": "happy", "counts": {"happy": 1}}

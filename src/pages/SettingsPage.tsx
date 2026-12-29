@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   FolderOpen,
   KeyRound,
   Palette,
+  Plus,
   RefreshCw,
   Save,
   Shield,
@@ -16,10 +18,12 @@ import {
   Sparkles,
   Trash2,
   User,
+  X,
 } from 'lucide-react'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import { api } from '../api/client'
 import { SettingsThemeGrid } from '../components/ThemePalettePicker'
+import { getSubjectColor, MAX_SUBJECT_LENGTH, UNCATEGORIZED_SUBJECT } from '../constants/subjects'
 import { resolveAppTheme } from '../constants/themes'
 import {
   hydrateAnswersFromProfile,
@@ -40,6 +44,10 @@ interface SettingsPageProps {
   onRestartBackend: () => Promise<void>
   onUserUpdated: (user: UserAccount) => void
   onOpenGuide: () => void
+  userSubjects: string[]
+  onAddSubject: (rawName: string) => string | null
+  onRemoveSubject: (name: string) => void
+  onResetSubjects: () => void
 }
 
 type SettingsTab = 'ai' | 'profile' | 'questionnaire' | 'privacy'
@@ -66,9 +74,14 @@ export function SettingsPage({
   onRestartBackend,
   onUserUpdated,
   onOpenGuide,
+  userSubjects,
+  onAddSubject,
+  onRemoveSubject,
+  onResetSubjects,
 }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>('ai')
   const [showDiagnostics, setShowDiagnostics] = useState(false)
+  const [subjectDraft, setSubjectDraft] = useState('')
 
   const [form, setForm] = useState<DesktopSettings>(desktopSettings)
   const [savingAi, setSavingAi] = useState(false)
@@ -373,6 +386,59 @@ export function SettingsPage({
                   void onSaveDesktopSettings({ theme: nextTheme }, false)
                 }}
               />
+            </div>
+
+            <div className="card col">
+              <div className="card-title">
+                <span className="row"><BookOpen size={15} color="var(--accent)" /> 我的学习科目</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onResetSubjects}>
+                  恢复默认
+                </button>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                自定义后将同步到专注圣殿、学习智脑与 AI 解题室，移除科目不会删掉历史记录。
+              </div>
+              <form
+                className="row"
+                style={{ gap: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const added = onAddSubject(subjectDraft)
+                  if (added) setSubjectDraft('')
+                }}
+              >
+                <input
+                  className="input"
+                  value={subjectDraft}
+                  maxLength={MAX_SUBJECT_LENGTH}
+                  placeholder="输入想学习的科目（如：数据结构、日语、经济学…）"
+                  onChange={(e) => setSubjectDraft(e.target.value)}
+                />
+                <button type="submit" className="btn btn-primary btn-sm" style={{ flexShrink: 0, padding: '8px 14px' }}>
+                  <Plus size={13} /> 添加
+                </button>
+              </form>
+              <div className="chips">
+                <span className="chip subject-chip pinned" title="系统默认兜底分类">
+                  <span className="subject-dot" style={{ background: getSubjectColor(UNCATEGORIZED_SUBJECT) }} />
+                  {UNCATEGORIZED_SUBJECT}
+                </span>
+                {userSubjects.map((s) => (
+                  <span key={s} className="chip subject-chip editing">
+                    <span className="subject-dot" style={{ background: getSubjectColor(s) }} />
+                    <span>{s}</span>
+                    <button
+                      type="button"
+                      className="chip-remove-btn"
+                      title={`移除「${s}」`}
+                      aria-label={`移除科目 ${s}`}
+                      onClick={() => onRemoveSubject(s)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
 
             <div className="card col">

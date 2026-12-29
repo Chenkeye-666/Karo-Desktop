@@ -135,12 +135,16 @@ export interface KnowledgeStarMap {
   edges: StarMapEdge[]
 }
 
-const KNOWN_SUBJECTS = ['数学', '英语', '政治', '专业课', '物理', '化学', '编程', '其他']
+const DEFAULT_KNOWN_SUBJECTS = ['数学', '英语', '政治', '专业课', '物理', '化学', '编程', '其他']
 
-function inferNoteBucket(note: BrainNote): string {
+function inferNoteBucket(note: BrainNote, customSubjects?: readonly string[]): string {
   const tags = note.tags || []
+  const userSet = customSubjects && customSubjects.length > 0 ? customSubjects : DEFAULT_KNOWN_SUBJECTS
   for (const t of tags) {
-    if (KNOWN_SUBJECTS.includes(t)) return t
+    if (userSet.includes(t)) return t
+  }
+  for (const t of tags) {
+    if (DEFAULT_KNOWN_SUBJECTS.includes(t)) return t
     if (t.includes('高数') || t.includes('线代') || t.includes('概率')) return '数学'
     if (t.includes('算法') || t.includes('代码') || t.includes('Java') || t.includes('Python') || t.includes('前端') || t.includes('后端')) return '编程'
   }
@@ -156,7 +160,8 @@ export function buildKnowledgeStarMap(
   files: BrainFile[],
   cards: BrainFlashcard[],
   wrongs: WrongQuestion[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  customSubjects?: readonly string[]
 ): KnowledgeStarMap {
   type Bucket = {
     label: string
@@ -192,7 +197,7 @@ export function buildKnowledgeStarMap(
   }
 
   for (const n of notes) {
-    const b = ensure(inferNoteBucket(n))
+    const b = ensure(inferNoteBucket(n, customSubjects))
     b.noteIds.push(n.id)
     for (const t of n.tags || []) b.tags.add(t)
   }

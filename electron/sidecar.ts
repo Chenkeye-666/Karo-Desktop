@@ -24,7 +24,18 @@ export interface DesktopSettings {
   focusAmbientId: string
   focusAmbientVolume: number
   focusMusicVolume: number
+  subjects: string[]
 }
+
+export const DEFAULT_SUBJECTS: string[] = [
+  '数学',
+  '英语',
+  '政治',
+  '专业课',
+  '物理',
+  '化学',
+  '编程',
+]
 
 export const DEFAULT_SETTINGS: DesktopSettings = {
   llmApiKey: '',
@@ -44,6 +55,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   focusAmbientId: 'none',
   focusAmbientVolume: 0.45,
   focusMusicVolume: 0.5,
+  subjects: [...DEFAULT_SUBJECTS],
 }
 
 export interface SidecarStatus {

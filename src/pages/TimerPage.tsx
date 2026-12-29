@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,13 +12,16 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Volume2,
   Wind,
+  X,
 } from 'lucide-react'
 import type { DndStatus } from '../../electron/dndManager'
 import type { CustomAudioTrack, CustomWallpaper } from '../../electron/media'
@@ -25,13 +29,22 @@ import type { DesktopSettings } from '../../electron/sidecar'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { FocusAudioDrawer, FocusSceneDrawer, type PlayMode } from '../components/FocusStudioDrawers'
+import { SubjectSelect } from '../components/SubjectSelect'
 import {
   AMBIENT_SOUNDS,
   BUILTIN_MUSIC,
   BUILTIN_SCENES,
   type AmbientParticlePreset,
 } from '../constants/focusScenes'
-import { SUBJECTS, SUBJECT_COLORS } from '../constants/subjects'
+import {
+  buildSelectableSubjects,
+  getSubjectColor,
+  loadLastTimerSubject,
+  MAX_SUBJECT_LENGTH,
+  pickDefaultSubject,
+  saveLastTimerSubject,
+  UNCATEGORIZED_SUBJECT,
+} from '../constants/subjects'
 import { ambientAudio, musicAudio } from '../core/focusAudio'
 import type { LosProfile, TimerMode, TimerMonthStats, TimerSession, TimerStats } from '../types/api'
 import {
@@ -48,6 +61,10 @@ interface TimerPageProps {
   onSetImmersive: (enable: boolean) => Promise<void>
   desktopSettings: DesktopSettings
   onUpdateDesktopSettings: (partial: Partial<DesktopSettings>) => void
+  userSubjects: string[]
+  onAddSubject: (rawName: string) => string | null
+  onRemoveSubject: (name: string) => void
+  onResetSubjects: () => void
 }
 
 function currentMonthStr(): string {
@@ -68,12 +85,54 @@ export function TimerPage({
   onSetImmersive,
   desktopSettings,
   onUpdateDesktopSettings,
+  userSubjects,
+  onAddSubject,
+  onRemoveSubject,
+  onResetSubjects,
 }: TimerPageProps) {
   const [active, setActive] = useState<TimerSession | null>(null)
   const [mode, setMode] = useState<TimerMode>('pomodoro')
-  const [subject, setSubject] = useState<string>('数学')
+  const [subject, setSubject] = useState<string>(() =>
+    pickDefaultSubject(userSubjects, loadLastTimerSubject())
+  )
+  const [addingSubject, setAddingSubject] = useState(false)
+  const [newSubjectDraft, setNewSubjectDraft] = useState('')
+  const [editingSubjects, setEditingSubjects] = useState(false)
+  const newSubjectInputRef = useRef<HTMLInputElement | null>(null)
   const [pomodoroMin, setPomodoroMin] = useState(25)
   const [countdownTime, setCountdownTime] = useState<string>(defaultCountdownTime)
+
+  const selectableSubjects = useMemo(() => buildSelectableSubjects(userSubjects), [userSubjects])
+
+  useEffect(() => {
+    if (!selectableSubjects.includes(subject)) {
+      const next = pickDefaultSubject(userSubjects)
+      setSubject(next)
+      saveLastTimerSubject(next)
+    }
+  }, [selectableSubjects, subject, userSubjects])
+
+  useEffect(() => {
+    if (addingSubject) {
+      newSubjectInputRef.current?.focus()
+    }
+  }, [addingSubject])
+
+  const handleSelectSubject = useCallback((next: string) => {
+    setSubject(next)
+    saveLastTimerSubject(next)
+  }, [])
+
+  const handleCommitNewSubject = useCallback(() => {
+    const added = onAddSubject(newSubjectDraft)
+    if (added) {
+      handleSelectSubject(added)
+      setNewSubjectDraft('')
+      setAddingSubject(false)
+    } else {
+      newSubjectInputRef.current?.focus()
+    }
+  }, [handleSelectSubject, newSubjectDraft, onAddSubject])
 
   const [stats, setStats] = useState<TimerStats | null>(null)
   const [monthStats, setMonthStats] = useState<TimerMonthStats | null>(null)
@@ -1010,14 +1069,139 @@ export function TimerPage({
                   </div>
                 )}
 
-                <div style={{ width: '100%', maxWidth: 460 }}>
+                <div className="subject-picker-box" style={{ width: '100%', maxWidth: 520 }}>
                   <div className="chips" style={{ justifyContent: 'center' }}>
-                    {SUBJECTS.map((s) => (
-                      <button key={s} className={`chip ${subject === s ? 'selected' : ''}`} onClick={() => setSubject(s)}>
-                        {s}
+                    {selectableSubjects.map((s) => {
+                      const removable = editingSubjects && s !== UNCATEGORIZED_SUBJECT
+                      return (
+                        <span
+                          key={s}
+                          role="button"
+                          tabIndex={0}
+                          className={`chip subject-chip ${subject === s ? 'selected' : ''} ${removable ? 'editing' : ''}`}
+                          onClick={() => {
+                            if (!removable) handleSelectSubject(s)
+                          }}
+                          onKeyDown={(e) => {
+                            if (!removable && (e.key === 'Enter' || e.key === ' ')) {
+                              e.preventDefault()
+                              handleSelectSubject(s)
+                            }
+                          }}
+                        >
+                          <span>{s}</span>
+                          {removable && (
+                            <button
+                              type="button"
+                              className="chip-remove-btn"
+                              title={`移除「${s}」`}
+                              aria-label={`移除科目 ${s}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onRemoveSubject(s)
+                              }}
+                            >
+                              <X size={11} />
+                            </button>
+                          )}
+                        </span>
+                      )
+                    })}
+
+                    {addingSubject ? (
+                      <form
+                        className="subject-chip-input-wrap"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          handleCommitNewSubject()
+                        }}
+                      >
+                        <input
+                          ref={newSubjectInputRef}
+                          className="subject-chip-input"
+                          value={newSubjectDraft}
+                          maxLength={MAX_SUBJECT_LENGTH}
+                          placeholder="输入科目名…"
+                          onChange={(e) => setNewSubjectDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setAddingSubject(false)
+                              setNewSubjectDraft('')
+                            }
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="subject-chip-action confirm"
+                          title="确认添加"
+                          onMouseDown={(e) => e.preventDefault()}
+                        >
+                          <Check size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="subject-chip-action"
+                          title="取消"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setAddingSubject(false)
+                            setNewSubjectDraft('')
+                          }}
+                        >
+                          <X size={12} />
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        className="chip chip-add"
+                        onClick={() => {
+                          setAddingSubject(true)
+                          setNewSubjectDraft('')
+                        }}
+                      >
+                        <Plus size={12} /> 添加科目
                       </button>
-                    ))}
+                    )}
+
+                    {(userSubjects.length > 0 || editingSubjects) && (
+                      <button
+                        type="button"
+                        className={`chip chip-manage ${editingSubjects ? 'active' : ''}`}
+                        onClick={() => setEditingSubjects((v) => !v)}
+                        title={editingSubjects ? '完成科目编辑' : '编辑或删除科目'}
+                      >
+                        {editingSubjects ? (
+                          <>
+                            <Check size={12} /> 完成
+                          </>
+                        ) : (
+                          <>
+                            <SlidersHorizontal size={11} /> 管理
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {(editingSubjects || userSubjects.length === 0) && (
+                      <button
+                        type="button"
+                        className="chip chip-manage"
+                        onClick={() => {
+                          onResetSubjects()
+                          setEditingSubjects(false)
+                        }}
+                        title="恢复默认推荐科目"
+                      >
+                        恢复默认
+                      </button>
+                    )}
                   </div>
+                  {editingSubjects && (
+                    <div className="muted" style={{ fontSize: 11.5, textAlign: 'center', marginTop: 6 }}>
+                      点击 × 移除不需要的科目（不影响已有专注记录）
+                    </div>
+                  )}
                 </div>
 
                 {/* 自动联动偏好 */}
@@ -1121,15 +1305,15 @@ export function TimerPage({
             <div className="card-title">
               <span>专注足迹</span>
               <div className="row" style={{ gap: 6 }}>
-                <select
-                  className="select"
-                  style={{ width: 112, padding: '4px 8px', fontSize: 12 }}
+                <SubjectSelect
+                  subjects={userSubjects}
                   value={filterSubject}
-                  onChange={(e) => setFilterSubject(e.target.value)}
-                >
-                  <option value="">全部科目</option>
-                  {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
+                  onChange={setFilterSubject}
+                  includeAllOption
+                  extraSubjects={history.map((item) => item.subject_tag)}
+                  width={122}
+                  compact
+                />
                 <button className="btn btn-ghost btn-sm" onClick={() => void refreshAll()} title="刷新">
                   <RefreshCw size={13} />
                 </button>
@@ -1160,7 +1344,7 @@ export function TimerPage({
                             width: 8,
                             height: 8,
                             borderRadius: 99,
-                            background: SUBJECT_COLORS[item.subject_tag || '未分类'] || '#e6b873',
+                            background: getSubjectColor(item.subject_tag),
                           }}
                         />
                         <strong style={{ fontSize: 13.5 }}>{item.subject_tag || '未分类'}</strong>

@@ -34,11 +34,11 @@ def test_valid_subject_persisted(client, token, subject):
     assert resp.get_json()["data"]["session"]["subject_tag"] == subject
 
 
-def test_legacy_gaoshu_mapped_to_math(client, token):
-    """历史别名「高数」兼容自动映射为「数学」。"""
-    resp = _create(client, token, {"mode": "focus", "subject_tag": "高数"})
+def test_custom_subject_persisted(client, token):
+    """用户自定义科目（如「高数」「数据结构」）原样落库并保留首尾清洗结果。"""
+    resp = _create(client, token, {"mode": "focus", "subject_tag": "  高数  "})
     assert resp.status_code == 201
-    assert resp.get_json()["data"]["session"]["subject_tag"] == "数学"
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "高数"
 
 
 def test_missing_subject_defaults_to_uncategorized(client, token):
@@ -62,8 +62,15 @@ def test_empty_subject_defaults_to_uncategorized(client, token):
     assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
 
 
-def test_invalid_subject_degrades_to_uncategorized(client, token):
-    """非法科目静默降级未分类；关键：仍是 201，不是 422。"""
-    resp = _create(client, token, {"mode": "focus", "subject_tag": "火星文"})
+def test_whitespace_subject_degrades_to_uncategorized(client, token):
+    """纯空白/控制字符科目静默降级未分类；关键：仍是 201，不是 422。"""
+    resp = _create(client, token, {"mode": "focus", "subject_tag": "   \t\n  "})
     assert resp.status_code == 201
     assert resp.get_json()["data"]["session"]["subject_tag"] == "未分类"
+
+
+def test_arbitrary_custom_subject_persisted(client, token):
+    """任意自定义科目名称（≤32 字符）原样落库。"""
+    resp = _create(client, token, {"mode": "focus", "subject_tag": "数据结构与算法"})
+    assert resp.status_code == 201
+    assert resp.get_json()["data"]["session"]["subject_tag"] == "数据结构与算法"

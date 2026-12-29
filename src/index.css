@@ -415,6 +415,16 @@
   box-shadow: 1.5px 1.5px 0 rgba(61, 40, 27, 0.2);
 }
 
+[data-theme='cuphead'] .chip-add {
+  border: 1.3px dashed rgba(61, 40, 27, 0.56);
+  color: var(--accent);
+}
+
+[data-theme='cuphead'] .subject-chip-input-wrap {
+  border: 1.5px solid rgba(61, 40, 27, 0.75);
+  box-shadow: 2px 2px 0 rgba(61, 40, 27, 0.16);
+}
+
 [data-theme='cuphead'] .nav-item.active {
   background: rgba(200, 80, 61, 0.12);
   border: 1.4px solid rgba(61, 40, 27, 0.5);
@@ -1095,6 +1105,147 @@ input[type='range'] {
   background: var(--btn-gold-bg);
   border-color: transparent;
   color: var(--btn-gold-text);
+}
+
+.subject-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  user-select: none;
+}
+
+.subject-chip.pinned {
+  opacity: 0.82;
+  cursor: default;
+}
+
+.subject-chip.editing {
+  padding-right: 7px;
+}
+
+.subject-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.chip-remove-btn {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(128, 128, 128, 0.18);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.chip-remove-btn:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.chip-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.chip-add:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chip-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.chip-manage.active {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.subject-chip-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px 2px 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--accent);
+  background: var(--bg-input);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.subject-chip-input {
+  width: 108px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.subject-chip-input::placeholder {
+  color: var(--text-muted);
+}
+
+.subject-chip-action {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.subject-chip-action:hover {
+  background: var(--bg-card-subtle);
+  color: var(--text-primary);
+}
+
+.subject-chip-action.confirm {
+  background: var(--btn-gold-bg);
+  color: var(--btn-gold-text);
+}
+
+.subject-chip-action.confirm:hover {
+  filter: brightness(1.06);
+}
+
+.subject-inline-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.subject-inline-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12.5px;
 }
 
 .badge {

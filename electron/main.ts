@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url'
 import { DndManager } from './dndManager'
 import { registerMediaIpc, registerMediaProtocol } from './media'
 import type { SyncedTimerState, TimerCommandPayload } from './preload'
-import { DEFAULT_SETTINGS, DesktopSettings, DesktopTheme, FlaskSidecar } from './sidecar'
+import { DEFAULT_SETTINGS, DEFAULT_SUBJECTS, DesktopSettings, DesktopTheme, FlaskSidecar } from './sidecar'
 
 const THEME_WINDOW_BG: Record<Exclude<DesktopTheme, 'dark'>, string> = {
   light: '#f5f1e8',
@@ -78,10 +78,25 @@ let lastTimerState: SyncedTimerState = {
   active: false,
   status: 'idle',
   mode: 'pomodoro',
-  subject: '数学',
+  subject: '未分类',
   displayTime: '25:00',
   subtitle: '就绪',
   progress: 0,
+}
+
+function normalizeSubjects(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_SUBJECTS]
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const cleaned = item.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20).trim()
+    if (!cleaned || cleaned === '未分类' || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    out.push(cleaned)
+    if (out.length >= 30) break
+  }
+  return out
 }
 
 interface PersistedSettings extends Omit<DesktopSettings, 'llmApiKey' | 'visionApiKey'> {
@@ -147,9 +162,10 @@ function loadSettings(): DesktopSettings {
         typeof parsed?.focusMusicVolume === 'number'
           ? Math.max(0, Math.min(1, parsed.focusMusicVolume))
           : DEFAULT_SETTINGS.focusMusicVolume,
+      subjects: normalizeSubjects(parsed?.subjects),
     }
   } catch {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, subjects: [...DEFAULT_SUBJECTS] }
   }
 }
 
@@ -158,6 +174,7 @@ function saveSettings(partial: Partial<DesktopSettings>): DesktopSettings {
     ...loadSettings(),
     ...partial,
   }
+  merged.subjects = normalizeSubjects(merged.subjects)
   const llmSecret = encryptSecret(merged.llmApiKey)
   const visionSecret = encryptSecret(merged.visionApiKey)
 
@@ -177,6 +194,7 @@ function saveSettings(partial: Partial<DesktopSettings>): DesktopSettings {
     focusAmbientId: merged.focusAmbientId,
     focusAmbientVolume: merged.focusAmbientVolume,
     focusMusicVolume: merged.focusMusicVolume,
+    subjects: merged.subjects,
     ...(llmSecret.enc ? { llmApiKeyEnc: llmSecret.enc } : llmSecret.raw ? { llmApiKey: llmSecret.raw } : {}),
     ...(visionSecret.enc
       ? { visionApiKeyEnc: visionSecret.enc }

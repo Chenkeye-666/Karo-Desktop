@@ -7,7 +7,7 @@ export function FloatingTimerWindow() {
     active: false,
     status: 'idle',
     mode: 'pomodoro',
-    subject: '数学',
+    subject: '未分类',
     displayTime: '25:00',
     subtitle: '就绪',
     progress: 0,
