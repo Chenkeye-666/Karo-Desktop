@@ -2,6 +2,17 @@ import bookshelfEmptyImg from '../assets/palace/sprites/bookshelf-empty.webp'
 import bookshelfFullImg from '../assets/palace/sprites/bookshelf-full.webp'
 import bookshelfHalfImg from '../assets/palace/sprites/bookshelf-half.webp'
 import boxImg from '../assets/palace/sprites/box.webp'
+import clayBookshelfEmptyImg from '../assets/palace/sprites/clay/bookshelf-empty.webp'
+import clayBookshelfFullImg from '../assets/palace/sprites/clay/bookshelf-full.webp'
+import clayBookshelfHalfImg from '../assets/palace/sprites/clay/bookshelf-half.webp'
+import clayBoxImg from '../assets/palace/sprites/clay/box.webp'
+import clayDeskImg from '../assets/palace/sprites/clay/desk.webp'
+import clayFrameEaselImg from '../assets/palace/sprites/clay/frame-easel.webp'
+import clayLampImg from '../assets/palace/sprites/clay/lamp.webp'
+import clayPlantImg from '../assets/palace/sprites/clay/plant.webp'
+import clayRewardGramophoneImg from '../assets/palace/sprites/clay/reward-gramophone.webp'
+import clayRewardSealImg from '../assets/palace/sprites/clay/reward-seal.webp'
+import clayRewardTrophyImg from '../assets/palace/sprites/clay/reward-trophy.webp'
 import cupheadBookshelfEmptyImg from '../assets/palace/sprites/cuphead/bookshelf-empty.webp'
 import cupheadBookshelfFullImg from '../assets/palace/sprites/cuphead/bookshelf-full.webp'
 import cupheadBookshelfHalfImg from '../assets/palace/sprites/cuphead/bookshelf-half.webp'
@@ -59,8 +70,12 @@ export function PalaceFurnitureSprite({
   const books = item.books || []
   const skinPack = getFurnitureSkinPack(item.skin_id)
   const isCuphead = skinPack === 'cuphead'
+  const isClay = skinPack === 'clay'
   const baseReward = getBaseRewardSkin(item.skin_id)
   const isLitLamp = isLampLit(item)
+
+  const pickSprite = (classicSrc: string, cupheadSrc: string, claySrc: string) =>
+    isClay ? claySrc : isCuphead ? cupheadSrc : classicSrc
 
   const renderRewardSculpture = () => {
     if (baseReward === 'reward_seal') {
@@ -68,11 +83,11 @@ export function PalaceFurnitureSprite({
         <g>
           <ellipse cx="0" cy="6" rx="22" ry="10.5" fill="rgba(0,0,0,0.34)" />
           <image
-            href={isCuphead ? cupheadRewardSealImg : rewardSealImg}
+            href={pickSprite(rewardSealImg, cupheadRewardSealImg, clayRewardSealImg)}
             x="-26"
-            y="-33"
+            y={isClay ? '-36' : '-33'}
             width="52"
-            height="42"
+            height={isClay ? '46' : '42'}
             preserveAspectRatio="xMidYMid meet"
           />
         </g>
@@ -85,7 +100,7 @@ export function PalaceFurnitureSprite({
           <ellipse cx="0" cy="6" rx="19" ry="9.5" fill="rgba(0,0,0,0.36)" />
           <circle cx="0" cy="-36" r="34" fill="url(#lamp-warm-glow)" opacity="0.48" pointerEvents="none" />
           <image
-            href={isCuphead ? cupheadRewardOrreryImg : rewardOrreryImg}
+            href={pickSprite(rewardOrreryImg, cupheadRewardOrreryImg, rewardOrreryImg)}
             x="-27"
             y="-61"
             width="54"
@@ -102,7 +117,7 @@ export function PalaceFurnitureSprite({
         <g transform={`scale(${flip}, 1)`}>
           <ellipse cx="0" cy="6" rx="20" ry="10" fill="rgba(0,0,0,0.36)" />
           <image
-            href={isCuphead ? cupheadRewardGramophoneImg : rewardGramophoneImg}
+            href={pickSprite(rewardGramophoneImg, cupheadRewardGramophoneImg, clayRewardGramophoneImg)}
             x="-22.5"
             y="-57"
             width="45"
@@ -118,7 +133,7 @@ export function PalaceFurnitureSprite({
         <g>
           <ellipse cx="0" cy="6" rx="18" ry="9" fill="rgba(0,0,0,0.35)" />
           <image
-            href={isCuphead ? cupheadRewardTrophyImg : rewardTrophyImg}
+            href={pickSprite(rewardTrophyImg, cupheadRewardTrophyImg, clayRewardTrophyImg)}
             x="-21"
             y="-50"
             width="42"
@@ -139,28 +154,28 @@ export function PalaceFurnitureSprite({
       case 'bookshelf': {
         // 贴图正面向右下（贴左墙），贴右墙时镜像翻转朝左下
         const flip = wallSide === 'right-wall' ? -1 : 1
-        // 3 态手绘书架（两套皮肤均完整具备 0 本空柜 / 1~5 本半满 / 6~12 本满载，100% 零穿模）
-        const shelfSrc = isCuphead
-          ? books.length === 0
-            ? cupheadBookshelfEmptyImg
+        // 3 态手绘书架（三套皮肤均完整具备 0 本空柜 / 1~5 本半满 / 6~12 本满载，100% 零穿模）
+        const shelfSrc =
+          books.length === 0
+            ? pickSprite(bookshelfEmptyImg, cupheadBookshelfEmptyImg, clayBookshelfEmptyImg)
             : books.length <= 5
-              ? cupheadBookshelfHalfImg
-              : cupheadBookshelfFullImg
-          : books.length === 0
-            ? bookshelfEmptyImg
-            : books.length <= 5
-              ? bookshelfHalfImg
-              : bookshelfFullImg
+              ? pickSprite(bookshelfHalfImg, cupheadBookshelfHalfImg, clayBookshelfHalfImg)
+              : pickSprite(bookshelfFullImg, cupheadBookshelfFullImg, clayBookshelfFullImg)
+
+        const shelfW = isClay ? '78.5' : isCuphead ? '73.05' : '64'
+        const shelfX = isClay ? '-39.25' : isCuphead ? '-36.52' : '-32'
+        const shelfY = isClay ? '-92' : '-95'
+        const shelfH = isClay ? '106' : '110'
 
         return (
           <g transform={`scale(${flip}, 1)`}>
             <polygon points="0,15 30,0 2,-14 -28,1" fill="rgba(0,0,0,0.34)" />
             <image
               href={shelfSrc}
-              x={isCuphead ? '-36.52' : '-32'}
-              y="-95"
-              width={isCuphead ? '73.05' : '64'}
-              height="110"
+              x={shelfX}
+              y={shelfY}
+              width={shelfW}
+              height={shelfH}
               preserveAspectRatio="xMidYMid meet"
             />
           </g>
@@ -195,7 +210,7 @@ export function PalaceFurnitureSprite({
             )}
             <ellipse cx="0" cy="5.5" rx="15" ry="7.5" fill="rgba(0,0,0,0.36)" pointerEvents="none" />
             <image
-              href={isCuphead ? cupheadLampImg : lampImg}
+              href={pickSprite(lampImg, cupheadLampImg, clayLampImg)}
               x="-16"
               y="-79"
               width="32"
@@ -212,18 +227,25 @@ export function PalaceFurnitureSprite({
       }
 
       case 'desk': {
-        // 书桌贴图原为 30° 轴测（斜率 0.56），按 0.878 纵向微校精确对齐 2:1 地板网格（斜率 0.500），
-        // 四条桌腿保持严格垂直；单格宽度精确对齐 34px 步长，多张书桌连排摆放成一条笔直长桌零错位
+        // 书桌贴图按等距网格精确校准：四条桌腿保持严格垂直，单格宽度对齐 34px 步长，多张书桌连排成笔直长桌零错位
         const flip = wallSide === 'left-wall' ? -1 : 1
         return (
           <g transform={`scale(${flip}, 1)`}>
-            <polygon points="-23.3,-3.2 -7.2,-11.5 23.3,3.2 7.2,11.4" fill="rgba(0,0,0,0.32)" pointerEvents="none" />
+            <polygon
+              points={
+                isClay
+                  ? '-21.2,-4.7 -9.4,-10.5 21.2,4.7 9.4,10.5'
+                  : '-23.3,-3.2 -7.2,-11.5 23.3,3.2 7.2,11.4'
+              }
+              fill="rgba(0,0,0,0.32)"
+              pointerEvents="none"
+            />
             <image
-              href={isCuphead ? cupheadDeskImg : deskImg}
-              x="-26.9"
-              y="-37.2"
-              width="53.33"
-              height="49"
+              href={pickSprite(deskImg, cupheadDeskImg, clayDeskImg)}
+              x={isClay ? '-25.02' : '-26.9'}
+              y={isClay ? '-35.52' : '-37.2'}
+              width={isClay ? '49.85' : '53.33'}
+              height={isClay ? '46.35' : '49'}
               preserveAspectRatio="none"
             />
           </g>
@@ -236,7 +258,7 @@ export function PalaceFurnitureSprite({
           <g transform={`scale(${flip}, 1)`}>
             <ellipse cx="0" cy="7" rx="24" ry="12" fill="rgba(0,0,0,0.35)" />
             <image
-              href={isCuphead ? cupheadBoxImg : boxImg}
+              href={pickSprite(boxImg, cupheadBoxImg, clayBoxImg)}
               x="-28"
               y="-42"
               width="56"
@@ -277,7 +299,7 @@ export function PalaceFurnitureSprite({
           <g>
             <ellipse cx="0" cy="7" rx="18" ry="9" fill="rgba(0,0,0,0.34)" />
             <image
-              href={isCuphead ? cupheadFrameEaselImg : frameEaselImg}
+              href={pickSprite(frameEaselImg, cupheadFrameEaselImg, clayFrameEaselImg)}
               x="-22"
               y="-70"
               width="44"
@@ -295,7 +317,7 @@ export function PalaceFurnitureSprite({
             <ellipse cx="0" cy="6.5" rx="17" ry="8.5" fill="rgba(0,0,0,0.34)" />
             <g className="palace-plant-sway">
               <image
-                href={isCuphead ? cupheadPlantImg : plantImg}
+                href={pickSprite(plantImg, cupheadPlantImg, clayPlantImg)}
                 x="-24"
                 y="-65"
                 width="48"

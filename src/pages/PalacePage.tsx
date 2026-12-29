@@ -61,6 +61,7 @@ import {
   getFurnitureSkinPack,
   isFloorLamp,
   isLampLit,
+  nextSkinPack,
   PALACE_SKIN_PACKS,
   type PalaceSkinPackId,
   toggleLampSkinId,
@@ -1668,19 +1669,20 @@ export function PalacePage({
                   {selectedLampLit ? '关灯' : '开灯'}
                 </button>
               )}
-              <button
-                type="button"
-                className="palace-immersive-btn"
-                onClick={() =>
-                  void handleSwitchItemSkin(
-                    selectedItem,
-                    selectedSkinPack === 'cuphead' ? 'classic' : 'cuphead'
-                  )
-                }
-                title="切换典雅原木 / 茶杯绘本皮肤"
-              >
-                <Palette size={13} /> {selectedSkinPack === 'cuphead' ? '切原木皮肤' : '切茶杯皮肤'}
-              </button>
+              {(() => {
+                const targetPack = nextSkinPack(selectedSkinPack)
+                const targetMeta = PALACE_SKIN_PACKS.find((p) => p.id === targetPack)
+                return (
+                  <button
+                    type="button"
+                    className="palace-immersive-btn"
+                    onClick={() => void handleSwitchItemSkin(selectedItem, targetPack)}
+                    title="轮换典雅原木 / 茶杯绘本 / 手作黏土皮肤"
+                  >
+                    <Palette size={13} /> 切{targetMeta?.shortLabel || '皮肤'}皮肤
+                  </button>
+                )
+              })()}
               <button
                 type="button"
                 className="palace-immersive-btn active"

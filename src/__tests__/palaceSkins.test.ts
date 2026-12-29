@@ -7,6 +7,7 @@ import {
   getFurnitureSkinPack,
   isFloorLamp,
   isLampLit,
+  nextSkinPack,
   toggleLampSkinId,
 } from '../constants/palaceSkins'
 
@@ -56,5 +57,32 @@ describe('palaceSkins helpers', () => {
     expect(buildNewItemSkinId('bookshelf', 'classic')).toBeUndefined()
     expect(buildNewItemSkinId('lamp', 'cuphead')).toBe('cuphead:lit')
     expect(buildNewItemSkinId('lamp', 'cuphead', 'reward_orrery')).toBe('reward_orrery:cuphead')
+  })
+
+  it('supports the 3rd clay miniature skin pack across furniture, lamps, rewards, and cycling', () => {
+    expect(getFurnitureSkinPack('clay')).toBe('clay')
+    expect(getFurnitureSkinPack('clay:lit')).toBe('clay')
+    expect(getFurnitureSkinPack('clay:off')).toBe('clay')
+    expect(getFurnitureSkinPack('reward_seal:clay')).toBe('clay')
+    expect(getBaseRewardSkin('reward_seal:clay')).toBe('reward_seal')
+
+    expect(isFloorLamp({ item_type: 'lamp', skin_id: 'clay:lit' })).toBe(true)
+    expect(isLampLit({ item_type: 'lamp', skin_id: 'clay:lit' })).toBe(true)
+    expect(isLampLit({ item_type: 'lamp', skin_id: 'clay:off' })).toBe(false)
+    expect(toggleLampSkinId('clay:lit')).toBe('clay:off')
+    expect(toggleLampSkinId('clay:off')).toBe('clay:lit')
+
+    expect(applySkinPackToItem({ item_type: 'lamp', skin_id: 'off' }, 'clay')).toBe('clay:off')
+    expect(applySkinPackToItem({ item_type: 'bookshelf', skin_id: 'cuphead' }, 'clay')).toBe('clay')
+    expect(applySkinPackToItem({ item_type: 'lamp', skin_id: 'reward_gramophone:cuphead' }, 'clay')).toBe(
+      'reward_gramophone:clay'
+    )
+    expect(buildNewItemSkinId('bookshelf', 'clay')).toBe('clay')
+    expect(buildNewItemSkinId('lamp', 'clay')).toBe('clay:lit')
+    expect(buildNewItemSkinId('lamp', 'clay', 'reward_trophy')).toBe('reward_trophy:clay')
+
+    expect(nextSkinPack('classic')).toBe('cuphead')
+    expect(nextSkinPack('cuphead')).toBe('clay')
+    expect(nextSkinPack('clay')).toBe('classic')
   })
 })
