@@ -2,6 +2,24 @@ import twinScarlettImg from '../assets/twin-scarlett.webp'
 import twinShimengImg from '../assets/twin-shimeng.webp'
 import twinYemengImg from '../assets/twin-yemeng.webp'
 import twinYumiImg from '../assets/twin-yumi.webp'
+import cardA1Img from '../assets/palace/cards/card-a1.webp'
+import cardA2Img from '../assets/palace/cards/card-a2.webp'
+import cardA3Img from '../assets/palace/cards/card-a3.webp'
+import cardA4Img from '../assets/palace/cards/card-a4.webp'
+
+const PALACE_CARD_PORTRAITS: Record<string, string> = {
+  a1: cardA1Img,
+  a2: cardA2Img,
+  a3: cardA3Img,
+  a4: cardA4Img,
+}
+
+export function getCompanionCardPortrait(avatarId: string | null | undefined, fallback: string): string {
+  if (avatarId && PALACE_CARD_PORTRAITS[avatarId]) {
+    return PALACE_CARD_PORTRAITS[avatarId]
+  }
+  return fallback
+}
 import type {
   CustomPersonaPayload,
   TwinAvatarId,

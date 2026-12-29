@@ -37,7 +37,7 @@ import {
   type PalaceCompanionStandee,
   PalaceIsoStage,
 } from '../components/PalaceIsoStage'
-import { loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { getCompanionCardPortrait, loadCustomOcs, resolveCompanion } from '../constants/companions'
 import type {
   BrainFile,
   BrainNote,
@@ -188,7 +188,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
         const comp = resolveCompanion(twinRes.avatar_id, loadCustomOcs())
         setCompanionStandee({
           name: comp.name,
-          portrait: comp.img,
+          portrait: getCompanionCardPortrait(twinRes.avatar_id, comp.img),
           greeting: '今天也来翻几页书吧',
         })
       }
