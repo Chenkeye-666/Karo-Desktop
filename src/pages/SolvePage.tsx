@@ -17,10 +17,12 @@ import {
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import { api, KaroApiError } from '../api/client'
+import { type CompanionBrief, LosModuleBanner } from '../components/LosDispatchUI'
 import { BorderBeam, triggerCelebration } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
 import { SubjectSelect } from '../components/SubjectSelect'
 import { COMPANION_CHANGED_EVENT, loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
 import { EASE_SMOOTH, SPRING_SNAPPY } from '../constants/motion'
 import {
   buildSelectableSubjects,
@@ -28,6 +30,8 @@ import {
   pickDefaultSubject,
 } from '../constants/subjects'
 import type {
+  LosFeedbackAction,
+  LosSignal,
   SolveHintResult,
   SolveSessionDetail,
   SolveVariantItem,
@@ -42,6 +46,10 @@ interface SolvePageProps {
   onConsumePendingSnip?: () => void
   userSubjects: string[]
   onAddSubject: (rawName: string) => string | null
+  losSignal?: LosSignal | null
+  losCompanion?: CompanionBrief
+  onExecuteLosSignal?: (signal: LosSignal) => void
+  onFeedbackLosSignal?: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
 }
 
 function dataUrlToPngFile(dataUrl: string, filename = 'snip.png'): File {
@@ -60,6 +68,10 @@ export function SolvePage({
   onConsumePendingSnip,
   userSubjects,
   onAddSubject,
+  losSignal = null,
+  losCompanion,
+  onExecuteLosSignal,
+  onFeedbackLosSignal,
 }: SolvePageProps) {
   const [tab, setTab] = useState<'solve' | 'wrongs' | 'history'>('solve')
   const [solveMode, setSolveMode] = useState<'direct' | 'socratic'>('direct')
@@ -376,6 +388,7 @@ export function SolvePage({
       onToast(status === 'mastered' ? '恭喜攻克一道错题！已标记为已掌握' : '错题状态已更新', 'success')
       if (status === 'mastered') {
         triggerCelebration({ x: 0.58, y: 0.42, count: 40 })
+        requestLosRefresh({ useAi: false, silent: true })
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : '更新失败', 'error')
@@ -403,6 +416,28 @@ export function SolvePage({
     window.addEventListener('xingye:tour-step', onTourStep)
     return () => window.removeEventListener('xingye:tour-step', onTourStep)
   }, [])
+
+  useEffect(() => {
+    const onLosDispatch = (e: Event) => {
+      const detail = (e as CustomEvent<LosDispatchDetail>).detail
+      if (!detail || detail.targetModule !== 'solve') return
+      const p = detail.signal.action_payload || {}
+      const targetTab = p.tab === 'history' ? 'history' : 'wrongs'
+      setTab(targetTab)
+      const subj = typeof p.subject_tag === 'string' ? p.subject_tag.trim() : ''
+      const revStatus = typeof p.review_status === 'string' ? p.review_status.trim() : ''
+      if (targetTab === 'wrongs') {
+        setFilterSubject(subj)
+        setFilterStatus(revStatus)
+        onToast(
+          subj ? `已直达「${subj}」错题本，挑一道开始复盘吧` : '已直达错题本，挑一道开始复盘吧',
+          'success'
+        )
+      }
+    }
+    window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+    return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+  }, [onToast])
 
   async function handleDeleteWrong(id: number) {
     try {
@@ -461,6 +496,15 @@ export function SolvePage({
           </div>
         </div>
       </div>
+
+      {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && (
+        <LosModuleBanner
+          signal={losSignal}
+          companion={losCompanion}
+          onExecute={onExecuteLosSignal}
+          onFeedback={onFeedbackLosSignal}
+        />
+      )}
 
       {tab === 'solve' && (
         <div style={{ display: 'grid', gridTemplateColumns: '430px 1fr', gap: 18, flex: 1, minHeight: 0 }}>

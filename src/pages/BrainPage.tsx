@@ -21,10 +21,12 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, KaroApiError } from '../api/client'
+import { type CompanionBrief, LosModuleBanner } from '../components/LosDispatchUI'
 import { BorderBeam, triggerCelebration } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
 import { SubjectSelect } from '../components/SubjectSelect'
 import { COMPANION_CHANGED_EVENT, loadCustomOcs, resolveCompanion } from '../constants/companions'
+import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
 import { SPRING_FLIP, SPRING_POP, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   buildSelectableSubjects,
@@ -38,6 +40,8 @@ import type {
   BrainFile,
   BrainFlashcard,
   BrainNote,
+  LosFeedbackAction,
+  LosSignal,
   TwinAvatarId,
   WrongQuestion,
 } from '../types/api'
@@ -53,6 +57,10 @@ interface BrainPageProps {
   isActive?: boolean
   userSubjects: string[]
   onAddSubject: (rawName: string) => string | null
+  losSignal?: LosSignal | null
+  losCompanion?: CompanionBrief
+  onExecuteLosSignal?: (signal: LosSignal) => void
+  onFeedbackLosSignal?: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
 }
 
 type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'starmap' | 'diaries'
@@ -70,7 +78,16 @@ interface SelectionPopover {
   subjectTag: string
 }
 
-export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject }: BrainPageProps) {
+export function BrainPage({
+  onToast,
+  isActive = true,
+  userSubjects,
+  onAddSubject,
+  losSignal = null,
+  losCompanion,
+  onExecuteLosSignal,
+  onFeedbackLosSignal,
+}: BrainPageProps) {
   const [tab, setTab] = useState<BrainTab>('notes')
   const [editorView, setEditorView] = useState<EditorView>('split')
 
@@ -619,6 +636,7 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
       )
       if (wasLastDue) {
         triggerCelebration({ x: 0.54, y: 0.44, count: 44 })
+        requestLosRefresh({ useAi: false, silent: true })
       }
       await loadFlashcards()
     } catch (err) {
@@ -754,6 +772,23 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
     return () => window.removeEventListener('xingye:tour-step', onTourStep)
   }, [])
 
+  useEffect(() => {
+    const onLosDispatch = (e: Event) => {
+      const detail = (e as CustomEvent<LosDispatchDetail>).detail
+      if (!detail || detail.targetModule !== 'brain') return
+      const p = detail.signal.action_payload || {}
+      const targetTab = (typeof p.tab === 'string' ? p.tab : 'flashcards') as BrainTab
+      setTab(targetTab)
+      if (targetTab === 'flashcards') {
+        setDueOnly(p.due_only !== false)
+        void loadFlashcards()
+        onToast('已为你打开到期闪卡复习队列', 'success')
+      }
+    }
+    window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+    return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+  }, [loadFlashcards, onToast])
+
   return (
     <div className="page-full" onMouseDown={() => setSelPop(null)}>
       {/* 划词悬浮工具条（Floating UI 自动避边防溢出 + Motion 弹簧弹出） */}
@@ -819,6 +854,16 @@ export function BrainPage({ onToast, isActive = true, userSubjects, onAddSubject
           ))}
         </div>
       </div>
+
+      {/* 智脑关联的 LOS 轻提示横幅 */}
+      {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && (
+        <LosModuleBanner
+          signal={losSignal}
+          companion={losCompanion}
+          onExecute={onExecuteLosSignal}
+          onFeedback={onFeedbackLosSignal}
+        />
+      )}
 
       {/* TAB 1: Notion / Obsidian 风格笔记工坊（支持划词出卡/问学伴） */}
       {tab === 'notes' && (

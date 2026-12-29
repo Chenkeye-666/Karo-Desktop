@@ -24,9 +24,9 @@ import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { CompanionMediaStage } from '../components/CompanionMediaStage'
 import { CompanionStudioModal } from '../components/CompanionStudioModal'
+import { type CompanionBrief, LosModuleBanner } from '../components/LosDispatchUI'
 import { NumberTicker } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
-import { SPRING_DRAWER, SPRING_POP, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
 import {
   ANIME_COMPANIONS,
   buildCustomPersonaPayload,
@@ -45,7 +45,11 @@ import {
   saveCustomOcs,
   upsertCustomOc,
 } from '../constants/companions'
+import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
+import { SPRING_DRAWER, SPRING_POP, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
 import type {
+  LosFeedbackAction,
+  LosSignal,
   TwinAvatarId,
   TwinMemoryItem,
   TwinMessage,
@@ -65,6 +69,10 @@ interface TwinPageProps {
   isActive?: boolean
   focusSceneId?: string
   onViewModeChange?: (mode: 'standard' | 'theater') => void
+  losSignal?: LosSignal | null
+  losCompanion?: CompanionBrief
+  onExecuteLosSignal?: (signal: LosSignal) => void
+  onFeedbackLosSignal?: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
 }
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -83,6 +91,10 @@ export function TwinPage({
   isActive = true,
   focusSceneId = 'sanctuary',
   onViewModeChange,
+  losSignal = null,
+  losCompanion,
+  onExecuteLosSignal,
+  onFeedbackLosSignal,
 }: TwinPageProps) {
   const [profile, setProfile] = useState<TwinProfile | null>(null)
   const [mood, setMood] = useState<TwinMood | null>(null)
@@ -176,6 +188,20 @@ export function TwinPage({
     window.addEventListener('xingye:tour-step', onTourStep)
     return () => window.removeEventListener('xingye:tour-step', onTourStep)
   }, [])
+
+  useEffect(() => {
+    const onLosDispatch = (e: Event) => {
+      const detail = (e as CustomEvent<LosDispatchDetail>).detail
+      if (!detail || detail.targetModule !== 'twin') return
+      const p = detail.signal.action_payload || {}
+      const prefill = typeof p.prefill === 'string' ? p.prefill.trim() : ''
+      if (prefill && !streaming) {
+        setInput(prefill)
+      }
+    }
+    window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+    return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+  }, [streaming])
 
   const rawAvatarId: TwinAvatarId = (profile?.avatar_id as TwinAvatarId) || 'a1'
   const currentAvatarId: TwinAvatarId =
@@ -501,6 +527,7 @@ export function TwinPage({
       } else {
         setHappyPulseActive(false)
       }
+      requestLosRefresh({ useAi: false, silent: true })
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
       if (!textOverride) setInput(content)
@@ -1298,6 +1325,14 @@ export function TwinPage({
 
           <div className="chat-stream">
             <div className="chat-column">
+              {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && (
+                <LosModuleBanner
+                  signal={losSignal}
+                  companion={losCompanion}
+                  onExecute={onExecuteLosSignal}
+                  onFeedback={onFeedbackLosSignal}
+                />
+              )}
               {nextBeforeId && (
                 <div style={{ textAlign: 'center' }}>
                   <button className="btn btn-sm btn-ghost" onClick={() => void handleLoadMore()}>

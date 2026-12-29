@@ -400,3 +400,79 @@ export interface LosProfile {
   rebuilt_at?: string | null
   updated_at?: string | null
 }
+
+export type LosSignalModule = 'timer' | 'twin' | 'brain' | 'solve' | 'palace'
+export type LosFeedbackAction = 'accepted' | 'snoozed' | 'dismissed'
+
+export interface LosSignal {
+  id: number
+  rule_code: string
+  target_module: LosSignalModule
+  priority: number
+  title: string
+  reason: string
+  action_label: string
+  action_payload: Record<string, unknown>
+  status: string
+  ai_enhanced: boolean
+  local_date: string
+  cooldown_until: string | null
+  expires_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface LosAdoptionStats {
+  total_feedback: number
+  accepted: number
+  snoozed: number
+  dismissed: number
+  acceptance_rate: number
+  window_days: number
+}
+
+export interface LosGuardrailState {
+  push_enabled: boolean
+  personalized_rec: boolean
+  emotion_guard_active: boolean
+  current_emotion: string
+  quiet_hours_enabled: boolean
+  quiet_hours_active: boolean
+  daily_limit: number
+  daily_generated: number
+  daily_remaining: number
+  dismiss_cooldown_hours: number
+  snooze_cooldown_hours: number
+  active_cooldown_rules: string[]
+  suppressed_reason: string | null
+  suppressed_count: number
+}
+
+export interface LosSignalListResult {
+  items: LosSignal[]
+  adoption_stats: LosAdoptionStats
+  guardrail_state: LosGuardrailState
+}
+
+export interface LosSignalEvaluateResult extends LosSignalListResult {
+  ai_powered: boolean
+  created_count: number
+  updated_count: number
+  evaluated_at: string
+}
+
+export interface LosSignalFeedbackResult {
+  signal: LosSignal
+  feedback: {
+    id: number
+    signal_id: number
+    rule_code: string
+    action: LosFeedbackAction
+    note: string
+    local_date: string
+    created_at: string
+  }
+  duplicate: boolean
+  adoption_stats: LosAdoptionStats
+  guardrail_state: LosGuardrailState
+}

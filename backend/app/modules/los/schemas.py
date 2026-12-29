@@ -6,6 +6,8 @@ import re
 
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate, validates_schema
 
+from app.modules.los.engine import LOS_FEEDBACK_ACTIONS, LOS_SIGNAL_MODULES
+
 LOS_SOURCE_MODULES = ("account", "timer", "twin", "brain", "solve", "palace")
 EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,20}\.[a-z][a-z0-9_]{1,40}$", re.ASCII)
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$", re.ASCII)
@@ -78,3 +80,86 @@ class LosEventCreateSchema(BaseSchema):
             raise ValidationError({"payload": ["payload 必须为不含 NaN/Infinity 的标准 JSON 对象"]}) from None
         if len(encoded) > MAX_PAYLOAD_BYTES:
             raise ValidationError({"payload": [f"payload 序列化体积不能超过 {MAX_PAYLOAD_BYTES} 字节"]})
+
+
+class LosSignalListQuerySchema(BaseSchema):
+    """GET /los/signals（LOS-05）：按目标模块与上限拉取当前有效学习建议。"""
+
+    target_module = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=validate.OneOf(LOS_SIGNAL_MODULES),
+    )
+    limit = fields.Integer(load_default=5, validate=validate.Range(min=1, max=20))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        raw_mod = data.get("target_module")
+        if isinstance(raw_mod, str):
+            cleaned = raw_mod.strip().lower()
+            data["target_module"] = cleaned or None
+        raw_limit = data.get("limit")
+        if isinstance(raw_limit, str) and not raw_limit.strip():
+            data.pop("limit", None)
+        return data
+
+
+class LosSignalEvaluateSchema(BaseSchema):
+    """POST /los/signals/evaluate（LOS-03/04/07）：运行规则引擎、AI 增强与护栏评估。"""
+
+    use_ai = fields.Boolean(load_default=True)
+    max_signals = fields.Integer(load_default=3, validate=validate.Range(min=1, max=5))
+    companion_name = fields.String(load_default="", validate=validate.Length(max=24))
+    companion_style = fields.String(load_default="", validate=validate.Length(max=160))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if "max_signals" in data and isinstance(data["max_signals"], bool):
+            raise ValidationError({"max_signals": ["max_signals 必须为 1–5 的整数"]})
+        if "use_ai" in data and not isinstance(data["use_ai"], bool):
+            if data["use_ai"] is None:
+                data["use_ai"] = True
+            else:
+                raise ValidationError({"use_ai": ["use_ai 必须为布尔值"]})
+        for key in ("companion_name", "companion_style"):
+            raw = data.get(key)
+            if raw is None:
+                data[key] = ""
+            elif isinstance(raw, str):
+                data[key] = raw.strip()
+        return data
+
+
+class LosSignalFeedbackSchema(BaseSchema):
+    """POST /los/signals/{id}/feedback（LOS-06）：提交采纳/稍后/忽略反馈并驱动冷却与采纳率统计。"""
+
+    action = fields.String(required=True, validate=validate.OneOf(LOS_FEEDBACK_ACTIONS))
+    note = fields.String(load_default="", validate=validate.Length(max=200))
+    snooze_minutes = fields.Integer(load_default=120, validate=validate.Range(min=15, max=720))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if isinstance(data.get("action"), str):
+            data["action"] = data["action"].strip().lower()
+        if data.get("note") is None:
+            data["note"] = ""
+        elif isinstance(data.get("note"), str):
+            data["note"] = data["note"].strip()
+        if "snooze_minutes" in data:
+            if data["snooze_minutes"] is None:
+                data["snooze_minutes"] = 120
+            elif isinstance(data["snooze_minutes"], bool):
+                raise ValidationError({"snooze_minutes": ["snooze_minutes 必须为 15–720 的整数"]})
+        return data

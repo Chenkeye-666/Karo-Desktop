@@ -7,7 +7,12 @@ import type {
   BrainNote,
   DataRequestItem,
   LoginDevice,
+  LosFeedbackAction,
   LosProfile,
+  LosSignalEvaluateResult,
+  LosSignalFeedbackResult,
+  LosSignalListResult,
+  LosSignalModule,
   PalaceItem,
   PalaceItemType,
   PalaceLinkType,
@@ -819,6 +824,37 @@ class KaroApiClient {
             ...(options.companion_name ? { companion_name: options.companion_name } : {}),
           }
         : {},
+    })
+  }
+  listLosSignals(options?: { target_module?: LosSignalModule; limit?: number }) {
+    return this.requestRaw<LosSignalListResult>('GET', '/los/signals', {
+      query: {
+        target_module: options?.target_module,
+        limit: options?.limit,
+      },
+    })
+  }
+  evaluateLosSignals(options?: {
+    use_ai?: boolean
+    max_signals?: number
+    companion_name?: string
+    companion_style?: string
+  }) {
+    return this.requestRaw<LosSignalEvaluateResult>('POST', '/los/signals/evaluate', {
+      body: {
+        use_ai: options?.use_ai ?? true,
+        ...(options?.max_signals !== undefined ? { max_signals: options.max_signals } : {}),
+        ...(options?.companion_name ? { companion_name: options.companion_name } : {}),
+        ...(options?.companion_style ? { companion_style: options.companion_style } : {}),
+      },
+    })
+  }
+  submitLosSignalFeedback(
+    signalId: number,
+    payload: { action: LosFeedbackAction; note?: string; snooze_minutes?: number }
+  ) {
+    return this.requestRaw<LosSignalFeedbackResult>('POST', `/los/signals/${signalId}/feedback`, {
+      body: payload,
     })
   }
 }

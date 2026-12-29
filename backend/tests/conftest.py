@@ -93,6 +93,9 @@ ENDPOINTS = [
     ("los", "POST", "/api/v1/los/events", "LOS-01", "B", "V0.3", "§7 LOS-01", False, "done"),
     ("los", "GET", "/api/v1/los/profile", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
     ("los", "POST", "/api/v1/los/profile/rebuild", "LOS-02", "B", "V0.3", "§7 LOS-02", False, "done"),
+    ("los", "GET", "/api/v1/los/signals", "LOS-05", "B", "V0.3", "§7 LOS-05", False, "done"),
+    ("los", "POST", "/api/v1/los/signals/evaluate", "LOS-03", "B", "V0.3", "§7 LOS-03", False, "done"),
+    ("los", "POST", "/api/v1/los/signals/<int:signal_id>/feedback", "LOS-06", "B", "V0.3", "§7 LOS-06", False, "done"),
 ]
 
 
@@ -117,7 +120,7 @@ MYSQL_WIPE_TABLES = (
     "ai_daily_quota",
     "brain_chunk", "brain_diary", "brain_file", "brain_flashcard", "brain_note",
     "data_subject_request",
-    "los_event", "los_profile",
+    "los_signal_feedback", "los_signal", "los_event", "los_profile",
     "palace_shelf_book", "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
     "notification_log", "twin_memory", "twin_message", "twin_bond", "twin_profile",
@@ -183,6 +186,8 @@ def other_user(app):
                 "brain_flashcard",
                 "brain_note",
                 "data_subject_request",
+                "los_signal_feedback",
+                "los_signal",
                 "los_event",
                 "los_profile",
                 "palace_shelf_book",

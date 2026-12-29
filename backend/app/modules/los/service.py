@@ -1,6 +1,8 @@
-"""los 服务层（V0.3）：提供 LOS-01 幂等事件接入/非阻断内部钩子、历史业务数据回填与 LOS-02 统一学情画像及 AI 心境点评。"""
+"""los 服务层（V0.3）：提供 LOS-01 事件幂等接入、LOS-02 学情画像与 AI 心境点评，以及 LOS-03~07 规则引擎、AI 决策增强、护栏与反馈闭环。"""
 
-from datetime import timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+import json
 import logging
 import re
 
@@ -12,10 +14,11 @@ from app.common.errors import ApiError
 from app.common.response import iso_utc
 from app.extensions import db
 from app.modules.account import service as account_service
-from app.modules.los import projector, repository
-from app.modules.los.models import utcnow_naive
+from app.modules.los import engine, projector, repository
+from app.modules.los.models import LosEvent, utcnow_naive
 
 logger = logging.getLogger(__name__)
+MAX_INT64 = (1 << 63) - 1
 
 EMOTION_LABELS: dict[str, str] = {
     "calm": "平静平稳",
@@ -647,3 +650,817 @@ def rebuild_profile_snapshot(
     if commit:
         db.session.commit()
     return result
+
+
+# ==================== LOS-03 ~ LOS-07：规则引擎 / AI 决策增强 / 护栏 / 反馈闭环 ====================
+
+
+def _to_utc_naive(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _local_date_str(now_utc: datetime, client_tz=None) -> str:
+    tz = client_tz or timezone.utc
+    return now_utc.replace(tzinfo=timezone.utc).astimezone(tz).date().isoformat()
+
+
+def _privacy_flag(portrait: dict, key: str, default: bool = True) -> bool:
+    prof = (portrait or {}).get("profile") or {}
+    privacy = prof.get("privacy") or {}
+    val = privacy.get(key)
+    return default if val is None else bool(val)
+
+
+def _detect_live_emotion_and_companion(
+    user_id: int,
+    now_utc: datetime,
+    *,
+    companion_name_override: str = "",
+    companion_style_override: str = "",
+) -> dict:
+    """只读读取本人最新情绪（综合 twin_profile 与 los_event，取较新者）及当前学伴人设。"""
+    avatar_id = "a1"
+    profile_emotion = ""
+    profile_ts: datetime | None = None
+    latest_chat_at: datetime | None = None
+
+    try:
+        from app.modules.twin.models import TwinMessage, TwinProfile
+
+        tprof = db.session.execute(
+            db.select(TwinProfile).where(TwinProfile.user_id == user_id)
+        ).scalar_one_or_none()
+        if tprof is not None:
+            avatar_id = str(tprof.avatar_id or "a1").strip() or "a1"
+            raw_emo = str(tprof.emotion or "").strip().lower()
+            if raw_emo in projector.VALID_EMOTIONS:
+                profile_emotion = raw_emo
+                profile_ts = _to_utc_naive(tprof.updated_at or tprof.created_at)
+
+        latest_msg_at = db.session.execute(
+            db.select(TwinMessage.created_at)
+            .where(TwinMessage.user_id == user_id, TwinMessage.role == "user")
+            .order_by(TwinMessage.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        latest_chat_at = _to_utc_naive(latest_msg_at)
+    except Exception:
+        logger.debug("los read twin state skipped", exc_info=True)
+
+    event_emotion = ""
+    event_ts: datetime | None = None
+    try:
+        latest_emo_ev = db.session.execute(
+            db.select(LosEvent)
+            .where(LosEvent.user_id == user_id, LosEvent.event_name == "twin.emotion_updated")
+            .order_by(LosEvent.occurred_at.desc(), LosEvent.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if latest_emo_ev is not None and isinstance(latest_emo_ev.payload, dict):
+            raw_ev_emo = str(latest_emo_ev.payload.get("emotion") or "").strip().lower()
+            if raw_ev_emo in projector.VALID_EMOTIONS:
+                event_emotion = raw_ev_emo
+                event_ts = _to_utc_naive(latest_emo_ev.occurred_at or latest_emo_ev.created_at)
+    except Exception:
+        logger.debug("los read emotion event skipped", exc_info=True)
+
+    current_emotion = "calm"
+    chosen_ts: datetime | None = None
+    if profile_emotion and event_emotion:
+        if event_ts is not None and (profile_ts is None or event_ts > profile_ts):
+            current_emotion, chosen_ts = event_emotion, event_ts
+        else:
+            current_emotion, chosen_ts = profile_emotion, profile_ts
+    elif profile_emotion:
+        current_emotion, chosen_ts = profile_emotion, profile_ts
+    elif event_emotion:
+        current_emotion, chosen_ts = event_emotion, event_ts
+
+    # 疲惫情绪超过 48h 未再出现则自动缓和为 calm，避免陈旧情绪长期锁死所有学习建议
+    if (
+        current_emotion == "crushed"
+        and chosen_ts is not None
+        and (now_utc - chosen_ts) > timedelta(hours=engine.CRUSHED_STALENESS_HOURS)
+    ):
+        current_emotion = "calm"
+
+    companion_name = companion_name_override.strip()[:24]
+    companion_style = companion_style_override.strip()[:160]
+    if not companion_name or not companion_style:
+        try:
+            from app.modules.twin import service as twin_service
+
+            preset = twin_service._get_preset(avatar_id)
+            if not companion_name:
+                companion_name = str(preset.get("label") or "柳木诗梦")
+            if not companion_style:
+                companion_style = f"{preset.get('role_title', '')}；{preset.get('speech_rules', '')}"[:160]
+        except Exception:
+            companion_name = companion_name or "学伴"
+            companion_style = companion_style or "温和清晰、真诚陪伴"
+
+    hours_since_chat = None
+    if latest_chat_at is not None:
+        hours_since_chat = max(0.0, (now_utc - latest_chat_at).total_seconds() / 3600.0)
+
+    return {
+        "avatar_id": avatar_id,
+        "current_emotion": current_emotion,
+        "companion_name": companion_name,
+        "companion_style": companion_style,
+        "hours_since_last_chat": hours_since_chat,
+    }
+
+
+def _collect_cross_module_facts(
+    user_id: int,
+    now_utc: datetime,
+    client_tz=None,
+    *,
+    companion_name_override: str = "",
+    companion_style_override: str = "",
+) -> dict:
+    """只读汇聚 5 大空间实时事实快照（严禁写回任何业务表）。"""
+    del client_tz
+    twin_info = _detect_live_emotion_and_companion(
+        user_id,
+        now_utc,
+        companion_name_override=companion_name_override,
+        companion_style_override=companion_style_override,
+    )
+    has_study_activity = False
+
+    # 1. Brain 到期闪卡
+    due_flashcards = 0
+    due_top_subject = ""
+    due_top_count = 0
+    try:
+        from app.modules.brain.models import BrainFlashcard
+
+        due_rows = (
+            db.session.execute(
+                db.select(BrainFlashcard.subject_tag).where(
+                    BrainFlashcard.user_id == user_id,
+                    BrainFlashcard.deleted_at.is_(None),
+                    BrainFlashcard.due_at <= now_utc,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        due_flashcards = len(due_rows)
+        if due_flashcards > 0:
+            has_study_activity = True
+            subj_counts = Counter((s or "未分类").strip() or "未分类" for s in due_rows)
+            due_top_subject, due_top_count = sorted(
+                subj_counts.items(),
+                key=lambda kv: (-kv[1], kv[0]),
+            )[0]
+    except Exception:
+        logger.debug("los collect brain flashcards skipped", exc_info=True)
+
+    # 2. Solve 未掌握错题积压
+    total_unmastered_wrongs = 0
+    top_wrong_subject = ""
+    top_wrong_count = 0
+    top_wrong_new_count = 0
+    try:
+        from app.modules.solve.models import REVIEW_STATUS_MASTERED, REVIEW_STATUS_NEW, WrongQuestion
+
+        wrong_rows = db.session.execute(
+            db.select(WrongQuestion.subject_tag, WrongQuestion.review_status).where(
+                WrongQuestion.user_id == user_id,
+                WrongQuestion.review_status != REVIEW_STATUS_MASTERED,
+            )
+        ).all()
+        total_unmastered_wrongs = len(wrong_rows)
+        if total_unmastered_wrongs > 0:
+            has_study_activity = True
+            by_subj_total: Counter[str] = Counter()
+            by_subj_new: Counter[str] = Counter()
+            for subj, status in wrong_rows:
+                clean_s = (subj or "未分类").strip() or "未分类"
+                by_subj_total[clean_s] += 1
+                if status == REVIEW_STATUS_NEW:
+                    by_subj_new[clean_s] += 1
+            ranked = sorted(
+                by_subj_total.items(),
+                key=lambda kv: (-kv[1], -by_subj_new[kv[0]], kv[0]),
+            )
+            top_wrong_subject, top_wrong_count = ranked[0]
+            top_wrong_new_count = by_subj_new[top_wrong_subject]
+    except Exception:
+        logger.debug("los collect solve wrongs skipped", exc_info=True)
+
+    # 3. Timer 近期专注中断/放弃偏高
+    recent_focus_count = 0
+    disrupted_focus_count = 0
+    total_recent_interrupts = 0
+    latest_session_interrupts = 0
+    avg_planned_min = 25
+    recent_focus_subject = ""
+    try:
+        from app.modules.timer.models import TimerSession, TimerStatus
+
+        recent_sessions = (
+            db.session.execute(
+                db.select(TimerSession)
+                .where(
+                    TimerSession.user_id == user_id,
+                    TimerSession.status.in_([TimerStatus.COMPLETED, TimerStatus.ABORTED]),
+                )
+                .order_by(TimerSession.id.desc())
+                .limit(5)
+            )
+            .scalars()
+            .all()
+        )
+        if recent_sessions:
+            has_study_activity = True
+            recent_focus_subject = (recent_sessions[0].subject_tag or "").strip()
+        cutoff = now_utc - timedelta(days=7)
+        window_sessions = []
+        for s in recent_sessions:
+            ref_dt = _to_utc_naive(s.end_at or s.start_at or s.created_at)
+            if ref_dt is not None and ref_dt >= cutoff:
+                window_sessions.append(s)
+        recent_focus_count = len(window_sessions)
+        planned_mins: list[int] = []
+        for idx, s in enumerate(window_sessions):
+            ic = max(int(s.interrupt_count or 0), 0)
+            total_recent_interrupts += ic
+            if idx == 0:
+                latest_session_interrupts = ic
+            if (
+                s.status == TimerStatus.ABORTED
+                or bool(s.interrupted)
+                or bool(s.cutoff_by_max_duration)
+                or ic >= 2
+            ):
+                disrupted_focus_count += 1
+            if s.planned_sec and int(s.planned_sec) > 0:
+                planned_mins.append(max(5, int(s.planned_sec) // 60))
+        if planned_mins:
+            avg_planned_min = max(5, sum(planned_mins) // len(planned_mins))
+    except Exception:
+        logger.debug("los collect timer sessions skipped", exc_info=True)
+
+    # 4. Palace 藏书久未翻阅
+    stale_palace_count = 0
+    stale_palace_days = 0
+    stale_room_theme = "library"
+    stale_room_name = ""
+    stale_item_id: int | None = None
+    stale_item_name = ""
+    try:
+        from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceShelfBook
+
+        rooms = (
+            db.session.execute(db.select(PalaceRoom).where(PalaceRoom.user_id == user_id))
+            .scalars()
+            .all()
+        )
+        room_map = {r.id: r for r in rooms}
+        items = (
+            db.session.execute(db.select(PalaceItem).where(PalaceItem.user_id == user_id))
+            .scalars()
+            .all()
+        )
+        book_item_ids = set(
+            db.session.execute(
+                db.select(PalaceShelfBook.item_id).where(PalaceShelfBook.user_id == user_id).distinct()
+            )
+            .scalars()
+            .all()
+        )
+        oldest_age_days = -1.0
+        for it in items:
+            has_content = (it.id in book_item_ids) or ((it.link_type or "none") != "none")
+            if not has_content:
+                continue
+            has_study_activity = True
+            ref_dt = _to_utc_naive(it.last_review_at) or _to_utc_naive(it.created_at)
+            if ref_dt is None:
+                continue
+            age_days = (now_utc - ref_dt).total_seconds() / 86400.0
+            if age_days >= engine.STALE_PALACE_DAYS:
+                stale_palace_count += 1
+                if age_days > oldest_age_days:
+                    oldest_age_days = age_days
+                    stale_palace_days = int(age_days)
+                    room = room_map.get(it.room_id)
+                    stale_room_theme = room.theme if room is not None else "library"
+                    stale_room_name = room.display_name if room is not None else "记忆宫殿"
+                    stale_item_id = it.id
+                    stale_item_name = (it.name or "").strip() or "藏书柜"
+    except Exception:
+        logger.debug("los collect palace items skipped", exc_info=True)
+
+    return {
+        **twin_info,
+        "due_flashcards": due_flashcards,
+        "due_flashcards_top_subject": due_top_subject,
+        "due_flashcards_top_count": due_top_count,
+        "total_unmastered_wrongs": total_unmastered_wrongs,
+        "top_wrong_subject": top_wrong_subject,
+        "top_wrong_count": top_wrong_count,
+        "top_wrong_new_count": top_wrong_new_count,
+        "recent_focus_count": recent_focus_count,
+        "disrupted_focus_count": disrupted_focus_count,
+        "total_recent_interrupts": total_recent_interrupts,
+        "latest_session_interrupts": latest_session_interrupts,
+        "avg_planned_min": avg_planned_min,
+        "recent_focus_subject": recent_focus_subject,
+        "stale_palace_count": stale_palace_count,
+        "stale_palace_days": stale_palace_days,
+        "stale_palace_room_theme": stale_room_theme,
+        "stale_palace_room_name": stale_room_name,
+        "stale_palace_item_id": stale_item_id,
+        "stale_palace_item_name": stale_item_name,
+        "has_study_activity": has_study_activity,
+    }
+
+
+def _build_adoption_stats(user_id: int, now_utc: datetime) -> dict:
+    since_utc = now_utc - timedelta(days=engine.ADOPTION_WINDOW_DAYS)
+    counts = repository.get_feedback_counts_since(user_id, since_utc)
+    total = counts["accepted"] + counts["snoozed"] + counts["dismissed"]
+    return {
+        "total_feedback": total,
+        "accepted": counts["accepted"],
+        "snoozed": counts["snoozed"],
+        "dismissed": counts["dismissed"],
+        "acceptance_rate": round(counts["accepted"] / total, 4) if total > 0 else 0.0,
+        "window_days": engine.ADOPTION_WINDOW_DAYS,
+    }
+
+
+def _build_guardrail_state(
+    *,
+    push_enabled: bool,
+    personalized_rec: bool,
+    emotion_guard_active: bool,
+    current_emotion: str,
+    daily_generated: int,
+    cooldown_rules: set[str],
+    suppressed_reason: str | None,
+    suppressed_count: int = 0,
+) -> dict:
+    return {
+        "push_enabled": bool(push_enabled),
+        "personalized_rec": bool(personalized_rec),
+        "emotion_guard_active": bool(emotion_guard_active),
+        "current_emotion": current_emotion,
+        "quiet_hours_enabled": engine.QUIET_HOURS_ENABLED,
+        "quiet_hours_active": False,
+        "daily_limit": engine.DAILY_SIGNAL_LIMIT,
+        "daily_generated": int(daily_generated),
+        "daily_remaining": max(0, engine.DAILY_SIGNAL_LIMIT - int(daily_generated)),
+        "dismiss_cooldown_hours": engine.DISMISS_COOLDOWN_HOURS,
+        "snooze_cooldown_hours": engine.SNOOZE_COOLDOWN_HOURS,
+        "active_cooldown_rules": sorted(cooldown_rules),
+        "suppressed_reason": suppressed_reason,
+        "suppressed_count": int(suppressed_count),
+    }
+
+
+def _enhance_candidates_with_ai(
+    user_id: int,
+    candidates: list[dict],
+    facts: dict,
+    *,
+    emotion_guard_active: bool,
+) -> tuple[list[dict], bool]:
+    """LOS-04：有 API 密钥时自动调用 LLM 增强排序与学伴口吻文案，任何异常/配额不足/解析失败无缝降级规则。"""
+    if not candidates or not _is_real_llm_configured():
+        return candidates, False
+
+    companion_name = str(facts.get("companion_name") or "学伴")
+    companion_style = str(facts.get("companion_style") or "温和清晰、真诚陪伴")
+    current_emotion = str(facts.get("current_emotion") or "calm")
+
+    compact_candidates = [
+        {
+            "rule_code": c["rule_code"],
+            "target_module": c["target_module"],
+            "priority": c["priority"],
+            "title": c["title"],
+            "reason": c["reason"],
+            "metrics": c.get("action_payload") or {},
+        }
+        for c in candidates
+    ]
+
+    guard_clause = (
+        "【最高优先级疲惫保护】用户当前处于疲惫/崩溃状态，严禁出现「刷题/刷错题/打卡/抓紧/赶紧/必须/拖延/偷懒/快学/冲刺」等任何催促词，只能极温柔地安抚和给低门槛轻热身。"
+        if emotion_guard_active
+        else "语气需贴合当前学伴性格、具体且有行动感，不夸张说教。"
+    )
+    sys_prompt = (
+        f"你是星页桌面端的 Learning OS 总智能体决策文案助手，当前联动学伴为「{companion_name}」（风格：{companion_style}）。"
+        f"用户当前情绪基调为 {current_emotion}。{guard_clause}\n"
+        "请只基于下方提供的真实候选建议列表，给出更合理的先后排序，并用学伴的口吻润色每条建议的 title（6-22字）与 reason（20-75字），"
+        "绝不编造不存在的 rule_code 或虚构数字。\n"
+        "严格输出如下 JSON 对象，不要包含额外解释或 Markdown：\n"
+        '{"ranked_codes":["..."],"items":[{"rule_code":"...","title":"...","reason":"..."}]}'
+    )
+    user_content = json.dumps({"candidates": compact_candidates}, ensure_ascii=False)
+
+    try:
+        raw = ai_client.complete_chat(
+            [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            user_id=user_id,
+            max_tokens=420,
+            temperature=0.45,
+            mock_reply="",
+        )
+        enhanced = engine.parse_ai_signal_enhancement(
+            raw,
+            candidates,
+            emotion_guard_active=emotion_guard_active,
+        )
+        if enhanced is not None:
+            return enhanced, True
+    except (ai_client.AIClientError, ApiError):
+        logger.info("los ai signal enhancement fell back to rules (quota/upstream)")
+    except Exception:
+        logger.warning("los ai signal enhancement unexpected failure, falling back", exc_info=True)
+    return candidates, False
+
+
+def list_signals(user_id: int, query: dict, client_tz=None, *, now_utc: datetime | None = None) -> dict:
+    """LOS-05：只读拉取本人当前有效学习建议、30 日采纳统计与护栏状态（绝不写库）。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    now = _normalize_utc_naive(now_utc)
+    local_date = _local_date_str(now, client_tz)
+
+    push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
+    personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+    twin_info = _detect_live_emotion_and_companion(user_id, now)
+    current_emotion = twin_info["current_emotion"]
+    emotion_guard_active = current_emotion == "crushed"
+
+    cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
+    daily_generated = repository.count_signals_for_local_date(user_id, local_date)
+    adoption_stats = _build_adoption_stats(user_id, now)
+
+    if not push_enabled:
+        return {
+            "items": [],
+            "adoption_stats": adoption_stats,
+            "guardrail_state": _build_guardrail_state(
+                push_enabled=False,
+                personalized_rec=personalized_rec,
+                emotion_guard_active=emotion_guard_active,
+                current_emotion=current_emotion,
+                daily_generated=daily_generated,
+                cooldown_rules=cooldown_rules,
+                suppressed_reason="push_disabled",
+                suppressed_count=0,
+            ),
+        }
+
+    limit = int(query.get("limit") or 5)
+    target_module = query.get("target_module") or None
+    rows = repository.list_active_signals(
+        user_id,
+        now_utc=now,
+        target_module=target_module,
+        limit=20,
+    )
+
+    suppressed_count = 0
+    visible_items: list[dict] = []
+    for row in rows:
+        if emotion_guard_active and row.rule_code in engine.HIGH_PRESSURE_RULES:
+            suppressed_count += 1
+            continue
+        visible_items.append(row.to_dict())
+        if len(visible_items) >= limit:
+            break
+
+    suppressed_reason = None
+    if emotion_guard_active and suppressed_count > 0:
+        suppressed_reason = "emotion_crushed"
+    elif not visible_items and daily_generated >= engine.DAILY_SIGNAL_LIMIT:
+        suppressed_reason = "daily_limit"
+    elif not visible_items and cooldown_rules:
+        suppressed_reason = "cooldown"
+
+    return {
+        "items": visible_items,
+        "adoption_stats": adoption_stats,
+        "guardrail_state": _build_guardrail_state(
+            push_enabled=True,
+            personalized_rec=personalized_rec,
+            emotion_guard_active=emotion_guard_active,
+            current_emotion=current_emotion,
+            daily_generated=daily_generated,
+            cooldown_rules=cooldown_rules,
+            suppressed_reason=suppressed_reason,
+            suppressed_count=suppressed_count,
+        ),
+    }
+
+
+def evaluate_signals(user_id: int, payload: dict, client_tz=None, *, now_utc: datetime | None = None) -> dict:
+    """LOS-03/04/07：运行 5 大跨模块规则引擎 + 可选 AI 决策增强 + 疲惫/冷却/日上限护栏，刷新当前有效学习建议。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    now = _normalize_utc_naive(now_utc)
+    local_date = _local_date_str(now, client_tz)
+
+    push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
+    personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+    use_ai = bool(payload.get("use_ai", True))
+    max_signals = max(1, min(5, int(payload.get("max_signals") or 3)))
+    companion_name_override = str(payload.get("companion_name") or "").strip()[:24]
+    companion_style_override = str(payload.get("companion_style") or "").strip()[:160]
+
+    cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
+    daily_generated = repository.count_signals_for_local_date(user_id, local_date)
+    adoption_stats = _build_adoption_stats(user_id, now)
+
+    if not push_enabled:
+        twin_info = _detect_live_emotion_and_companion(user_id, now)
+        return {
+            "items": [],
+            "ai_powered": False,
+            "created_count": 0,
+            "updated_count": 0,
+            "adoption_stats": adoption_stats,
+            "guardrail_state": _build_guardrail_state(
+                push_enabled=False,
+                personalized_rec=personalized_rec,
+                emotion_guard_active=(twin_info["current_emotion"] == "crushed"),
+                current_emotion=twin_info["current_emotion"],
+                daily_generated=daily_generated,
+                cooldown_rules=cooldown_rules,
+                suppressed_reason="push_disabled",
+                suppressed_count=0,
+            ),
+            "evaluated_at": iso_utc(now),
+        }
+
+    facts = _collect_cross_module_facts(
+        user_id,
+        now,
+        client_tz,
+        companion_name_override=companion_name_override,
+        companion_style_override=companion_style_override,
+    )
+    candidates, rule_guard = engine.evaluate_rules(facts)
+    emotion_guard_active = bool(rule_guard["emotion_guard_active"])
+    emotion_suppressed_count = int(rule_guard["suppressed_count"])
+    all_candidate_codes = {c["rule_code"] for c in candidates}
+
+    existing_pending = repository.list_pending_signals(user_id)
+    active_pending_by_code = {}
+    for sig in existing_pending:
+        exp = _to_utc_naive(sig.expires_at)
+        if exp is None or exp > now:
+            if sig.rule_code not in active_pending_by_code:
+                active_pending_by_code[sig.rule_code] = sig
+
+    # 护栏过滤：12h 忽略冷却 / 2h 稍后与采纳冷却 + 日上限 5 条（更新既有 pending 不占新名额）
+    daily_remaining = max(0, engine.DAILY_SIGNAL_LIMIT - daily_generated)
+    new_slots_used = 0
+    blocked_by_cooldown = 0
+    blocked_by_daily_limit = 0
+    selected_candidates: list[dict] = []
+
+    for cand in candidates:
+        code = cand["rule_code"]
+        if code in cooldown_rules:
+            blocked_by_cooldown += 1
+            continue
+        if len(selected_candidates) >= max_signals:
+            break
+        if code in active_pending_by_code:
+            selected_candidates.append(cand)
+        elif new_slots_used < daily_remaining:
+            selected_candidates.append(cand)
+            new_slots_used += 1
+        else:
+            blocked_by_daily_limit += 1
+
+    # LOS-04：有 API Key 且未关闭个性化时自动走 AI 增强排序与文案，调用外部 LLM 前先释放 DB 会话锁
+    ai_powered = False
+    final_candidates = selected_candidates
+    if selected_candidates and use_ai and personalized_rec and _is_real_llm_configured():
+        db.session.remove()
+        final_candidates, ai_powered = _enhance_candidates_with_ai(
+            user_id,
+            selected_candidates,
+            facts,
+            emotion_guard_active=emotion_guard_active,
+        )
+
+    expires_at = now + timedelta(hours=engine.SIGNAL_TTL_HOURS)
+    created_count = 0
+    updated_count = 0
+
+    try:
+        pending_rows = repository.list_pending_signals(user_id, for_update=True)
+        locked_pending_by_code = {}
+        for sig in pending_rows:
+            exp = _to_utc_naive(sig.expires_at)
+            if exp is not None and exp <= now:
+                sig.status = "expired"
+                sig.updated_at = now
+                continue
+            if emotion_guard_active and sig.rule_code in engine.HIGH_PRESSURE_RULES:
+                sig.status = "suppressed"
+                sig.updated_at = now
+                continue
+            if sig.rule_code not in all_candidate_codes:
+                sig.status = "expired"
+                sig.updated_at = now
+                continue
+            if sig.rule_code in locked_pending_by_code:
+                # 防异常重复 pending 行：仅保留最高优一条
+                sig.status = "expired"
+                sig.updated_at = now
+            else:
+                locked_pending_by_code[sig.rule_code] = sig
+
+        current_daily_count = repository.count_signals_for_local_date(user_id, local_date)
+        persisted_signals = []
+        for cand in final_candidates:
+            code = cand["rule_code"]
+            existing = locked_pending_by_code.get(code)
+            if existing is not None:
+                existing.target_module = cand["target_module"]
+                existing.priority = int(cand["priority"])
+                existing.title = cand["title"][:64]
+                existing.reason = cand["reason"][:255]
+                existing.action_label = cand["action_label"][:32]
+                existing.action_payload = dict(cand.get("action_payload") or {})
+                existing.ai_enhanced = bool(cand.get("ai_enhanced", False))
+                existing.expires_at = expires_at
+                existing.updated_at = now
+                persisted_signals.append(existing)
+                updated_count += 1
+            elif current_daily_count < engine.DAILY_SIGNAL_LIMIT:
+                created = repository.insert_signal(
+                    user_id,
+                    rule_code=code,
+                    target_module=cand["target_module"],
+                    priority=int(cand["priority"]),
+                    title=cand["title"][:64],
+                    reason=cand["reason"][:255],
+                    action_label=cand["action_label"][:32],
+                    action_payload=dict(cand.get("action_payload") or {}),
+                    ai_enhanced=bool(cand.get("ai_enhanced", False)),
+                    local_date=local_date,
+                    expires_at=expires_at,
+                    now=now,
+                )
+                persisted_signals.append(created)
+                created_count += 1
+                current_daily_count += 1
+            else:
+                blocked_by_daily_limit += 1
+
+        persisted_signals.sort(key=lambda s: (-int(s.priority or 0), -int(s.id or 0)))
+        items_out = [s.to_dict() for s in persisted_signals[:max_signals]]
+        final_daily_generated = repository.count_signals_for_local_date(user_id, local_date)
+        final_cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
+        final_adoption = _build_adoption_stats(user_id, now)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+    suppressed_reason = None
+    if blocked_by_daily_limit > 0 and not items_out:
+        suppressed_reason = "daily_limit"
+    elif emotion_guard_active and emotion_suppressed_count > 0:
+        suppressed_reason = "emotion_crushed"
+    elif blocked_by_daily_limit > 0:
+        suppressed_reason = "daily_limit"
+    elif blocked_by_cooldown > 0 and not items_out:
+        suppressed_reason = "cooldown"
+
+    return {
+        "items": items_out,
+        "ai_powered": ai_powered,
+        "created_count": created_count,
+        "updated_count": updated_count,
+        "adoption_stats": final_adoption,
+        "guardrail_state": _build_guardrail_state(
+            push_enabled=True,
+            personalized_rec=personalized_rec,
+            emotion_guard_active=emotion_guard_active,
+            current_emotion=facts["current_emotion"],
+            daily_generated=final_daily_generated,
+            cooldown_rules=final_cooldown_rules,
+            suppressed_reason=suppressed_reason,
+            suppressed_count=emotion_suppressed_count + blocked_by_cooldown + blocked_by_daily_limit,
+        ),
+        "evaluated_at": iso_utc(now),
+    }
+
+
+def submit_signal_feedback(
+    user_id: int,
+    signal_id: int,
+    payload: dict,
+    client_tz=None,
+    *,
+    now_utc: datetime | None = None,
+) -> dict:
+    """LOS-06：提交建议反馈（采纳/稍后/忽略），驱动 12h 忽略冷却、2h 稍后/采纳冷却与采纳率统计。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    if signal_id <= 0 or signal_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "学习建议不存在", 404)
+
+    now = _normalize_utc_naive(now_utc)
+    local_date = _local_date_str(now, client_tz)
+    action = payload["action"]
+    note = str(payload.get("note") or "")[:200]
+    snooze_minutes = int(payload.get("snooze_minutes") or (engine.SNOOZE_COOLDOWN_HOURS * 60))
+
+    try:
+        signal = repository.get_signal_by_id(user_id, signal_id, for_update=True)
+        if signal is None:
+            db.session.rollback()
+            raise ApiError("NOT_FOUND", "学习建议不存在", 404)
+
+        duplicate = False
+        if signal.status == action:
+            existing_fb = repository.get_latest_feedback_for_signal(user_id, signal.id, action=action)
+            if existing_fb is not None:
+                duplicate = True
+                fb_dict = existing_fb.to_dict()
+                sig_dict = signal.to_dict()
+            else:
+                fb = repository.insert_signal_feedback(
+                    user_id,
+                    signal_id=signal.id,
+                    rule_code=signal.rule_code,
+                    action=action,
+                    note=note,
+                    local_date=local_date,
+                    now=now,
+                )
+                fb_dict = fb.to_dict()
+                sig_dict = signal.to_dict()
+        else:
+            if action == "dismissed":
+                cooldown_until = now + timedelta(hours=engine.DISMISS_COOLDOWN_HOURS)
+            elif action == "snoozed":
+                cooldown_until = now + timedelta(minutes=snooze_minutes)
+            else:
+                cooldown_until = now + timedelta(hours=engine.ACCEPT_COOLDOWN_HOURS)
+
+            signal.status = action
+            signal.cooldown_until = cooldown_until
+            signal.updated_at = now
+            fb = repository.insert_signal_feedback(
+                user_id,
+                signal_id=signal.id,
+                rule_code=signal.rule_code,
+                action=action,
+                note=note,
+                local_date=local_date,
+                now=now,
+            )
+            sig_dict = signal.to_dict()
+            fb_dict = fb.to_dict()
+
+        adoption_stats = _build_adoption_stats(user_id, now)
+        daily_generated = repository.count_signals_for_local_date(user_id, local_date)
+        cooldown_rules = repository.list_cooldown_rule_codes(user_id, now_utc=now)
+        twin_info = _detect_live_emotion_and_companion(user_id, now)
+        db.session.commit()
+    except ApiError:
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+
+    push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
+    personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+    return {
+        "signal": sig_dict,
+        "feedback": fb_dict,
+        "duplicate": duplicate,
+        "adoption_stats": adoption_stats,
+        "guardrail_state": _build_guardrail_state(
+            push_enabled=push_enabled,
+            personalized_rec=personalized_rec,
+            emotion_guard_active=(twin_info["current_emotion"] == "crushed"),
+            current_emotion=twin_info["current_emotion"],
+            daily_generated=daily_generated,
+            cooldown_rules=cooldown_rules,
+            suppressed_reason=None if push_enabled else "push_disabled",
+            suppressed_count=0,
+        ),
+    }

@@ -562,3 +562,56 @@ def test_migrate_030_033_v03_skeleton_tables(tmp_path):
                 conn.execute(text("INSERT INTO los_profile (user_id) VALUES (1)"))
     finally:
         engine.dispose()
+
+
+def test_migrate_034_035_los_signal_and_feedback_tables(tmp_path):
+    """034~035 建 los_signal / los_signal_feedback，支持外键完整性与双库迁移幂等。"""
+    db_url = _db_url(tmp_path)
+    engine = create_engine(db_url)
+    _create_old_schema(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO user_account (phone, nickname) VALUES ('13800138455', 'LOS信号用户')"))
+    engine.dispose()
+
+    run_migrations(db_url)
+    assert run_migrations(db_url)[0] == 0
+
+    assert {
+        "id",
+        "user_id",
+        "rule_code",
+        "target_module",
+        "priority",
+        "title",
+        "reason",
+        "action_label",
+        "action_payload",
+        "status",
+        "ai_enhanced",
+        "local_date",
+        "cooldown_until",
+        "expires_at",
+    }.issubset(_columns(db_url, "los_signal"))
+    assert {"id", "user_id", "signal_id", "rule_code", "action", "note", "local_date"}.issubset(
+        _columns(db_url, "los_signal_feedback")
+    )
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = ON")
+            conn.execute(
+                text(
+                    "INSERT INTO los_signal (user_id, rule_code, target_module, priority, title, local_date) "
+                    "VALUES (1, 'flashcards_due', 'brain', 80, '3 张闪卡到期', '2026-12-29')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO los_signal_feedback (user_id, signal_id, rule_code, action, local_date) "
+                    "VALUES (1, 1, 'flashcards_due', 'accepted', '2026-12-29')"
+                )
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).fetchall() == []
+    finally:
+        engine.dispose()

@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS los_signal (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id        BIGINT UNSIGNED NOT NULL,
+  rule_code      VARCHAR(48) NOT NULL COMMENT '规则编码（flashcards_due/wrongs_backlog/focus_interrupt_high/palace_stale_review/twin_* /emotion_*）',
+  target_module  VARCHAR(16) NOT NULL COMMENT 'timer/twin/brain/solve/palace',
+  priority       INT NOT NULL DEFAULT 50,
+  title          VARCHAR(64) NOT NULL,
+  reason         VARCHAR(255) NOT NULL DEFAULT '',
+  action_label   VARCHAR(32) NOT NULL DEFAULT '',
+  action_payload JSON NULL,
+  status         VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/accepted/snoozed/dismissed/suppressed/expired',
+  ai_enhanced    TINYINT(1) NOT NULL DEFAULT 0,
+  local_date     VARCHAR(10) NOT NULL DEFAULT '' COMMENT '客户端自然日 YYYY-MM-DD（用于日上限统计）',
+  cooldown_until DATETIME(3) NULL,
+  expires_at     DATETIME(3) NULL,
+  created_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_los_signal_user_status (user_id, status, priority),
+  KEY idx_los_signal_user_rule (user_id, rule_code, created_at),
+  KEY idx_los_signal_user_date (user_id, local_date),
+  CONSTRAINT fk_los_signal_user FOREIGN KEY (user_id) REFERENCES user_account (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='LOS 智能学习建议与调度信号（含冷却与护栏状态）';

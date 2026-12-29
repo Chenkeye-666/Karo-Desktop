@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MotionConfig, motion } from 'motion/react'
 import type { DesktopSettings, SidecarStatus } from '../electron/sidecar'
 import { api } from './api/client'
 import { XingyeAppIcon } from './components/BrandLogo'
+import type { CompanionBrief } from './components/LosDispatchUI'
 import { CelebrationOverlay } from './components/MagicEffects'
 import { ONBOARDING_STORAGE_KEY, OnboardingGuide } from './components/OnboardingGuide'
 import { NavKey, Sidebar } from './components/Sidebar'
 import { AppToaster, notifyToast } from './components/Toast'
 import { WindowControls } from './components/WindowControls'
+import {
+  ANIME_COMPANIONS,
+  COMPANION_CHANGED_EVENT,
+  loadCustomOcs,
+  resolveCompanion,
+} from './constants/companions'
+import { emitLosDispatch, LOS_REFRESH_EVENT } from './constants/losDispatch'
 import { TRANSITION_FADE } from './constants/motion'
 import {
   DEFAULT_CUSTOM_SUBJECTS,
@@ -25,7 +33,15 @@ import { SettingsPage } from './pages/SettingsPage'
 import { SolvePage } from './pages/SolvePage'
 import { TimerPage } from './pages/TimerPage'
 import { TwinPage } from './pages/TwinPage'
-import type { UserAccount } from './types/api'
+import type {
+  LosAdoptionStats,
+  LosFeedbackAction,
+  LosGuardrailState,
+  LosSignal,
+  LosSignalModule,
+  TwinAvatarId,
+  UserAccount,
+} from './types/api'
 
 const FALLBACK_SETTINGS: DesktopSettings = {
   llmApiKey: '',
@@ -63,6 +79,19 @@ export function App() {
   const [palaceImmersiveSurface, setPalaceImmersiveSurface] = useState<'none' | 'dark' | 'light'>('none')
   const [pendingSnipDataUrl, setPendingSnipDataUrl] = useState<string | null>(null)
 
+  // LOS-03 ~ LOS-07 总智能体全站共享调度态
+  const [losSignals, setLosSignals] = useState<LosSignal[]>([])
+  const [losGuardrail, setLosGuardrail] = useState<LosGuardrailState | null>(null)
+  const [losAdoption, setLosAdoption] = useState<LosAdoptionStats | null>(null)
+  const [losEvalBusy, setLosEvalBusy] = useState(false)
+  const losEvalInFlightRef = useRef(false)
+  const [losCompanion, setLosCompanion] = useState<CompanionBrief>(() => ({
+    name: ANIME_COMPANIONS[0].name,
+    portrait: ANIME_COMPANIONS[0].img,
+    accent: ANIME_COMPANIONS[0].accent,
+  }))
+  const losCompanionStyleRef = useRef(`${ANIME_COMPANIONS[0].roleTitle}；${ANIME_COMPANIONS[0].archetype}`)
+
   useEffect(() => {
     const bridge = window.karoDesktop
     if (!bridge) return
@@ -82,6 +111,152 @@ export function App() {
   const pushToast = useCallback((text: string, type: 'info' | 'success' | 'error' = 'info') => {
     notifyToast(text, type)
   }, [])
+
+  const syncLosCompanion = useCallback(async (avatarIdOverride?: TwinAvatarId) => {
+    try {
+      const [twinRes, mediaMap] = await Promise.all([
+        avatarIdOverride ? Promise.resolve({ avatar_id: avatarIdOverride }) : api.getTwinProfile().catch(() => null),
+        window.karoDesktop?.listCompanionMedia().catch(() => null) ?? Promise.resolve(null),
+      ])
+      const avatarId = (twinRes?.avatar_id as TwinAvatarId | undefined) || 'a1'
+      const comp = resolveCompanion(avatarId, loadCustomOcs())
+      const customPoster = mediaMap?.[avatarId]?.poster?.source === 'custom' ? mediaMap[avatarId]?.poster?.url : ''
+      losCompanionStyleRef.current = `${comp.roleTitle}；${comp.archetype}`
+      setLosCompanion({
+        name: comp.name,
+        portrait: customPoster || comp.img,
+        accent: comp.accent,
+      })
+      return { name: comp.name, style: `${comp.roleTitle}；${comp.archetype}` }
+    } catch {
+      return { name: losCompanion.name, style: losCompanionStyleRef.current }
+    }
+  }, [losCompanion.name])
+
+  const evaluateLos = useCallback(
+    async (options?: { useAi?: boolean; silent?: boolean }) => {
+      if (losEvalInFlightRef.current) return
+      losEvalInFlightRef.current = true
+      setLosEvalBusy(true)
+      try {
+        const compInfo = await syncLosCompanion()
+        const res = await api.evaluateLosSignals({
+          use_ai: options?.useAi ?? true,
+          max_signals: 3,
+          companion_name: compInfo.name,
+          companion_style: compInfo.style,
+        })
+        setLosSignals(res.items || [])
+        setLosGuardrail(res.guardrail_state || null)
+        setLosAdoption(res.adoption_stats || null)
+        if (!options?.silent) {
+          if (res.guardrail_state?.push_enabled === false) {
+            pushToast('智能建议已在隐私设置中暂停', 'info')
+          } else if (res.items.length === 0) {
+            pushToast('已完成全站学情巡检，当前暂无新的待办建议', 'info')
+          } else {
+            pushToast(
+              res.ai_powered
+                ? `${compInfo.name} 已结合全站学习进度生成 ${res.items.length} 条 AI 建议`
+                : `已更新 ${res.items.length} 条跨模块学习建议`,
+              'success'
+            )
+          }
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          pushToast(err instanceof Error ? err.message : '评估学习建议失败', 'error')
+        }
+      } finally {
+        losEvalInFlightRef.current = false
+        setLosEvalBusy(false)
+      }
+    },
+    [pushToast, syncLosCompanion]
+  )
+
+  const handleExecuteLosSignal = useCallback(
+    async (signal: LosSignal) => {
+      setLosSignals((prev) => prev.filter((item) => item.id !== signal.id))
+      try {
+        const res = await api.submitLosSignalFeedback(signal.id, { action: 'accepted' })
+        setLosAdoption(res.adoption_stats || null)
+        setLosGuardrail(res.guardrail_state || null)
+      } catch {
+        // non-blocking feedback failure still honors navigation
+      }
+      setImmersive(false)
+      setNav(signal.target_module)
+      requestAnimationFrame(() => {
+        emitLosDispatch(signal)
+      })
+    },
+    []
+  )
+
+  const handleFeedbackLosSignal = useCallback(
+    async (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => {
+      setLosSignals((prev) => prev.filter((item) => item.id !== signal.id))
+      try {
+        const res = await api.submitLosSignalFeedback(signal.id, { action })
+        setLosAdoption(res.adoption_stats || null)
+        setLosGuardrail(res.guardrail_state || null)
+        pushToast(
+          action === 'snoozed' ? '已延后 2 小时再提醒' : '已收起，12 小时内不再重复此类建议',
+          'info'
+        )
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '提交反馈失败', 'error')
+      }
+    },
+    [pushToast]
+  )
+
+  useEffect(() => {
+    if (!ready) return
+    void evaluateLos({ useAi: true, silent: true })
+  }, [ready, evaluateLos])
+
+  useEffect(() => {
+    if (!ready) return
+    const onCompanionChanged = (e: Event) => {
+      const id = (e as CustomEvent<{ avatarId?: TwinAvatarId }>).detail?.avatarId
+      void syncLosCompanion(id)
+    }
+    const onRefreshRequested = (e: Event) => {
+      const detail = (e as CustomEvent<{ useAi?: boolean; silent?: boolean }>).detail || {}
+      void evaluateLos({ useAi: detail.useAi ?? false, silent: detail.silent ?? true })
+    }
+    window.addEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
+    window.addEventListener(LOS_REFRESH_EVENT, onRefreshRequested)
+    return () => {
+      window.removeEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
+      window.removeEventListener(LOS_REFRESH_EVENT, onRefreshRequested)
+    }
+  }, [ready, evaluateLos, syncLosCompanion])
+
+  const losSignalByModule = useMemo(() => {
+    const map: Partial<Record<LosSignalModule, LosSignal>> = {}
+    for (const sig of losSignals) {
+      if (!map[sig.target_module]) {
+        map[sig.target_module] = sig
+      }
+    }
+    return map
+  }, [losSignals])
+
+  const losBadgesByNav = useMemo(() => {
+    const counts: Partial<Record<NavKey, { count: number; title: string }>> = {}
+    for (const sig of losSignals) {
+      const prev = counts[sig.target_module]
+      if (!prev) {
+        counts[sig.target_module] = { count: 1, title: sig.title }
+      } else {
+        counts[sig.target_module] = { count: prev.count + 1, title: prev.title }
+      }
+    }
+    return counts
+  }, [losSignals])
 
   const bootstrap = useCallback(async () => {
     setBootError(null)
@@ -304,6 +479,7 @@ export function App() {
           backendOnline={sidecarStatus ? sidecarStatus.running : true}
           userNickname={user?.nickname || ''}
           activeTimerBadge={activeTimerBadge}
+          losBadges={losBadgesByNav}
           theme={settings.theme}
           onSelectTheme={handleSelectTheme}
           onOpenGuide={() => setGuideOpen(true)}
@@ -329,6 +505,15 @@ export function App() {
             onAddSubject={handleAddSubject}
             onRemoveSubject={handleRemoveSubject}
             onResetSubjects={handleResetSubjects}
+            losSignals={losSignals}
+            losGuardrail={losGuardrail}
+            losAdoption={losAdoption}
+            losEvalBusy={losEvalBusy}
+            losCompanion={losCompanion}
+            onRefreshLosSignals={() => void evaluateLos({ useAi: true, silent: false })}
+            onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
+            onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
+            onOpenSettings={() => setNav('settings')}
           />
         </motion.div>
         <motion.div
@@ -343,6 +528,10 @@ export function App() {
             isActive={nav === 'twin'}
             focusSceneId={settings.focusSceneId}
             onViewModeChange={(mode) => setTwinTheater(mode === 'theater')}
+            losSignal={losSignalByModule.twin || null}
+            losCompanion={losCompanion}
+            onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
+            onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
           />
         </motion.div>
         <motion.div
@@ -357,6 +546,10 @@ export function App() {
             isActive={nav === 'brain'}
             userSubjects={userSubjects}
             onAddSubject={handleAddSubject}
+            losSignal={losSignalByModule.brain || null}
+            losCompanion={losCompanion}
+            onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
+            onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
           />
         </motion.div>
         <motion.div
@@ -373,6 +566,10 @@ export function App() {
             onConsumePendingSnip={() => setPendingSnipDataUrl(null)}
             userSubjects={userSubjects}
             onAddSubject={handleAddSubject}
+            losSignal={losSignalByModule.solve || null}
+            losCompanion={losCompanion}
+            onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
+            onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
           />
         </motion.div>
         <motion.div
@@ -386,6 +583,10 @@ export function App() {
             onToast={pushToast}
             isActive={nav === 'palace'}
             onImmersiveSurfaceChange={setPalaceImmersiveSurface}
+            losSignal={losSignalByModule.palace || null}
+            losCompanion={losCompanion}
+            onExecuteLosSignal={(sig) => void handleExecuteLosSignal(sig)}
+            onFeedbackLosSignal={(sig, act) => void handleFeedbackLosSignal(sig, act)}
           />
         </motion.div>
         <motion.div

@@ -1,4 +1,4 @@
-"""los 路由层（V0.3）：LOS-01 幂等事件汇聚与 LOS-02 统一学情画像读取/重放重建（3 端点已落地）。"""
+"""los 路由层（V0.3）：LOS-01~07 全闭环端点（事件汇聚、学情画像、规则+AI 决策建议与采纳反馈）。"""
 
 from flask import Blueprint, g, request
 
@@ -6,7 +6,12 @@ from app.common.auth import auth_required
 from app.common.errors import get_json_object
 from app.common.response import success
 from app.modules.los import service
-from app.modules.los.schemas import LosEventCreateSchema
+from app.modules.los.schemas import (
+    LosEventCreateSchema,
+    LosSignalEvaluateSchema,
+    LosSignalFeedbackSchema,
+    LosSignalListQuerySchema,
+)
 
 bp = Blueprint("los", __name__, url_prefix="/api/v1/los")
 
@@ -34,3 +39,31 @@ def rebuild_profile():
     include_ai = bool(body.get("include_ai", False))
     companion_name = str(body.get("companion_name") or "").strip()[:24]
     return success(service.rebuild_profile(g.user_id, include_ai=include_ai, companion_name=companion_name))
+
+
+@bp.get("/signals")
+@auth_required
+def list_signals():
+    query = LosSignalListQuerySchema().load(request.args)
+    return success(service.list_signals(g.user_id, query, client_tz=getattr(g, "client_tz", None)))
+
+
+@bp.post("/signals/evaluate")
+@auth_required
+def evaluate_signals():
+    payload = LosSignalEvaluateSchema().load(get_json_object(allow_empty=True))
+    return success(service.evaluate_signals(g.user_id, payload, client_tz=getattr(g, "client_tz", None)))
+
+
+@bp.post("/signals/<int:signal_id>/feedback")
+@auth_required
+def submit_signal_feedback(signal_id: int):
+    payload = LosSignalFeedbackSchema().load(get_json_object())
+    return success(
+        service.submit_signal_feedback(
+            g.user_id,
+            signal_id,
+            payload,
+            client_tz=getattr(g, "client_tz", None),
+        )
+    )

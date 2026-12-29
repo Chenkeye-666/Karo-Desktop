@@ -21,6 +21,7 @@ interface SidebarProps {
   backendOnline: boolean
   userNickname: string
   activeTimerBadge: string | null
+  losBadges?: Partial<Record<NavKey, { count: number; title: string }>>
   theme: string
   onSelectTheme: (theme: AppThemeId) => void
   onOpenGuide: () => void
@@ -40,6 +41,7 @@ export function Sidebar({
   backendOnline,
   userNickname,
   activeTimerBadge,
+  losBadges,
   theme,
   onSelectTheme,
   onOpenGuide,
@@ -83,11 +85,13 @@ export function Sidebar({
         <div className="nav-group-label">学习空间</div>
         {STUDY_NAV.map(({ key, label, icon: Icon }) => {
           const isCurrent = active === key
+          const losBadge = !isCurrent ? losBadges?.[key] : undefined
           return (
             <button
               key={key}
               data-tour={`nav-${key}`}
               className={`nav-item ${isCurrent ? 'active' : ''}`}
+              title={losBadge ? `学习建议：${losBadge.title}` : undefined}
               onClick={() => onSelect(key)}
             >
               {isCurrent && (
@@ -108,11 +112,16 @@ export function Sidebar({
               )}
               <Icon size={17} strokeWidth={1.9} className="nav-item-content" />
               <span className="nav-item-content" style={{ flex: 1 }}>{label}</span>
-              {key === 'timer' && activeTimerBadge && active === 'timer' && (
+              {key === 'timer' && activeTimerBadge && active === 'timer' ? (
                 <span className="badge badge-gold nav-item-content" style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>
                   {activeTimerBadge}
                 </span>
-              )}
+              ) : losBadge ? (
+                <span
+                  className="nav-los-dot nav-item-content"
+                  aria-label={`有 ${losBadge.count} 条学习建议`}
+                />
+              ) : null}
             </button>
           )
         })}

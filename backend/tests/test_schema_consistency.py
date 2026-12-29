@@ -1,4 +1,4 @@
-"""已落地表（account 5 表 + timer 2 表 + twin 5 表 + brain 5 表 + solve 2 表 + palace 4 表 + los 2 表 + 公共 ai_daily_quota，共 26 表）的模型 DDL 与 schema.sql 一致性测试。
+"""已落地表（account 5 表 + timer 2 表 + twin 5 表 + brain 5 表 + solve 2 表 + palace 4 表 + los 4 表 + 公共 ai_daily_quota，共 28 表）的模型 DDL 与 schema.sql 一致性测试。
 
 比对：列名集合、类型族（沿用 _norm）、可空性、索引（名称 + 列顺序）、唯一约束（名称 + 列顺序）。
 不比对：列默认值（server_default 与 Python default 并存，语义不同）、ENUM(...) 与 VARCHAR(16) 字面差异
@@ -16,7 +16,7 @@ from sqlalchemy.schema import CreateTable
 from app.common.models import AiDailyQuota
 from app.modules.account.models import DataSubjectRequest, UserAccount, UserDevice, UserOAuth, UserProfile
 from app.modules.brain.models import BrainChunk, BrainDiary, BrainFile, BrainFlashcard, BrainNote
-from app.modules.los.models import LosEvent, LosProfile
+from app.modules.los.models import LosEvent, LosProfile, LosSignal, LosSignalFeedback
 from app.modules.palace.models import PalaceItem, PalaceRoom, PalaceShelfBook, PalaceSkin
 from app.modules.solve.models import SolveSession, WrongQuestion
 from app.modules.timer.models import TimerSession, TimerCheckin
@@ -48,6 +48,8 @@ TESTED_MODELS = {
     "palace_shelf_book": PalaceShelfBook,
     "los_event": LosEvent,
     "los_profile": LosProfile,
+    "los_signal": LosSignal,
+    "los_signal_feedback": LosSignalFeedback,
     "ai_daily_quota": AiDailyQuota,
 }
 
@@ -313,6 +315,14 @@ def test_los_profile_consistency():
     _assert_consistent("los_profile", LosProfile)
 
 
+def test_los_signal_consistency():
+    _assert_consistent("los_signal", LosSignal)
+
+
+def test_los_signal_feedback_consistency():
+    _assert_consistent("los_signal_feedback", LosSignalFeedback)
+
+
 def test_timer_session_indexes_match():
     m_plain, _ = _model_indexes(TimerSession)
     s_plain, _ = _schema_indexes("timer_session")
@@ -348,11 +358,11 @@ def test_cutoff_by_max_duration_present_both_sides():
 
 
 def test_all_schema_tables_accounted_for():
-    """schema.sql 中全部 26 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
+    """schema.sql 中全部 28 张业务/公共持久化表必须全部登记在 TESTED_MODELS 或 SKIPPED_TABLES，不得静默遗漏。"""
     text = SCHEMA_PATH.read_text(encoding="utf-8")
     all_tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+`?(\w+)`?", text, re.IGNORECASE))
     business_tables = all_tables - INFRA_TABLES
-    assert len(business_tables) == 26
+    assert len(business_tables) == 28
     assert set(TESTED_MODELS) | set(SKIPPED_TABLES) == business_tables
     assert not (set(TESTED_MODELS) & set(SKIPPED_TABLES))
 

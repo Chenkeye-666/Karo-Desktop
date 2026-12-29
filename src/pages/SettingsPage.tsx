@@ -26,6 +26,7 @@ import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import type { StorageLocationInfo } from '../../electron/storageManager'
 import { api } from '../api/client'
 import { SettingsThemeGrid } from '../components/ThemePalettePicker'
+import { requestLosRefresh } from '../constants/losDispatch'
 import { getSubjectColor, MAX_SUBJECT_LENGTH, UNCATEGORIZED_SUBJECT } from '../constants/subjects'
 import { resolveAppTheme } from '../constants/themes'
 import {
@@ -224,6 +225,9 @@ export function SettingsPage({
     try {
       const res = await api.updatePrivacy({ [key]: nextVal })
       setPrivacy(res)
+      if (key === 'push_enabled' || key === 'personalized_rec') {
+        requestLosRefresh({ useAi: nextVal, silent: true })
+      }
       onToast('隐私偏好已实时生效', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '更新隐私设置失败', 'error')

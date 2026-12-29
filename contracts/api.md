@@ -1,6 +1,6 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 71 端点 · V0.3 本地开发）
+# Karo API 契约（/api/v1 · 唯一真源 · 80 端点 · V0.3 本地开发）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（10 已实现）、`brain`（16 已实现）、`solve`（7 已实现，3 后续）、`palace`（7 已实现，2 后续）与 `los`（3 已实现）共 **71** 个契约端点（66 已实现 / 5 后续 501 占位）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（12 已实现）、`brain`（17 已实现）、`solve`（10 已实现）、`palace`（12 已实现）与 `los`（6 已实现）共 **80** 个契约端点（80 已实现）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -99,10 +99,13 @@
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint V0.3 / 规格书 §6 PLS-06）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint V0.3 / 规格书 §6 PLS-07）
 
-## los 总智能体 Learning OS（3 · B · V0.3 轻量同库）
+## los 总智能体 Learning OS（6 · B · V0.3 轻量同库）
 - LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
 - LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
 - LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
+- LOS-05 GET /los/signals — 拉取当前有效学习建议与采纳/护栏状态（Sprint V0.3 / 规格书 §7 LOS-05）
+- LOS-03 POST /los/signals/evaluate — 运行规则引擎、AI 决策增强与护栏策略生成建议（Sprint V0.3 / 规格书 §7 LOS-03）
+- LOS-06 POST /los/signals/{id}/feedback — 记录建议采纳/稍后/忽略反馈并驱动冷却与采纳率统计（Sprint V0.3 / 规格书 §7 LOS-06）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
@@ -163,7 +166,7 @@
 - **学伴长期记忆管理（`TWN-04`）**：`GET /twin/memories` 按 `created_at DESC, id DESC` 分页返回本人长期记忆 `{items, total, page, personalized_enabled}`（支持 `memory_type` 筛选，关闭 `personalized_rec` 后仍允许用户查看与清理旧记忆）；`DELETE /twin/memories/{id}` 删除本人单条记忆并固定返回 `200 {"data": {}, "meta": {...}}`。
 - **智脑 SM-2 复习闪卡（`BRN-08`）**：`POST /brain/flashcards`（`201`）创建手动或关联 `file`/`note` 闪卡（强校验本人归属与未软删状态，科目复用 9 科字典）；`GET /brain/flashcards` 支持 `due_only`/`subject_tag` 分页查询并返回 `{items, total, due_count, page}`；`POST /brain/flashcards/{id}/review` 提交 `quality(0..5)` 严格整数评分更新 SM-2 `ease_factor`（1.30–3.00）、`interval_days`（封顶 365 天）与 `due_at`；`DELETE /brain/flashcards/{id}` 软删并固定返回 `200 {}`。
 - **个人数据导出与 7 天冷静期注销（`ACC-08`）**：`POST /account/data-export`（`201`）生成只读可携带 JSON 导出快照 `{request, export_data}`（脱敏不暴露第三方 `openid`/`unionid`，DB `result_summary` 仅存聚合统计元信息，不触发跨模块写副作用）；`GET /account/data-requests` 分页查看本人申请记录 `{items, total, page}`；`POST /account/delete-request`（`201`）要求显式输入 `confirm_text="确认注销"` 进入 7 天冷静期（重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；`POST /account/delete-request/cancel`（`200`）撤回生效中的注销申请（无生效申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）。
-- **LOS 总智能体轻量同库（`LOS-01`/`LOS-02`）**：`POST /los/events` 校验 `event_name`（前缀须匹配 `source_module`）/`event_id`/`payload`（不含 NaN/Infinity 且 ≤8KB）并按 `(user_id, event_name, event_id)` 幂等落库（新事件 `201`，重复事件 `200` 且 `duplicate=true`）；`GET /los/profile` 只读返回 4 维统一学情画像投影（未建档或缺失维度标 `status="unknown"`）；`POST /los/profile/rebuild` 按本人最近 5,000 条事件流全量重放重建，严禁反向写 6 个业务模块库表。
+- **LOS 总智能体轻量同库（`LOS-01`~`LOS-07`）**：`POST /los/events` 校验 `event_name`（前缀须匹配 `source_module`）/`event_id`/`payload`（不含 NaN/Infinity 且 ≤8KB）并按 `(user_id, event_name, event_id)` 幂等落库（新事件 `201`，重复事件 `200` 且 `duplicate=true`）；`GET /los/profile` 只读返回 4 维统一学情画像投影（未建档或缺失维度标 `status="unknown"`）；`POST /los/profile/rebuild` 按本人最近 5,000 条事件流全量重放重建，严禁反向写 6 个业务模块库表；`GET /los/signals` 只读拉取当前有效学习建议、30 日采纳率统计与护栏状态；`POST /los/signals/evaluate` 运行 LOS-03 5 大跨模块规则引擎 + LOS-04 可选 AI 决策排序与学伴口吻增强（无 Key/异常/关闭个性化时自动降级规则）+ LOS-07 疲惫护栏（最高优先级抑制高压催促并转推安抚/轻热身）、不限夜间静默、自然日上限 5 条与 12h 忽略冷却；`POST /los/signals/{id}/feedback`（`accepted`/`snoozed`/`dismissed`）更新建议状态、写入冷却截止时间与反馈审计记录并返回最新采纳统计。
 
 ## 错误码
 

@@ -74,3 +74,80 @@ class LosProfile(db.Model):
             "rebuilt_at": iso_utc(self.rebuilt_at),
             "updated_at": iso_utc(self.updated_at),
         }
+
+
+class LosSignal(db.Model):
+    """LOS-03/04/05/07：总智能体学习建议与跨模块调度信号（含冷却与护栏状态）。"""
+
+    __tablename__ = "los_signal"
+    __table_args__ = (
+        db.Index("idx_los_signal_user_status", "user_id", "status", "priority"),
+        db.Index("idx_los_signal_user_rule", "user_id", "rule_code", "created_at"),
+        db.Index("idx_los_signal_user_date", "user_id", "local_date"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    rule_code = db.Column(db.String(48), nullable=False)
+    target_module = db.Column(db.String(16), nullable=False)
+    priority = db.Column(db.Integer, nullable=False, default=50)
+    title = db.Column(db.String(64), nullable=False)
+    reason = db.Column(db.String(255), nullable=False, default="")
+    action_label = db.Column(db.String(32), nullable=False, default="")
+    action_payload = db.Column(db.JSON, nullable=True)
+    status = db.Column(db.String(16), nullable=False, default="pending")
+    ai_enhanced = db.Column(db.Boolean, nullable=False, default=False)
+    local_date = db.Column(db.String(10), nullable=False, default="")
+    cooldown_until = db.Column(db.DateTime, nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "rule_code": self.rule_code,
+            "target_module": self.target_module,
+            "priority": int(self.priority or 0),
+            "title": self.title,
+            "reason": self.reason or "",
+            "action_label": self.action_label or "",
+            "action_payload": dict(self.action_payload or {}) if isinstance(self.action_payload, dict) else {},
+            "status": self.status,
+            "ai_enhanced": bool(self.ai_enhanced),
+            "local_date": self.local_date or "",
+            "cooldown_until": iso_utc(self.cooldown_until),
+            "expires_at": iso_utc(self.expires_at),
+            "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
+        }
+
+
+class LosSignalFeedback(db.Model):
+    """LOS-06：用户对学习建议的反馈与采纳率统计日志。"""
+
+    __tablename__ = "los_signal_feedback"
+    __table_args__ = (
+        db.Index("idx_los_fb_user_time", "user_id", "created_at"),
+        db.Index("idx_los_fb_signal", "signal_id"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    signal_id = db.Column(BIGINT_ID, db.ForeignKey("los_signal.id", ondelete="CASCADE"), nullable=False)
+    rule_code = db.Column(db.String(48), nullable=False)
+    action = db.Column(db.String(16), nullable=False)
+    note = db.Column(db.String(200), nullable=False, default="")
+    local_date = db.Column(db.String(10), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "signal_id": self.signal_id,
+            "rule_code": self.rule_code,
+            "action": self.action,
+            "note": self.note or "",
+            "local_date": self.local_date or "",
+            "created_at": iso_utc(self.created_at),
+        }

@@ -37,6 +37,7 @@ import {
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api } from '../api/client'
+import { type CompanionBrief, LosModuleBanner } from '../components/LosDispatchUI'
 import { triggerCelebration } from '../components/MagicEffects'
 import { PalaceCabinetModal } from '../components/PalaceCabinetModal'
 import {
@@ -51,6 +52,7 @@ import {
   loadCustomOcs,
   resolveCompanion,
 } from '../constants/companions'
+import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
 import { EASE_SMOOTH, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   applySkinPackToItem,
@@ -66,6 +68,8 @@ import {
 import type {
   BrainFile,
   BrainNote,
+  LosFeedbackAction,
+  LosSignal,
   PalaceItem,
   PalaceItemType,
   PalaceLinkType,
@@ -103,6 +107,10 @@ interface PalacePageProps {
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
   isActive?: boolean
   onImmersiveSurfaceChange?: (surface: 'none' | 'dark' | 'light') => void
+  losSignal?: LosSignal | null
+  losCompanion?: CompanionBrief
+  onExecuteLosSignal?: (signal: LosSignal) => void
+  onFeedbackLosSignal?: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
 }
 
 const ITEM_META: Record<PalaceItemType, { label: string; icon: typeof BookOpen; hint: string }> = {
@@ -137,7 +145,15 @@ function buildFallbackRooms(activeTheme: PalaceRoomTheme, items: PalaceItem[]): 
   }))
 }
 
-export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange }: PalacePageProps) {
+export function PalacePage({
+  onToast,
+  isActive = true,
+  onImmersiveSurfaceChange,
+  losSignal = null,
+  losCompanion,
+  onExecuteLosSignal,
+  onFeedbackLosSignal,
+}: PalacePageProps) {
   const [room, setRoom] = useState<PalaceRoom | null>(null)
   const [rooms, setRooms] = useState<PalaceRoomSummary[]>([])
   const [items, setItems] = useState<PalaceItem[]>([])
@@ -174,6 +190,7 @@ export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange 
   const [notes, setNotes] = useState<BrainNote[]>([])
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
   const togglingLampIdsRef = useRef<Set<number>>(new Set())
+  const losActionRef = useRef<(signal: LosSignal) => void>(() => {})
 
   const syncRoomsMeta = useCallback(
     (nextTheme: PalaceRoomTheme, nextItems: PalaceItem[], serverRooms?: PalaceRoomSummary[]) => {
@@ -276,6 +293,16 @@ export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange 
     window.addEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
     return () => window.removeEventListener(COMPANION_CHANGED_EVENT, onCompanionChanged)
   }, [syncCompanionStandee])
+
+  useEffect(() => {
+    const onLosDispatch = (e: Event) => {
+      const detail = (e as CustomEvent<LosDispatchDetail>).detail
+      if (!detail || detail.targetModule !== 'palace') return
+      losActionRef.current(detail.signal)
+    }
+    window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+    return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+  }, [])
 
   const activeTheme = resolvePalaceTheme(room?.theme)
   const currentRoomName = (room?.name || '').trim() || activeTheme.label
@@ -679,6 +706,7 @@ export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange 
             : it
         )
       )
+      requestLosRefresh({ useAi: false, silent: true })
       return res
     } catch (err) {
       onToast(err instanceof Error ? err.message : '翻开书本失败', 'error')
@@ -747,6 +775,29 @@ export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange 
     [items, skinPack]
   )
   const placingLabel = pendingReward ? pendingReward.name : ITEM_META[newType].label
+
+  losActionRef.current = (signal: LosSignal) => {
+    const p = signal.action_payload || {}
+    const targetThemeRaw = typeof p.room_theme === 'string' ? p.room_theme.trim() : ''
+    const targetItemId = typeof p.item_id === 'number' ? p.item_id : null
+    if (targetThemeRaw && resolvePalaceTheme(targetThemeRaw).id !== activeTheme.id) {
+      void enterRoom(resolvePalaceTheme(targetThemeRaw).id, {
+        selectItemId: targetItemId,
+        focusZoom: 1.78,
+      })
+      return
+    }
+    if (targetItemId) {
+      const found = items.find((it) => it.id === targetItemId)
+      if (found) {
+        setSelectedId(found.id)
+        focusCameraOnItem(found, 1.78)
+        onToast(`已定位到「${found.name || ITEM_META[found.item_type].label}」，双击即可翻书复习`, 'success')
+        return
+      }
+    }
+    void handleStartTour()
+  }
 
   return (
     <div className="page-full">
@@ -893,6 +944,15 @@ export function PalacePage({ onToast, isActive = true, onImmersiveSurfaceChange 
           })}
         </div>
       </div>
+
+      {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && (
+        <LosModuleBanner
+          signal={losSignal}
+          companion={losCompanion}
+          onExecute={onExecuteLosSignal}
+          onFeedback={onFeedbackLosSignal}
+        />
+      )}
 
       <div
         style={{

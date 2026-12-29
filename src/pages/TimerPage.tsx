@@ -30,6 +30,7 @@ import type { DesktopSettings } from '../../electron/sidecar'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { FocusAudioDrawer, FocusSceneDrawer, type PlayMode } from '../components/FocusStudioDrawers'
+import { type CompanionBrief, LosDispatchCard } from '../components/LosDispatchUI'
 import { BorderBeam, NumberTicker, triggerCelebration } from '../components/MagicEffects'
 import { SubjectSelect } from '../components/SubjectSelect'
 import {
@@ -38,6 +39,7 @@ import {
   BUILTIN_SCENES,
   type AmbientParticlePreset,
 } from '../constants/focusScenes'
+import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
 import { SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import {
   buildSelectableSubjects,
@@ -49,7 +51,17 @@ import {
   UNCATEGORIZED_SUBJECT,
 } from '../constants/subjects'
 import { ambientAudio, musicAudio } from '../core/focusAudio'
-import type { LosProfile, TimerMode, TimerMonthStats, TimerSession, TimerStats } from '../types/api'
+import type {
+  LosAdoptionStats,
+  LosFeedbackAction,
+  LosGuardrailState,
+  LosProfile,
+  LosSignal,
+  TimerMode,
+  TimerMonthStats,
+  TimerSession,
+  TimerStats,
+} from '../types/api'
 import {
   formatClock,
   formatDurationHuman,
@@ -68,6 +80,15 @@ interface TimerPageProps {
   onAddSubject: (rawName: string) => string | null
   onRemoveSubject: (name: string) => void
   onResetSubjects: () => void
+  losSignals: LosSignal[]
+  losGuardrail: LosGuardrailState | null
+  losAdoption: LosAdoptionStats | null
+  losEvalBusy: boolean
+  losCompanion: CompanionBrief
+  onRefreshLosSignals: () => void
+  onExecuteLosSignal: (signal: LosSignal) => void
+  onFeedbackLosSignal: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
+  onOpenSettings: () => void
 }
 
 function currentMonthStr(): string {
@@ -92,6 +113,15 @@ export function TimerPage({
   onAddSubject,
   onRemoveSubject,
   onResetSubjects,
+  losSignals,
+  losGuardrail,
+  losAdoption,
+  losEvalBusy,
+  losCompanion,
+  onRefreshLosSignals,
+  onExecuteLosSignal,
+  onFeedbackLosSignal,
+  onOpenSettings,
 }: TimerPageProps) {
   const [active, setActive] = useState<TimerSession | null>(null)
   const [mode, setMode] = useState<TimerMode>('pomodoro')
@@ -440,6 +470,7 @@ export function TimerPage({
       }
       await refreshAll()
       api.rebuildLosProfile({ include_ai: false }).then(setLosProfile).catch(() => {})
+      requestLosRefresh({ useAi: false, silent: true })
     } catch (err) {
       onToast(err instanceof Error ? err.message : '结算失败', 'error')
     } finally {
@@ -541,12 +572,44 @@ export function TimerPage({
       }
       await refreshAll()
       api.rebuildLosProfile({ include_ai: false }).then(setLosProfile).catch(() => {})
+      requestLosRefresh({ useAi: false, silent: true })
     } catch (err) {
       onToast(err instanceof Error ? err.message : '放弃失败', 'error')
     } finally {
       setBusy(false)
     }
   }, [active, desktopSettings.focusAutoDnd, dndStatus.enabled, onToast, refreshAll])
+
+  // 响应 LOS 总智能体向专注圣殿下发的预设番茄钟指令
+  useEffect(() => {
+    const onLosDispatch = (e: Event) => {
+      const detail = (e as CustomEvent<LosDispatchDetail>).detail
+      if (!detail || detail.targetModule !== 'timer') return
+      if (active) {
+        onToast('当前已有专注进行中，本轮结束后再按建议调整时长即可', 'info')
+        return
+      }
+      const p = detail.signal.action_payload || {}
+      const targetMode = (p.mode === 'focus' || p.mode === 'countdown' ? p.mode : 'pomodoro') as TimerMode
+      const plannedMin = Number(p.planned_min)
+      const subj = typeof p.subject_tag === 'string' ? p.subject_tag.trim() : ''
+      setMode(targetMode)
+      if (Number.isFinite(plannedMin) && plannedMin >= 5 && plannedMin <= 120) {
+        setPomodoroMin(Math.round(plannedMin))
+      }
+      if (subj && selectableSubjects.includes(subj)) {
+        handleSelectSubject(subj)
+      }
+      onToast(
+        Number.isFinite(plannedMin) && plannedMin >= 5
+          ? `已为你预设 ${Math.round(plannedMin)} 分钟番茄钟，点击开始即可专注`
+          : '已为你准备好专注圣殿，随时点击开始',
+        'success'
+      )
+    }
+    window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+    return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
+  }, [active, handleSelectSubject, onToast, selectableSubjects])
 
   // 监听悬浮小窗 / 系统托盘指令
   useEffect(() => {
@@ -1350,6 +1413,18 @@ export function TimerPage({
               <div className="muted" style={{ marginTop: 4 }}>打卡 {monthStats?.month_checkin_days ?? 0} 天</div>
             </div>
           </div>
+
+          <LosDispatchCard
+            signals={losSignals}
+            guardrail={losGuardrail}
+            adoption={losAdoption}
+            busy={losEvalBusy}
+            companion={losCompanion}
+            onRefresh={onRefreshLosSignals}
+            onExecute={onExecuteLosSignal}
+            onFeedback={onFeedbackLosSignal}
+            onOpenSettings={onOpenSettings}
+          />
 
           <div className="card" style={{ padding: '18px 20px' }}>
             <div className="card-title">
