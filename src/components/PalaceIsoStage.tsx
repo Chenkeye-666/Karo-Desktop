@@ -387,6 +387,14 @@ export function PalaceIsoStage({
       if (currentDrag) {
         const dist = Math.hypot(e.clientX - currentDrag.startClientX, e.clientY - currentDrag.startClientY)
         if (dist > 5 || currentDrag.moved) {
+          if (!currentDrag.moved) {
+            // 仅在真正进入拖拽（位移 > 5px）后才由 <svg> 捕获指针，避免抢占家具自身的单击/双击事件
+            try {
+              svgRef.current?.setPointerCapture?.(currentDrag.pointerId)
+            } catch {
+              // ignore synthetic capture failures
+            }
+          }
           // 直接以光标所指位置映射地板格或墙面投影格：100% 所见即所得，前排后排全部可拖达
           const nextTile = resolveDragTile(pt.x, pt.y, gridW, gridH, wallH)
           const updated: DragState = { ...currentDrag, moved: true, targetTile: nextTile }
@@ -427,17 +435,18 @@ export function PalaceIsoStage({
       if (!currentDrag) return
       dragRef.current = null
       const { item, moved, pointerId } = currentDrag
+
+      if (!moved) {
+        onSelectItem(item)
+        return
+      }
+
       try {
         svgRef.current?.releasePointerCapture?.(pointerId)
       } catch {
         // ignore if already released
       }
       setDragState(null)
-
-      if (!moved) {
-        onSelectItem(item)
-        return
-      }
 
       // 防止 pointerUp 紧接着触发下方地板 tile 的合成 click 误摆新家具
       justDraggedRef.current = true
@@ -468,13 +477,8 @@ export function PalaceIsoStage({
       if (e.button !== 0 || movingMode) return
       e.stopPropagation()
 
-      // 统一由 <svg> 捕获指针：拖拽跨越任何家具、墙壁或画布边缘都不会丢失或被 onPointerLeave 误打断
-      try {
-        svgRef.current?.setPointerCapture?.(e.pointerId)
-      } catch {
-        // ignore synthetic capture failures
-      }
-      const nextDrag: DragState = {
+      // 先仅记录待拖拽起点，不立即 setPointerCapture / setDragState，确保双击开关落地灯与双击开柜 100% 触发
+      dragRef.current = {
         item,
         pointerId: e.pointerId,
         startClientX: e.clientX,
@@ -482,8 +486,6 @@ export function PalaceIsoStage({
         moved: false,
         targetTile: { gx: item.grid_x, gy: item.grid_y },
       }
-      dragRef.current = nextDrag
-      setDragState(nextDrag)
     },
     [movingMode]
   )
@@ -957,6 +959,12 @@ export function PalaceIsoStage({
           setDragState(null)
         }}
         onPointerLeave={() => {
+          if (dragRef.current && !dragRef.current.moved) {
+            dragRef.current = null
+          }
+          if (panRef.current && !panRef.current.moved) {
+            panRef.current = null
+          }
           if (!dragRef.current && !panRef.current) setHoverTile(null)
         }}
         onClick={(e) => {

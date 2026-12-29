@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRightLeft,
   Award,
@@ -148,6 +148,7 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   const [files, setFiles] = useState<BrainFile[]>([])
   const [notes, setNotes] = useState<BrainNote[]>([])
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
+  const togglingLampIdsRef = useRef<Set<number>>(new Set())
 
   const syncRoomsMeta = useCallback(
     (nextTheme: PalaceRoomTheme, nextItems: PalaceItem[], serverRooms?: PalaceRoomSummary[]) => {
@@ -470,13 +471,21 @@ export function PalacePage({ onToast, onImmersiveSurfaceChange }: PalacePageProp
   }
 
   async function handleToggleLamp(item: PalaceItem) {
-    const nextSkin = item.skin_id === 'off' ? 'lit' : 'off'
+    if (togglingLampIdsRef.current.has(item.id)) return
+    const latest = items.find((it) => it.id === item.id) || item
+    const prevSkin = latest.skin_id || ''
+    const nextSkin = prevSkin === 'off' ? 'lit' : 'off'
+    togglingLampIdsRef.current.add(item.id)
+    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: nextSkin } : it)))
     try {
       const updated = await api.updatePalaceItem(item.id, { skin_id: nextSkin })
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
       onToast(nextSkin === 'lit' ? '落地灯已点亮，暖光照亮了地板' : '落地灯已轻按熄灭', 'info')
     } catch (err) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, skin_id: prevSkin } : it)))
       onToast(err instanceof Error ? err.message : '切换灯光失败', 'error')
+    } finally {
+      togglingLampIdsRef.current.delete(item.id)
     }
   }
 

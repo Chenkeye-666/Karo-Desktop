@@ -145,6 +145,8 @@ export function PalaceFurnitureSprite({
       case 'lamp': {
         return (
           <g>
+            {/* 隐形热区：确保细长灯杆周围的单击与双击都能稳稳命中 */}
+            <rect x="-20" y="-82" width="40" height="92" fill="transparent" />
             {/* 开灯时：柔和暖黄光晕洒满周围木地板 + 灯罩柔光 */}
             {isLitLamp && (
               <>
@@ -166,7 +168,7 @@ export function PalaceFurnitureSprite({
                 />
               </>
             )}
-            <ellipse cx="0" cy="5.5" rx="15" ry="7.5" fill="rgba(0,0,0,0.36)" />
+            <ellipse cx="0" cy="5.5" rx="15" ry="7.5" fill="rgba(0,0,0,0.36)" pointerEvents="none" />
             <image
               href={lampImg}
               x="-16"
@@ -177,7 +179,7 @@ export function PalaceFurnitureSprite({
               style={
                 isLitLamp
                   ? { filter: 'brightness(1.06) drop-shadow(0 0 6px rgba(255, 224, 150, 0.35))' }
-                  : { filter: 'brightness(0.72) saturate(0.82)' }
+                  : { filter: 'brightness(0.66) saturate(0.74)' }
               }
             />
           </g>
@@ -337,6 +339,7 @@ export function PalaceFurnitureSprite({
           fill={isTourFocus ? 'rgba(94, 194, 183, 0.24)' : 'rgba(230, 184, 115, 0.24)'}
           stroke={isTourFocus ? '#5ec2b7' : '#f2c879'}
           strokeWidth="2"
+          pointerEvents="none"
         />
       )}
 
