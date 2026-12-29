@@ -4,7 +4,9 @@ import {
   buildDailyDiaryDraft,
   buildFlashcardDraftFromSelection,
   buildKnowledgeStarMap,
+  estimateStarPillWidth,
   evaluateFeynmanRecall,
+  formatStarLabel,
 } from '../utils/brainHelpers'
 
 describe('brainHelpers: Feynman recall, StarMap, selection-to-card, and diary draft', () => {
@@ -86,5 +88,47 @@ describe('brainHelpers: Feynman recall, StarMap, selection-to-card, and diary dr
     })
     expect(draft).toContain('60 分钟')
     expect(draft).toContain('柳木诗梦')
+  })
+
+  it('assigns sun-core to center and unique orbit planets within safe viewport bounds', () => {
+    const subjects = ['高数', '线性代数', '数据结构', '操作系统', '计算机网络', '英语阅读', '政治哲学', '概率论', '编译原理', '数据库']
+    const notes = subjects.map((subj, i) => ({
+      id: i + 1,
+      title: `${subj}笔记`,
+      content_md: '...',
+      tags: [subj],
+      version: 1,
+      created_at: '',
+      updated_at: '',
+    }))
+    // Make '高数' the heaviest bucket so it is guaranteed center
+    notes.push({ id: 99, title: '高数真题', content_md: '...', tags: ['高数'], version: 1, created_at: '', updated_at: '' })
+
+    const map = buildKnowledgeStarMap(notes, [], [], [], Date.parse('2026-12-29T12:00:00Z'), subjects)
+    expect(map.nodes).toHaveLength(10)
+    expect(map.nodes[0].id).toBe('高数')
+    expect(map.nodes[0].isCenter).toBe(true)
+    expect(map.nodes[0].planetId).toBe('sun-core')
+
+    // First 6 orbiting planets must all be distinct
+    const firstSixOrbit = map.nodes.slice(1, 7).map((n) => n.planetId)
+    expect(new Set(firstSixOrbit).size).toBe(6)
+    expect(firstSixOrbit).not.toContain('sun-core')
+
+    // Every node stays safely inside 800x440 bounds so stickers & pills never clip
+    for (const node of map.nodes) {
+      expect(node.x).toBeGreaterThanOrEqual(72)
+      expect(node.x).toBeLessThanOrEqual(728)
+      expect(node.y).toBeGreaterThanOrEqual(58)
+      expect(node.y).toBeLessThanOrEqual(352)
+    }
+  })
+
+  it('truncates overly long custom subject labels and computes safe pill widths', () => {
+    expect(formatStarLabel('计算机组成原理进阶复习')).toBe('计算机组成原理进…')
+    expect(formatStarLabel('数学')).toBe('数学')
+    expect(estimateStarPillWidth('数学', false)).toBeGreaterThanOrEqual(64)
+    expect(estimateStarPillWidth('数学', true)).toBeGreaterThanOrEqual(96)
+    expect(estimateStarPillWidth('计算机组成原理', false)).toBeGreaterThan(estimateStarPillWidth('数学', false))
   })
 })

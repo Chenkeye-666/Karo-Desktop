@@ -34,6 +34,7 @@ import {
   sanitizeSubjectName,
   UNCATEGORIZED_SUBJECT,
 } from '../constants/subjects'
+import { GALAXY_BG_URL, resolveStarMapPlanet } from '../constants/starmapAssets'
 import type {
   BrainCitation,
   BrainDiary,
@@ -48,7 +49,9 @@ import type {
 import {
   buildFlashcardDraftFromSelection,
   buildKnowledgeStarMap,
+  estimateStarPillWidth,
   evaluateFeynmanRecall,
+  formatStarLabel,
   type StarMapNode,
 } from '../utils/brainHelpers'
 
@@ -209,6 +212,7 @@ export function BrainPage({
   // StarMap wrongs linkage
   const [wrongs, setWrongs] = useState<WrongQuestion[]>([])
   const [selectedStarId, setSelectedStarId] = useState<string | null>(null)
+  const [hoveredStarId, setHoveredStarId] = useState<string | null>(null)
 
   // Diaries state
   const [diaries, setDiaries] = useState<BrainDiary[]>([])
@@ -1559,127 +1563,293 @@ export function BrainPage({
         </div>
       )}
 
-      {/* TAB 5: 星页知识星图（笔记 × 资料 × 闪卡 × 错题全景联动） */}
-      {tab === 'starmap' && (
+      {/* TAB 5: 星页知识星图（手绘银河 × 星体贴纸 × 跨模块全景联动） */}
+      {tab === 'starmap' && (() => {
+        const activeFocusId = hoveredStarId || selectedStar?.id || null
+        const selectedPlanet = selectedStar ? resolveStarMapPlanet(selectedStar.planetId) : null
+        return (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col" style={{ minHeight: 0, padding: 14, gap: 10 }}>
             <div className="between">
               <div>
                 <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 16 }}>星页 · 知识星图</strong>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  星点大小=沉淀体量 · 琥珀脉动环=有待复习闪卡或错题 · 点击任意星点查看详情
+                  鎏金星盘=核心主科 · 星体大小=沉淀体量 · 琥珀呼吸环=有待复习闪卡或错题 · 点击星体查看详情
                 </div>
               </div>
               <span className="badge badge-gold">{starMap.nodes.length} 个知识星域</span>
             </div>
 
             {starMap.nodes.length === 0 ? (
-              <div className="empty-state" style={{ flex: 1 }}>
-                <Sparkles size={28} color="var(--accent)" />
-                <div>星图等待点亮</div>
-                <div className="muted">写第一篇笔记、上传一份资料或收入一道错题，你的专属知识星图就会亮起</div>
+              <div className="starmap-canvas starmap-empty-canvas">
+                <img src={GALAXY_BG_URL} alt="" className="starmap-empty-bg" />
+                <div className="starmap-empty-overlay">
+                  <img
+                    src={resolveStarMapPlanet('sun-core').image}
+                    alt="鎏金星盘"
+                    style={{ width: 92, height: 92, objectFit: 'contain', filter: 'drop-shadow(0 0 18px rgba(245,203,117,0.4))' }}
+                  />
+                  <div style={{ fontFamily: 'var(--font-serif)', fontSize: 17, fontWeight: 600, color: '#faf3e4' }}>
+                    星图等待点亮
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'rgba(243, 237, 226, 0.78)', maxWidth: 340, textAlign: 'center', lineHeight: 1.6 }}>
+                    写第一篇笔记、上传一份资料或收入一道错题，你的专属知识星系就会缓缓亮起
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="starmap-canvas">
                 <svg viewBox="0 0 800 440" style={{ width: '100%', height: '100%', display: 'block' }}>
                   <defs>
-                    <radialGradient id="starmap-bg" cx="50%" cy="50%" r="65%">
-                      <stop offset="0%" stopColor="#1b2438" />
-                      <stop offset="100%" stopColor="#0c101b" />
+                    <clipPath id="starmap-frame-clip">
+                      <rect width="800" height="440" rx="14" />
+                    </clipPath>
+                    <radialGradient id="starmap-vignette" cx="50%" cy="50%" r="68%">
+                      <stop offset="0%" stopColor="#090e1d" stopOpacity="0.04" />
+                      <stop offset="72%" stopColor="#080c19" stopOpacity="0.18" />
+                      <stop offset="100%" stopColor="#050812" stopOpacity="0.56" />
                     </radialGradient>
-                    <filter id="star-glow">
-                      <feGaussianBlur stdDeviation="4" result="blur" />
+                    <radialGradient id="starmap-core-aura" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stopColor="#f5cb75" stopOpacity="0.24" />
+                      <stop offset="55%" stopColor="#f5cb75" stopOpacity="0.06" />
+                      <stop offset="100%" stopColor="#f5cb75" stopOpacity="0" />
+                    </radialGradient>
+                    <filter id="starmap-line-glow" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur stdDeviation="2.2" result="blur" />
                       <feMerge>
                         <feMergeNode in="blur" />
                         <feMergeNode in="SourceGraphic" />
                       </feMerge>
                     </filter>
                   </defs>
-                  <rect width="800" height="440" rx="14" fill="url(#starmap-bg)" />
 
-                  {/* 背景微弱星轨 */}
-                  <ellipse cx="400" cy="220" rx="235" ry="142" fill="none" stroke="rgba(230,184,115,0.1)" strokeDasharray="4 6" />
-                  <ellipse cx="400" cy="220" rx="325" ry="178" fill="none" stroke="rgba(148,184,230,0.08)" strokeDasharray="3 8" />
+                  <g clipPath="url(#starmap-frame-clip)">
+                    {/* 手绘水彩银河星云底图 */}
+                    <image
+                      href={GALAXY_BG_URL}
+                      x="0"
+                      y="0"
+                      width="800"
+                      height="440"
+                      preserveAspectRatio="xMidYMid slice"
+                    />
+                    {/* 柔和暗角晕影，增强星体与铭牌对比度 */}
+                    <rect width="800" height="440" fill="url(#starmap-vignette)" />
 
-                  {/* 关联星轨连线 */}
-                  {starMap.edges.map((e, i) => {
-                    const a = starMap.nodes.find((n) => n.id === e.from)
-                    const b = starMap.nodes.find((n) => n.id === e.to)
-                    if (!a || !b) return null
-                    return (
-                      <line
-                        key={`${e.from}-${e.to}-${i}`}
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke="rgba(230, 184, 115, 0.24)"
-                        strokeWidth={1 + e.strength * 0.4}
+                    {/* 中心星盘微光基底 */}
+                    <circle cx="400" cy="220" r="96" fill="url(#starmap-core-aura)" />
+
+                    {/* 典雅鎏金星轨与方位刻度 */}
+                    <ellipse
+                      cx="400"
+                      cy="220"
+                      rx="232"
+                      ry="132"
+                      fill="none"
+                      stroke="rgba(245, 209, 140, 0.22)"
+                      strokeWidth="1"
+                      strokeDasharray="4 7"
+                    />
+                    {starMap.nodes.length > 8 && (
+                      <ellipse
+                        cx="400"
+                        cy="220"
+                        rx="330"
+                        ry="152"
+                        fill="none"
+                        stroke="rgba(166, 198, 240, 0.16)"
+                        strokeWidth="1"
+                        strokeDasharray="3 8"
                       />
-                    )
-                  })}
+                    )}
+                    {/* 四个罗盘星点装饰 */}
+                    {[
+                      [400, 88],
+                      [400, 352],
+                      [168, 220],
+                      [632, 220],
+                    ].map(([tx, ty], i) => (
+                      <path
+                        key={i}
+                        d={`M ${tx} ${ty - 3.5} L ${tx + 2.2} ${ty} L ${tx} ${ty + 3.5} L ${tx - 2.2} ${ty} Z`}
+                        fill="rgba(248, 223, 168, 0.38)"
+                      />
+                    ))}
 
-                  {/* 星点节点 */}
-                  {starMap.nodes.map((node) => {
-                    const isSelected = selectedStar?.id === node.id
-                    const color = node.needsAttention
-                      ? '#e8a85c'
-                      : node.mastery >= 0.75
-                        ? '#5ec2b7'
-                        : '#84a5f0'
-                    return (
-                      <g
-                        key={node.id}
-                        transform={`translate(${node.x}, ${node.y})`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setSelectedStarId(node.id)}
-                      >
-                        {node.needsAttention && (
-                          <circle
-                            r={node.radius + 8}
-                            fill="none"
-                            stroke="rgba(232, 168, 92, 0.45)"
-                            strokeWidth="1.5"
-                            className="starmap-pulse"
-                          />
-                        )}
-                        {isSelected && (
-                          <circle
-                            r={node.radius + 5}
-                            fill="none"
-                            stroke="#fff3da"
-                            strokeWidth="2"
-                          />
-                        )}
-                        <circle
-                          r={node.radius}
-                          fill={color}
-                          fillOpacity={0.22}
-                          stroke={color}
-                          strokeWidth={2}
-                          filter="url(#star-glow)"
+                    {/* 关联星轨连线 */}
+                    {starMap.edges.map((e, i) => {
+                      const a = starMap.nodes.find((n) => n.id === e.from)
+                      const b = starMap.nodes.find((n) => n.id === e.to)
+                      if (!a || !b) return null
+                      const isLit = activeFocusId !== null && (e.from === activeFocusId || e.to === activeFocusId)
+                      return (
+                        <line
+                          key={`${e.from}-${e.to}-${i}`}
+                          x1={a.x}
+                          y1={a.y}
+                          x2={b.x}
+                          y2={b.y}
+                          stroke={isLit ? 'rgba(255, 227, 165, 0.72)' : 'rgba(238, 206, 148, 0.24)'}
+                          strokeWidth={isLit ? 1.5 + e.strength * 0.45 : 0.9 + e.strength * 0.35}
+                          strokeDasharray={isLit ? undefined : '2 4'}
+                          filter={isLit ? 'url(#starmap-line-glow)' : undefined}
+                          className="starmap-edge"
                         />
-                        <circle r={4} fill={color} />
-                        <text
-                          y={node.radius + 17}
-                          textAnchor="middle"
-                          fill="#f3ede2"
-                          fontSize="13"
-                          fontWeight={isSelected ? '700' : '500'}
+                      )
+                    })}
+
+                    {/* 手绘星体贴纸节点（无 CSS transform 动画，保持高分贴图锐利不发糊） */}
+                    {starMap.nodes.map((node) => {
+                      const planet = resolveStarMapPlanet(node.planetId)
+                      const isSelected = selectedStar?.id === node.id
+                      const isHovered = hoveredStarId === node.id
+                      const spriteSize = node.isCenter
+                        ? Math.round(98 + (node.radius - 16) * 1.1)
+                        : Math.round(68 + (node.radius - 16) * 1.1)
+                      const half = spriteSize / 2
+                      const ringR = Math.round(spriteSize * planet.ringScale)
+                      const circum = 2 * Math.PI * ringR
+                      const masteryArc = Math.max(0.08, Math.min(1, node.mastery)) * circum
+                      const pillW = estimateStarPillWidth(node.label, node.needsAttention)
+                      const pillH = 31
+                      const labelTop = Math.round(spriteSize * planet.labelOffsetRatio) + 4
+                      const shownLabel = formatStarLabel(node.label)
+                      const pct = Math.round(node.mastery * 100)
+                      const reticleR = ringR + 6
+
+                      return (
+                        <g
+                          key={node.id}
+                          transform={`translate(${node.x}, ${node.y})`}
+                          className="starmap-node"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${node.label}星域，掌握度 ${pct}%`}
+                          onClick={() => setSelectedStarId(node.id)}
+                          onMouseEnter={() => setHoveredStarId(node.id)}
+                          onMouseLeave={() => setHoveredStarId((prev) => (prev === node.id ? null : prev))}
+                          onKeyDown={(ev) => {
+                            if (ev.key === 'Enter' || ev.key === ' ') {
+                              ev.preventDefault()
+                              setSelectedStarId(node.id)
+                            }
+                          }}
                         >
-                          {node.label}
-                        </text>
-                        <text
-                          y={node.radius + 31}
-                          textAnchor="middle"
-                          fill="rgba(243,237,226,0.58)"
-                          fontSize="10.5"
-                        >
-                          掌握 {Math.round(node.mastery * 100)}%
-                        </text>
-                      </g>
-                    )
-                  })}
+                          {/* 贴纸背后的柔和氛围背光（仅 opacity 过渡，不触发模糊光栅化） */}
+                          <circle
+                            r={ringR + 9}
+                            fill={node.needsAttention ? '#f1b35c' : planet.accent}
+                            fillOpacity={isSelected ? 0.24 : isHovered ? 0.19 : 0.1}
+                            className="starmap-aura"
+                          />
+
+                          {/* 待复习琥珀呼吸环（纯 opacity 动画） */}
+                          {node.needsAttention && (
+                            <circle
+                              r={ringR + 5}
+                              fill="none"
+                              stroke="rgba(245, 186, 98, 0.78)"
+                              strokeWidth="1.6"
+                              strokeDasharray="5 4"
+                              className="starmap-pulse"
+                            />
+                          )}
+
+                          {/* 掌握度细轨道弧（置于星体贴纸后层，不切割手绘星环） */}
+                          <circle
+                            r={ringR}
+                            fill="none"
+                            stroke="rgba(255, 246, 228, 0.14)"
+                            strokeWidth="1.4"
+                          />
+                          <circle
+                            r={ringR}
+                            fill="none"
+                            stroke={node.mastery >= 0.8 ? '#63ccb9' : planet.accent}
+                            strokeOpacity={isSelected || isHovered ? 0.92 : 0.54}
+                            strokeWidth={isSelected ? '2.2' : '1.7'}
+                            strokeLinecap="round"
+                            strokeDasharray={`${masteryArc.toFixed(1)} ${circum.toFixed(1)}`}
+                            transform="rotate(-90)"
+                            className="starmap-aura"
+                          />
+
+                          {/* 选中态星盘罗盘准星（四向鎏金菱标） */}
+                          {isSelected && (
+                            <g>
+                              <circle
+                                r={reticleR}
+                                fill="none"
+                                stroke="rgba(255, 241, 206, 0.72)"
+                                strokeWidth="1.2"
+                                strokeDasharray="2 5"
+                              />
+                              {[
+                                [0, -reticleR],
+                                [0, reticleR],
+                                [-reticleR, 0],
+                                [reticleR, 0],
+                              ].map(([dx, dy], idx) => (
+                                <path
+                                  key={idx}
+                                  d={`M ${dx} ${dy - 3.6} L ${dx + 2.6} ${dy} L ${dx} ${dy + 3.6} L ${dx - 2.6} ${dy} Z`}
+                                  fill="#fff2cf"
+                                />
+                              ))}
+                            </g>
+                          )}
+
+                          {/* 手绘透明底星体贴纸本体 */}
+                          <image
+                            href={planet.image}
+                            x={-half}
+                            y={-half}
+                            width={spriteSize}
+                            height={spriteSize}
+                            preserveAspectRatio="xMidYMid meet"
+                          />
+
+                          {/* 星体下方深蓝微透铭牌胶囊 */}
+                          <g transform={`translate(0, ${labelTop})`}>
+                            <rect
+                              x={-pillW / 2}
+                              y={0}
+                              width={pillW}
+                              height={pillH}
+                              rx={9}
+                              fill={isSelected ? 'rgba(13, 21, 42, 0.88)' : 'rgba(9, 14, 28, 0.74)'}
+                              stroke={
+                                isSelected
+                                  ? 'rgba(255, 236, 189, 0.82)'
+                                  : isHovered
+                                    ? 'rgba(245, 214, 152, 0.55)'
+                                    : 'rgba(232, 210, 168, 0.24)'
+                              }
+                              strokeWidth={isSelected ? '1.2' : '0.9'}
+                            />
+                            <text
+                              y={13.5}
+                              textAnchor="middle"
+                              fill="#faf3e6"
+                              fontSize="11.5"
+                              fontWeight={isSelected ? '700' : '600'}
+                            >
+                              {shownLabel}
+                            </text>
+                            <text
+                              y={25.5}
+                              textAnchor="middle"
+                              fill={node.needsAttention ? '#f5c273' : 'rgba(229, 236, 250, 0.74)'}
+                              fontSize="9.5"
+                              fontWeight={node.needsAttention ? '600' : '500'}
+                            >
+                              {node.needsAttention ? `掌握 ${pct}% · 待复习` : `掌握 ${pct}%`}
+                            </text>
+                          </g>
+                        </g>
+                      )
+                    })}
+                  </g>
                 </svg>
               </div>
             )}
@@ -1687,7 +1857,23 @@ export function BrainPage({
 
           <div className="card col" style={{ minHeight: 0, overflowY: 'auto' }}>
             <div className="card-title">
-              <span>{selectedStar ? `星域 · ${selectedStar.label}` : '星域详情'}</span>
+              <span className="row" style={{ gap: 8, alignItems: 'center' }}>
+                {selectedPlanet && (
+                  <img
+                    src={selectedPlanet.image}
+                    alt={selectedPlanet.name}
+                    className="starmap-detail-emblem"
+                  />
+                )}
+                <span className="col" style={{ gap: 1 }}>
+                  <span>{selectedStar ? `星域 · ${selectedStar.label}` : '星域详情'}</span>
+                  {selectedPlanet && selectedStar && (
+                    <span className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
+                      {selectedPlanet.name} · {selectedStar.isCenter ? '核心主星' : selectedPlanet.subtitle}
+                    </span>
+                  )}
+                </span>
+              </span>
               {selectedStar && (
                 <span className={`badge ${selectedStar.needsAttention ? 'badge-warning' : 'badge-success'}`}>
                   掌握度 {Math.round(selectedStar.mastery * 100)}%
@@ -1772,7 +1958,8 @@ export function BrainPage({
             )}
           </div>
         </div>
-      )}
+        )
+      })()}
 
       {/* TAB 6: 学习日记（一键汇总今日战果 + 学伴批注） */}
       {tab === 'diaries' && (

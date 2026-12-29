@@ -103,9 +103,29 @@ export function evaluateFeynmanRecall(attempt: string, referenceBack: string): F
   }
 }
 
+export type StarMapPlanetId =
+  | 'sun-core'
+  | 'planet-saturn'
+  | 'planet-emerald'
+  | 'planet-amethyst'
+  | 'planet-ice'
+  | 'planet-coral'
+  | 'planet-sakura'
+
+export const ORBIT_PLANET_IDS: readonly Exclude<StarMapPlanetId, 'sun-core'>[] = [
+  'planet-saturn',
+  'planet-emerald',
+  'planet-amethyst',
+  'planet-ice',
+  'planet-coral',
+  'planet-sakura',
+]
+
 export interface StarMapNode {
   id: string
   label: string
+  planetId: StarMapPlanetId
+  isCenter: boolean
   x: number
   y: number
   radius: number
@@ -122,6 +142,32 @@ export interface StarMapNode {
   fileIds: number[]
   cardIds: number[]
   wrongIds: number[]
+}
+
+function hashSubjectLabel(label: string): number {
+  let h = 2166136261
+  for (let i = 0; i < label.length; i++) {
+    h ^= label.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+export function formatStarLabel(label: string, maxChars = 9): string {
+  const clean = (label || '').trim() || '未分类'
+  if (clean.length <= maxChars) return clean
+  return `${clean.slice(0, maxChars - 1)}…`
+}
+
+export function estimateStarPillWidth(label: string, needsAttention: boolean): number {
+  const shown = formatStarLabel(label)
+  let textW = 0
+  for (let i = 0; i < shown.length; i++) {
+    const code = shown.charCodeAt(i)
+    textW += code > 0xff ? 12.2 : 7.2
+  }
+  const sublineMin = needsAttention ? 96 : 64
+  return Math.round(Math.max(sublineMin, textW + 22))
 }
 
 export interface StarMapEdge {
@@ -227,26 +273,58 @@ export function buildKnowledgeStarMap(
 
   const cx = 400
   const cy = 220
+  const usedOrbitPlanets = new Set<StarMapPlanetId>()
+  let lastOrbitPlanet: StarMapPlanetId | null = null
+
   const nodes: StarMapNode[] = buckets.map((b, idx) => {
     const total = b.noteIds.length + b.fileIds.length + b.cardIds.length + b.wrongIds.length
+    const isCenter = idx === 0
     let x = cx
     let y = cy
-    if (buckets.length > 1) {
-      if (idx === 0) {
-        x = cx
-        y = cy
+    let planetId: StarMapPlanetId = 'sun-core'
+
+    if (!isCenter) {
+      const ringIdx = idx - 1
+      const ringTotal = Math.min(7, buckets.length - 1)
+      const ring = ringIdx < 7 ? 1 : 2
+      const slot = ring === 1 ? ringIdx : ringIdx - 7
+      const countInRing = ring === 1 ? ringTotal : Math.max(1, buckets.length - 8)
+
+      let angle: number
+      if (ring === 1 && countInRing === 1) {
+        // 仅 1 颗环绕星时沿银河对角落位
+        angle = -0.42
+      } else if (ring === 1 && countInRing === 2) {
+        // 2 颗环绕星时左右斜翼对称铺开，比上下垂直更贴合 16:9 画幅
+        angle = slot === 0 ? -0.34 : Math.PI - 0.34
       } else {
-        const ringIdx = idx - 1
-        const ringTotal = Math.min(7, buckets.length - 1)
-        const ring = ringIdx < 7 ? 1 : 2
-        const slot = ring === 1 ? ringIdx : ringIdx - 7
-        const countInRing = ring === 1 ? ringTotal : Math.max(1, buckets.length - 8)
-        const angle = (slot / countInRing) * Math.PI * 2 - Math.PI / 2 + (ring === 2 ? 0.35 : 0)
-        const rx = ring === 1 ? 235 : 325
-        const ry = ring === 1 ? 142 : 178
-        x = Math.round(cx + Math.cos(angle) * rx)
-        y = Math.round(cy + Math.sin(angle) * ry)
+        angle = (slot / countInRing) * Math.PI * 2 - Math.PI / 2 + (ring === 2 ? 0.38 : 0)
       }
+
+      const rx = ring === 1 ? 232 : 330
+      const ry = ring === 1 ? 132 : 152
+      x = Math.max(72, Math.min(728, Math.round(cx + Math.cos(angle) * rx)))
+      y = Math.max(58, Math.min(352, Math.round(cy + Math.sin(angle) * ry)))
+
+      // 按学科名称做稳定映射，并保证前 6 颗轨道行星互不重复
+      const pref = hashSubjectLabel(b.label) % ORBIT_PLANET_IDS.length
+      if (usedOrbitPlanets.size < ORBIT_PLANET_IDS.length) {
+        for (let step = 0; step < ORBIT_PLANET_IDS.length; step++) {
+          const candidate = ORBIT_PLANET_IDS[(pref + step) % ORBIT_PLANET_IDS.length]
+          if (!usedOrbitPlanets.has(candidate)) {
+            planetId = candidate
+            usedOrbitPlanets.add(candidate)
+            break
+          }
+        }
+      } else {
+        let candidate = ORBIT_PLANET_IDS[pref]
+        if (candidate === lastOrbitPlanet) {
+          candidate = ORBIT_PLANET_IDS[(pref + 1) % ORBIT_PLANET_IDS.length]
+        }
+        planetId = candidate
+      }
+      lastOrbitPlanet = planetId
     }
 
     const assessable = b.cardIds.length + b.wrongIds.length
@@ -258,6 +336,8 @@ export function buildKnowledgeStarMap(
     return {
       id: b.label,
       label: b.label,
+      planetId,
+      isCenter,
       x,
       y,
       radius,

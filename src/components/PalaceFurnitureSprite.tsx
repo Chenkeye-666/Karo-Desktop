@@ -86,11 +86,11 @@ export function PalaceFurnitureSprite({
           <circle cx="0" cy="-36" r="34" fill="url(#lamp-warm-glow)" opacity="0.48" pointerEvents="none" />
           <image
             href={isCuphead ? cupheadRewardOrreryImg : rewardOrreryImg}
-            x="-23"
-            y="-60"
-            width="46"
+            x="-27"
+            y="-61"
+            width="54"
             height="70"
-            preserveAspectRatio="xMidYMid meet"
+            preserveAspectRatio="xMidYMax meet"
           />
         </g>
       )
