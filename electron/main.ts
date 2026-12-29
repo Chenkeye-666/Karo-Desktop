@@ -15,7 +15,6 @@ import {
 } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { DndManager } from './dndManager'
 import { registerMediaIpc, registerMediaProtocol } from './media'
 import type { SyncedTimerState, TimerCommandPayload } from './preload'
@@ -69,6 +68,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const PROJECT_ROOT = path.resolve(__dirname, '..')
+// 打包态下静态图标/内置音视频与独立后端随 extraResources 落在 process.resourcesPath；开发态直接读仓库根目录
+const RESOURCES_ROOT = app.isPackaged ? process.resourcesPath : PROJECT_ROOT
 // 启动早期（requestSingleInstanceLock / whenReady 之前）解析自定义数据存储目录，使数据库、素材与缓存全部落入用户指定盘符
 const DEFAULT_USER_DATA_DIR = app.getPath('userData')
 const RESOLVED_USER_DATA_DIR = resolveStartupUserDataDir(DEFAULT_USER_DATA_DIR)
@@ -225,29 +226,29 @@ function saveSettings(partial: Partial<DesktopSettings>): DesktopSettings {
   return merged
 }
 
-function getAppUrl(hash = ''): string {
+async function loadAppRoute(win: BrowserWindow, hash = ''): Promise<void> {
   const devUrl = process.env.VITE_DEV_SERVER_URL
   if (devUrl) {
-    return hash ? `${devUrl}/#${hash}` : devUrl
+    await win.loadURL(hash ? `${devUrl}/#${hash}` : devUrl)
+    return
   }
   const indexHtml = path.join(PROJECT_ROOT, 'dist', 'index.html')
-  const fileUrl = pathToFileURL(indexHtml).toString()
-  return hash ? `${fileUrl}#${hash}` : fileUrl
+  await win.loadFile(indexHtml, hash ? { hash } : undefined)
 }
 
 function getAppIconPath(): string {
-  const icoPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.ico')
-  const pngPath = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.png')
+  const icoPath = path.join(RESOURCES_ROOT, 'resources', 'icons', 'xingye-icon.ico')
+  const pngPath = path.join(RESOURCES_ROOT, 'resources', 'icons', 'xingye-icon.png')
   if (process.platform === 'win32' && fs.existsSync(icoPath)) return icoPath
   return pngPath
 }
 
 function buildTrayIcon(): Electron.NativeImage {
-  const trayPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-tray.png')
+  const trayPng = path.join(RESOURCES_ROOT, 'resources', 'icons', 'xingye-tray.png')
   if (fs.existsSync(trayPng)) {
     return nativeImage.createFromPath(trayPng).resize({ width: 16, height: 16, quality: 'best' })
   }
-  const fallbackPng = path.join(PROJECT_ROOT, 'resources', 'icons', 'xingye-icon.png')
+  const fallbackPng = path.join(RESOURCES_ROOT, 'resources', 'icons', 'xingye-icon.png')
   if (fs.existsSync(fallbackPng)) {
     return nativeImage.createFromPath(fallbackPng).resize({ width: 16, height: 16, quality: 'best' })
   }
@@ -326,7 +327,7 @@ function createFloatingWindow(): BrowserWindow {
   })
 
   win.setAlwaysOnTop(true, 'floating')
-  void win.loadURL(getAppUrl('/floating-timer'))
+  void loadAppRoute(win, '/floating-timer')
   win.webContents.once('did-finish-load', () => {
     win.webContents.send('karo:timer-state-sync', lastTimerState)
   })
@@ -480,7 +481,7 @@ async function startScreenSnip(hideMainFirst = false): Promise<boolean> {
       snipWindow = null
       snipSourceImage = null
     })
-    await snipWindow.loadURL(getAppUrl('/snip-overlay'))
+    await loadAppRoute(snipWindow, '/snip-overlay')
     snipWindow.focus()
     return true
   } catch {
@@ -839,7 +840,7 @@ function registerIpc() {
     }
   )
 
-  registerMediaIpc(PROJECT_ROOT, app.getPath('userData'))
+  registerMediaIpc(RESOURCES_ROOT, app.getPath('userData'))
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -855,7 +856,7 @@ if (!gotLock) {
       app.setAppUserModelId('com.xingye.study')
     }
     const userDataDir = app.getPath('userData')
-    registerMediaProtocol(PROJECT_ROOT, userDataDir)
+    registerMediaProtocol(RESOURCES_ROOT, userDataDir)
     registerIpc()
 
     dndManager = new DndManager({
@@ -880,7 +881,10 @@ if (!gotLock) {
     })
     void dndManager.recoverStaleSessions().catch(() => {})
 
-    sidecar = new FlaskSidecar(PROJECT_ROOT, userDataDir)
+    sidecar = new FlaskSidecar(PROJECT_ROOT, userDataDir, {
+      isPackaged: app.isPackaged,
+      resourcesRoot: RESOURCES_ROOT,
+    })
     await sidecar.start(loadSettings())
     await createWindow()
     createTray()

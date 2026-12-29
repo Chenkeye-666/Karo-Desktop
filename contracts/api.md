@@ -5,12 +5,12 @@
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口在未切换实现前按契约返回 501。
-- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 71 个业务契约端点）。
-- **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}` 等）；原生 `PATCH` 照常可用。
-- **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions` 共用 `app/common/streaming.py`）：
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 80 个业务契约端点）。
+- **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}`、`/palace/room`、`/brain/notes/{id}`）；原生 `PATCH` 照常可用。
+- **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions`、`POST /brain/chat` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
   - 成功响应头：`Content-Type: application/x-ndjson; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`；
-  - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
+  - UTF-8 每行一条完整 JSON（`\n` 结尾）：增量发 `{"type":"delta","text":"新增文字"}`；`POST /twin/messages` 启用多步自主工具调用时可穿插发 `{"type":"tool_call","tool":"...","label":"..."}` 与 `{"type":"tool_result","tool":"...","label":"...","ok":true,"summary":"..."}`；服务端落库成功后发且仅发一次 `{"type":"done","data":{...}}`；
   - 失败约定：首行发出前报错返回标准 HTTP 4xx/5xx + 普通错误 JSON `{error,meta}`；流开始后报错发一行 `{"error":{"code":"STREAM_INTERRUPTED","message":"生成中断，请重试"}}` 后关闭；缺少 `done` 按失败处理，服务端不落库、前端保留输入可手动重试。
 
 ## account 账号与画像（14 · B · W1-W2 / V0.2 / V0.3）
@@ -40,7 +40,7 @@
 - TMR-05 POST /timer/sessions/{id}/interrupt — 中断上报（Sprint W2 / 规格书 §2 TMR-05）
 - TMR-08 GET /timer/stats/month — 月度统计（Sprint W2 / 规格书 §2 TMR-08）
 
-## twin 数字孪生（学伴）（10 · B · W3-W4 / V0.3）
+## twin 数字孪生（学伴）（12 · B · W3-W4 / V0.3）
 - ★ TWN-02 POST /twin/config — 形象选择（Sprint W3 / 规格书 §3 TWN-02）
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
@@ -54,7 +54,7 @@
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 - TWN-05 POST /twin/mood/reset — 重置当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 
-## brain 智脑（学习大脑）（16 · B · W4 / V0.2 / V0.3）
+## brain 智脑（学习大脑）（17 · B · W4 / V0.2 / V0.3）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）
 - ★ BRN-05 GET /brain/files — 文件列表 / 搜索筛选（Sprint W4 / 规格书 §4 BRN-05）
 - ★ BRN-01 GET /brain/files/{id} — 文件详情与切片（Sprint W4 / 规格书 §4 BRN-01）
@@ -85,7 +85,7 @@
 - SLV-07 POST /solve/hints — 引导式分步求解（Sprint V0.3 / 规格书 §3 SLV-07）
 - SLV-08 POST /solve/variants — 变式题推荐（Sprint V0.3 / 规格书 §3 SLV-08）
 
-## palace 记忆宫殿（9 · C · W4）
+## palace 记忆宫殿（12 · C · W4 / V0.3）
 - ★ PLS-01 GET /palace/room — 房间初始化 / 读取（Sprint W4 / 规格书 §6 PLS-01）
 - ★ PLS-02 POST /palace/items — 摆放物品（Sprint W4 / 规格书 §6 PLS-02）
 - ★ PLS-05 PATCH /palace/items/{id} — 移动 / 重命名物品（Sprint W4 / 规格书 §6 PLS-05）
@@ -110,7 +110,7 @@
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。
 - **学伴（`TWN-02/03/05/07/08`）**：
-  - `avatar_id` 统一 `"a1" | "a2" | "a3"`；未选形象时 `GET /twin/profile` 默认返回 `{"avatar_id": "a1", "intimacy": 0}`；
+  - `avatar_id` 支持内置角色 `"a1" | "a2" | "a3" | "a4"` 及自定义 OC（`"custom"` 或 `"oc_*"`）；未选形象时 `GET /twin/profile` 默认返回 `{"avatar_id": "a1", "intimacy": 0}`；
   - `GET /twin/messages` 按 `id` 倒序返回 `{items, next_before_id}`（无历史 `items: []`，无下一页 `next_before_id: null`）；
   - `POST /twin/messages` 流结束发 `done.data.{user_message, message}`，两条均含数值 `id`、`role`、`content`、UTC `created_at`；仅流生成完整后同一事务落双消息，断流不落库；
   - 亲密度统一由前端在对话成功后调用 `POST /twin/intimacy` 计分，`/twin/messages` 内部不重复累加。
@@ -139,11 +139,11 @@
   - `POST /palace/items/{id}/review`：未绑定资源（`link_type == "none"` 或 `link_id is None`）返回 `409 PALACE_ITEM_UNLINKED`；关联资源已被删返回 `404 NOT_FOUND`；解析失败返回 `409 PALACE_LINK_UNAVAILABLE`；原子累加 `review_count += 1` 并更新 `last_review_at`，回 `{item_id, title, content, review_count, last_review_at}`。
 
 ## V0.2 联调协议冻结（2026-12-20 基线）
-- **全站统一科目标签字典（`timer` / `solve` / `brain` 共用 `app/common/subjects.py`）**：
-  - 9 个标准一级科目：`["未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他"]`；
-  - 写入侧：先 `strip()`，历史值 `"高数"` 自动映射为 `"数学"`，其余不在 9 科列表内或为空/缺失的入参统一静默降级为 `"未分类"`（不报 422）；
-  - 查询筛选侧：空串/空白视为不筛选；`"高数"` 自动映射为 `"数学"`；未知筛选值原样透传（绝不降级为 `"未分类"`，避免误捞出未分类数据）；
-  - `brain_note.tags` 为自由标签数组，不受 9 科一级科目枚举限制。
+- **全站统一科目标签与自定义科目（`timer` / `solve` / `brain` 共用 `app/common/subjects.py`）**：
+  - 预置参考科目含 `["未分类", "数学", "英语", "政治", "专业课", "物理", "化学", "编程", "其他"]`，同时桌面端完全放行用户自定义的任意学习科目（清洗控制字符并折叠空白，长度 `1–32` 字）；
+  - 写入侧：先 `strip()`，历史值 `"高数"` 自动映射为 `"数学"`，其余有效自定义科目原样保留；仅空串/空白/缺失统一降级为 `"未分类"`；
+  - 查询筛选侧：空串/空白视为不筛选；`"高数"` 自动映射为 `"数学"`；任意自定义科目原样透传匹配（绝不静默降级为 `"未分类"`）；
+  - `brain_note.tags` 为自由标签数组。
 - **账号与微信登录（`ACC-02` / `ACC-07`）**：
   - `POST /account/wechat/login`（`ACC-02`，公开端点，个人主体小程序即可用）：前端调 `wx.login()` 获取临时 `code` 后提交 `{code, phone_code?, device_id?, platform?}`，后端调用微信 `jscode2session` 换取 `openid`（与可选 `unionid`），经 `user_oauth (provider='wechat', openid)` 查找或自动建档（`user_account.phone` 允许 `NULL`，响应 `user.phone` 仍保证为字符串 `""`），返回与 `/account/login` 完全一致的 `{access_token, is_new, user}`；微信上游校验失败/超时/未配置返回 `502 WECHAT_AUTH_FAILED`（绝不落库）；锁定/删除账号返回 `401 UNAUTHORIZED`；开发环境无 `WX_APPID`/`WX_APPSECRET` 时提供可控本地 mock，生产环境未配置密钥一律返回 `502 WECHAT_AUTH_FAILED`；
   - `DELETE /account/devices/{id}`（`ACC-07`）：将本人指定登录设备置 `revoked_at` 并吊销对应会话凭证，越权/不存在回 `404 NOT_FOUND`，成功固定回 `200 {"data": {}, "meta": {...}}`（绝不返回 204）。
@@ -166,6 +166,9 @@
 - **学伴长期记忆管理（`TWN-04`）**：`GET /twin/memories` 按 `created_at DESC, id DESC` 分页返回本人长期记忆 `{items, total, page, personalized_enabled}`（支持 `memory_type` 筛选，关闭 `personalized_rec` 后仍允许用户查看与清理旧记忆）；`DELETE /twin/memories/{id}` 删除本人单条记忆并固定返回 `200 {"data": {}, "meta": {...}}`。
 - **智脑 SM-2 复习闪卡（`BRN-08`）**：`POST /brain/flashcards`（`201`）创建手动或关联 `file`/`note` 闪卡（强校验本人归属与未软删状态，科目复用 9 科字典）；`GET /brain/flashcards` 支持 `due_only`/`subject_tag` 分页查询并返回 `{items, total, due_count, page}`；`POST /brain/flashcards/{id}/review` 提交 `quality(0..5)` 严格整数评分更新 SM-2 `ease_factor`（1.30–3.00）、`interval_days`（封顶 365 天）与 `due_at`；`DELETE /brain/flashcards/{id}` 软删并固定返回 `200 {}`。
 - **个人数据导出与 7 天冷静期注销（`ACC-08`）**：`POST /account/data-export`（`201`）生成只读可携带 JSON 导出快照 `{request, export_data}`（脱敏不暴露第三方 `openid`/`unionid`，DB `result_summary` 仅存聚合统计元信息，不触发跨模块写副作用）；`GET /account/data-requests` 分页查看本人申请记录 `{items, total, page}`；`POST /account/delete-request`（`201`）要求显式输入 `confirm_text="确认注销"` 进入 7 天冷静期（重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；`POST /account/delete-request/cancel`（`200`）撤回生效中的注销申请（无生效申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）。
+- **记忆宫殿多房间与多皮肤扩展（`PLS-01/02/05/06/07/08`）**：
+  - 4 套独立房间（`library` / `warm_study` / `snow_cabin` / `cuphead_parlor`）：`GET /palace/room?theme=<theme>` 与 `GET /palace/items?theme=<theme>` 支持按主题切换独立房间，`POST /palace/items` 支持 `room_theme` 与 `skin_id`（`classic` / `cuphead` / `clay`，落地灯支持 `:lit` / `:off` 后缀）；
+  - `PATCH /palace/items/{id}` 支持 `name`、成对 `{grid_x, grid_y}`、`skin_id`（皮肤切换与开关灯）以及 `target_room_theme`（跨房间搬家并自动避让占位）；成就纪念摆件全宫殿唯一。
 - **LOS 总智能体轻量同库（`LOS-01`~`LOS-07`）**：`POST /los/events` 校验 `event_name`（前缀须匹配 `source_module`）/`event_id`/`payload`（不含 NaN/Infinity 且 ≤8KB）并按 `(user_id, event_name, event_id)` 幂等落库（新事件 `201`，重复事件 `200` 且 `duplicate=true`）；`GET /los/profile` 只读返回 4 维统一学情画像投影（未建档或缺失维度标 `status="unknown"`）；`POST /los/profile/rebuild` 按本人最近 5,000 条事件流全量重放重建，严禁反向写 6 个业务模块库表；`GET /los/signals` 只读拉取当前有效学习建议、30 日采纳率统计与护栏状态；`POST /los/signals/evaluate` 运行 LOS-03 5 大跨模块规则引擎 + LOS-04 可选 AI 决策排序与学伴口吻增强（无 Key/异常/关闭个性化时自动降级规则）+ LOS-07 疲惫护栏（最高优先级抑制高压催促并转推安抚/轻热身）、不限夜间静默、自然日上限 10 条与 12h 忽略冷却，并基于近 30 天按规则三态反馈与番茄完成记录执行平滑偏好权重自学习（返回 `preference_profile` 反向调节排序与推荐番茄时长）；`POST /los/signals/{id}/feedback`（`accepted`/`snoozed`/`dismissed`）更新建议状态、写入冷却截止时间与反馈审计记录并返回最新采纳统计与偏好画像。`POST /twin/messages` 在配置真实 LLM Key 时支持多步自主 Function Calling 协同工具（查询全景/错题/笔记、批量制闪卡、写笔记、收入记忆宫殿书架、预设番茄钟），流式透出 `tool_call`/`tool_result` NDJSON 帧并在不支持 `tools` 的模型上自动无缝降级。
 
 ## 错误码

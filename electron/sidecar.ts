@@ -128,31 +128,52 @@ function killProcessTree(pid: number): Promise<void> {
   })
 }
 
+export interface FlaskSidecarOptions {
+  isPackaged?: boolean
+  resourcesRoot?: string
+}
+
 export class FlaskSidecar {
   private proc: ChildProcess | null = null
   private port = 15080
   private lastError: string | null = null
   private logs: string[] = []
+  private readonly isPackaged: boolean
   private readonly backendDir: string
+  private readonly launchCwd: string
+  private readonly launchArgs: string[]
   private readonly dataDir: string
   private readonly dbPath: string
   private readonly uploadDir: string
   private readonly pythonPath: string
 
-  constructor(projectRoot: string, userDataDir: string) {
+  constructor(projectRoot: string, userDataDir: string, options?: FlaskSidecarOptions) {
+    this.isPackaged = Boolean(options?.isPackaged)
     this.backendDir = path.join(projectRoot, 'backend')
     this.dataDir = path.join(userDataDir, 'data')
     this.dbPath = path.join(this.dataDir, 'karo.db')
     this.uploadDir = path.join(userDataDir, 'uploads')
 
-    const winVenv = path.join(this.backendDir, '.venv', 'Scripts', 'python.exe')
-    const nixVenv = path.join(this.backendDir, '.venv', 'bin', 'python')
-    if (fs.existsSync(winVenv)) {
-      this.pythonPath = winVenv
-    } else if (fs.existsSync(nixVenv)) {
-      this.pythonPath = nixVenv
+    const resourcesRoot = options?.resourcesRoot ?? projectRoot
+    const bundledExeName = process.platform === 'win32' ? 'xingye-backend.exe' : 'xingye-backend'
+    const bundledExe = path.join(resourcesRoot, 'backend', bundledExeName)
+
+    if (this.isPackaged || fs.existsSync(bundledExe)) {
+      this.pythonPath = bundledExe
+      this.launchArgs = []
+      this.launchCwd = path.dirname(bundledExe)
     } else {
-      this.pythonPath = process.platform === 'win32' ? 'python' : 'python3'
+      const winVenv = path.join(this.backendDir, '.venv', 'Scripts', 'python.exe')
+      const nixVenv = path.join(this.backendDir, '.venv', 'bin', 'python')
+      if (fs.existsSync(winVenv)) {
+        this.pythonPath = winVenv
+      } else if (fs.existsSync(nixVenv)) {
+        this.pythonPath = nixVenv
+      } else {
+        this.pythonPath = process.platform === 'win32' ? 'python' : 'python3'
+      }
+      this.launchArgs = ['run.py']
+      this.launchCwd = this.backendDir
     }
   }
 
@@ -212,8 +233,14 @@ export class FlaskSidecar {
       OCR_DAILY_QUOTA_PER_USER: String(Math.max(5, settings.ocrDailyQuota || 50)),
     }
 
-    const child = spawn(this.pythonPath, ['run.py'], {
-      cwd: this.backendDir,
+    if (this.isPackaged && !fs.existsSync(this.pythonPath)) {
+      this.lastError = `未找到内置后端服务文件：${this.pythonPath}`
+      this.pushLog(`[error] ${this.lastError}`)
+      return this.getStatus()
+    }
+
+    const child = spawn(this.pythonPath, this.launchArgs, {
+      cwd: this.launchCwd,
       env,
       windowsHide: true,
       detached: process.platform !== 'win32',

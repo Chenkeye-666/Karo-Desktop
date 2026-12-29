@@ -1,0 +1,47 @@
+appId: com.xingye.study
+productName: 星页
+copyright: Copyright © 2026 星页
+directories:
+  output: release
+  buildResources: resources
+asar: true
+compression: maximum
+afterPack: scripts/afterPack.cjs
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!dist/**/*.map"
+  - "!node_modules/**/*"
+extraResources:
+  - from: resources/icons
+    to: resources/icons
+    filter:
+      - "**/*"
+  - from: resources/media
+    to: resources/media
+    filter:
+      - "**/*"
+  - from: build/sidecar/xingye-backend
+    to: backend
+    filter:
+      - "**/*"
+win:
+  icon: resources/icons/xingye-icon.ico
+  artifactName: "${productName}-${version}-win-${arch}-Setup.${ext}"
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 星页
+  installerIcon: resources/icons/xingye-icon.ico
+  uninstallerIcon: resources/icons/xingye-icon.ico
+  installerHeaderIcon: resources/icons/xingye-icon.ico
+  deleteAppDataOnUninstall: false
+  differentialPackage: false

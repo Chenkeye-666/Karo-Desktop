@@ -1,6 +1,6 @@
 # 数据库迁移
 
-老库升级用 `code/server/scripts/migrate.py` 执行 `code/server/migrations/*.<方言>.sql`；由最新 `schema.sql` 建出的新库会自动创建 `schema_migration` 表并预置内置基线版本，之后新增迁移时可直接幂等运行 `scripts/migrate.py`。
+老库升级用 `backend/scripts/migrate.py`（团队主仓路径为 `code/server/scripts/migrate.py`）执行 `migrations/*.<方言>.sql`；由最新 `schema.sql` 建出的新库会自动创建 `schema_migration` 表并预置内置基线版本，之后新增迁移时可直接幂等运行 `scripts/migrate.py`。桌面端本地 SQLite 启动时还会自动执行 `app/__init__.py` 中的幂等平滑升级钩子（含多房间 `palace_room`、`twin_bond` 与 `palace_shelf_book` 回填）。
 
 ## 规则
 
@@ -8,7 +8,7 @@
 2. **基线同步**：新增迁移并在 `schema.sql` 同步更新后，需在 `schema.sql` 末尾的 `INSERT IGNORE INTO schema_migration` 中登记该版本号；对由旧版 `schema.sql` 建出但尚无 `schema_migration` 记录的库，先执行 `--stamp <已含版本>` 再运行迁移。
 3. **双库并发与 SQLite 列修改约定**：MySQL 迁移执行时自动通过 `GET_LOCK` 互斥防多进程并发冲突；SQLite 不支持 `ALTER TABLE ... MODIFY COLUMN`（如改可空约束），应在 `scripts/migrate.py` 编写幂等前置钩子执行安全表重建并校验 `PRAGMA foreign_key_check == []`（参考 `012_user_phone_nullable`）。
 
-## 已落地迁移清单（001–020，021–029 预留 V0.2 后端 C，030–033 V0.3 骨架）
+## 已落地迁移清单（001–020，021–029 预留 V0.2 后端 C，030–035 V0.3）
 
 - `001`–`009`（V0.1）：`planned_sec`、`twin_msg_user_id_idx`、`solve_needs_review`、`solve_updated_at`、`wrong_subject_tag`、`wrong_question_hash`、`wrong_subject_idx`、`wrong_hash_uk`（含前置非空回填与去重钩子）、`timer_status_end_idx`。
 - `010_unify_subject_tag`（V0.2）：全站 4 表统一 9 科字典（`'高数' → '数学'`、空值/未知降级 `'未分类'`，含前置 `TRIM` 钩子）。
@@ -25,8 +25,10 @@
 - `021`–`029`（预留）：为后端 C 的 V0.2 增量迁移（`solve`/`palace`）预留号段，避免 `v0.3-dev` 合并回 `v0.2.0` 时迁移号冲突。
 - `030_brain_flashcard`（V0.3 骨架）：新建智脑 SM-2 间隔复习闪卡表 `brain_flashcard`。
 - `031_data_subject_request`（V0.3 骨架）：新建个人数据导出与 7 天冷静期注销申请表 `data_subject_request`。
-- `032_los_event`（V0.3 骨架）：新建 LOS 轻量同库学习事件日志表 `los_event`（`UNIQUE(user_id, event_name, event_id)`）。
-- `033_los_profile`（V0.3 骨架）：新建 LOS 统一学情画像投影表 `los_profile`（`UNIQUE(user_id)`）。
+- `032_los_event`（V0.3）：新建 LOS 轻量同库学习事件日志表 `los_event`（`UNIQUE(user_id, event_name, event_id)`）。
+- `033_los_profile`（V0.3）：新建 LOS 统一学情画像投影表 `los_profile`（`UNIQUE(user_id)`）。
+- `034_los_signal`（V0.3）：新建 LOS 学习建议决策表 `los_signal`（状态、优先级、跨模块载荷与去重键）。
+- `035_los_signal_feedback`（V0.3）：新建 LOS 建议反馈审计表 `los_signal_feedback`（支撑冷却、采纳率统计与偏好权重自学习）。
 
 ## 用法
 

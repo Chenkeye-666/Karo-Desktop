@@ -1130,6 +1130,17 @@ def test_twin_multistep_agent_tool_calling_end_to_end_and_guardrails(app, client
             {"link_type": "note", "link_id": u2_note_id},
         )
         assert cross_res["ok"] is False
+        # 茶杯绘本屋别名应精准映射到 cuphead_parlor 且自动配茶杯头书架皮肤
+        cuphead_res = agent_tools.execute_agent_tool(
+            uid1,
+            "shelve_to_palace",
+            {"link_type": "note", "link_id": created_note_holder["id"], "room_theme": "茶杯绘本屋"},
+        )
+        assert cuphead_res["ok"] is True
+        assert cuphead_res["data"]["room_theme"] == "cuphead_parlor"
+        cuphead_room = db.session.query(PalaceRoom).filter_by(user_id=uid1, theme="cuphead_parlor").one()
+        cuphead_shelf = db.session.query(PalaceItem).filter_by(user_id=uid1, room_id=cuphead_room.id, item_type="bookshelf").one()
+        assert cuphead_shelf.skin_id == "cuphead"
         # 未知工具与畸形参数 -> 安全拒绝不抛异常
         assert agent_tools.execute_agent_tool(uid1, "drop_database", "{bad")["ok"] is False
 

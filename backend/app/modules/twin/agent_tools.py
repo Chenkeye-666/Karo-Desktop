@@ -33,6 +33,7 @@ TOOL_LABELS: dict[str, str] = {
 _ROOM_THEME_ALIASES = {
     "library": "library",
     "图书馆": "library",
+    "星夜藏书室": "library",
     "星夜图书馆": "library",
     "星夜": "library",
     "warm_study": "warm_study",
@@ -44,19 +45,22 @@ _ROOM_THEME_ALIASES = {
     "雪屋": "snow_cabin",
     "雪夜": "snow_cabin",
     "雪夜木屋": "snow_cabin",
+    "雪夜暖木屋": "snow_cabin",
     "木屋": "snow_cabin",
-    "cuphead": "cuphead",
-    "茶杯": "cuphead",
-    "茶杯头": "cuphead",
-    "茶杯绘本": "cuphead",
-    "绘本": "cuphead",
+    "cuphead_parlor": "cuphead_parlor",
+    "cuphead": "cuphead_parlor",
+    "茶杯": "cuphead_parlor",
+    "茶杯头": "cuphead_parlor",
+    "茶杯绘本": "cuphead_parlor",
+    "茶杯绘本屋": "cuphead_parlor",
+    "绘本": "cuphead_parlor",
 }
 
 _ROOM_THEME_NAMES = {
-    "library": "星夜图书馆",
+    "library": "星夜藏书室",
     "warm_study": "午后宣纸书斋",
-    "snow_cabin": "雪夜壁炉木屋",
-    "cuphead": "茶杯绘本书房",
+    "snow_cabin": "雪夜暖木屋",
+    "cuphead_parlor": "茶杯绘本屋",
 }
 
 AGENT_TOOL_SCHEMAS: list[dict] = [
@@ -179,7 +183,7 @@ AGENT_TOOL_SCHEMAS: list[dict] = [
                     },
                     "room_theme": {
                         "type": "string",
-                        "description": "目标房间（可选）：library（星夜图书馆）、warm_study（午后书斋）、snow_cabin（雪夜木屋）、cuphead（茶杯绘本）；也可直接传中文房间名。",
+                        "description": "目标房间（可选）：library（星夜藏书室）、warm_study（午后宣纸书斋）、snow_cabin（雪夜暖木屋）、cuphead_parlor（茶杯绘本屋）；也可直接传中文房间名。",
                     },
                 },
                 "required": ["link_type", "link_id"],
@@ -553,7 +557,7 @@ def _tool_shelve_to_palace(user_id: int, args: dict, *, client_tz=None) -> dict:
 
     req_theme = _resolve_room_theme(args.get("room_theme"))
 
-    # 核对目标房间主题（4 间独立房：library / warm_study / snow_cabin / cuphead）
+    # 核对目标房间主题（4 间独立房：library / warm_study / snow_cabin / cuphead_parlor）
     room_res = palace_service.get_room(user_id, theme=None)
     active_theme = str((room_res.get("room") or {}).get("theme") or "library")
     target_theme = req_theme if (req_theme and req_theme in palace_service.ROOM_THEMES) else active_theme
@@ -590,7 +594,7 @@ def _tool_shelve_to_palace(user_id: int, args: dict, *, client_tz=None) -> dict:
                 "name": "学伴整理书架",
                 "grid_x": 0,
                 "grid_y": 1,
-                "skin_id": "cuphead" if target_theme == "cuphead" else "classic",
+                "skin_id": "cuphead" if target_theme == "cuphead_parlor" else "classic",
             },
         )
         target_item_id = int(created_item["id"])
