@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DndStatus } from './dndManager'
 import type { CompanionMediaMap, CompanionSlot, CustomAudioTrack, CustomWallpaper } from './media'
 import type { DesktopSettings, SidecarStatus } from './sidecar'
+import type { StorageLocationInfo } from './storageManager'
 
 export interface SyncedTimerState {
   active: boolean
@@ -26,6 +27,15 @@ export interface KaroDesktopBridge {
   ) => Promise<{ settings: DesktopSettings; status: SidecarStatus | null }>
   restartBackend: () => Promise<SidecarStatus | null>
   openDataDir: () => Promise<string>
+  getStorageInfo: () => Promise<StorageLocationInfo>
+  migrateDataDir: () => Promise<{
+    canceled?: boolean
+    migrated?: boolean
+    mode?: 'migrate' | 'overwrite' | 'use-existing'
+    targetDir?: string
+    error?: string
+  }>
+  consumeLocalStorageImport: () => Promise<Array<[string, string]> | null>
   saveJsonFile: (filename: string, content: string) => Promise<string>
 
   // Immersive Full-Screen Study Room
@@ -91,6 +101,9 @@ const bridge: KaroDesktopBridge = {
     ipcRenderer.invoke('karo:save-settings', partial, restartBackend),
   restartBackend: () => ipcRenderer.invoke('karo:restart-backend'),
   openDataDir: () => ipcRenderer.invoke('karo:open-data-dir'),
+  getStorageInfo: () => ipcRenderer.invoke('karo:get-storage-info'),
+  migrateDataDir: () => ipcRenderer.invoke('karo:migrate-data-dir'),
+  consumeLocalStorageImport: () => ipcRenderer.invoke('karo:consume-local-storage-import'),
   saveJsonFile: (filename, content) => ipcRenderer.invoke('karo:save-json-file', filename, content),
 
   setImmersive: (enable) => ipcRenderer.invoke('karo:immersive-set', enable),

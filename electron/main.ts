@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   globalShortcut,
   ipcMain,
   Menu,
@@ -19,6 +20,14 @@ import { DndManager } from './dndManager'
 import { registerMediaIpc, registerMediaProtocol } from './media'
 import type { SyncedTimerState, TimerCommandPayload } from './preload'
 import { DEFAULT_SETTINGS, DEFAULT_SUBJECTS, DesktopSettings, DesktopTheme, FlaskSidecar } from './sidecar'
+import {
+  consumeLocalStorageImport,
+  copyBusinessDataToTarget,
+  getStorageLocationInfo,
+  resolveStartupUserDataDir,
+  validateMigrationTarget,
+  writeStoragePointer,
+} from './storageManager'
 
 const THEME_WINDOW_BG: Record<Exclude<DesktopTheme, 'dark'>, string> = {
   light: '#f5f1e8',
@@ -60,6 +69,13 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const PROJECT_ROOT = path.resolve(__dirname, '..')
+// 启动早期（requestSingleInstanceLock / whenReady 之前）解析自定义数据存储目录，使数据库、素材与缓存全部落入用户指定盘符
+const DEFAULT_USER_DATA_DIR = app.getPath('userData')
+const RESOLVED_USER_DATA_DIR = resolveStartupUserDataDir(DEFAULT_USER_DATA_DIR)
+if (RESOLVED_USER_DATA_DIR !== DEFAULT_USER_DATA_DIR) {
+  app.setPath('userData', RESOLVED_USER_DATA_DIR)
+}
+
 let mainWindow: BrowserWindow | null = null
 let floatingWindow: BrowserWindow | null = null
 let snipWindow: BrowserWindow | null = null
@@ -606,6 +622,131 @@ function registerIpc() {
     fs.mkdirSync(dir, { recursive: true })
     await shell.openPath(dir)
     return dir
+  })
+
+  ipcMain.handle('karo:get-storage-info', () =>
+    getStorageLocationInfo(app.getPath('userData'), DEFAULT_USER_DATA_DIR)
+  )
+
+  ipcMain.handle('karo:consume-local-storage-import', () =>
+    consumeLocalStorageImport(app.getPath('userData'))
+  )
+
+  ipcMain.handle('karo:migrate-data-dir', async () => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const currentDir = app.getPath('userData')
+    const picked = await dialog.showOpenDialog(owner!, {
+      title: '选择星页新的数据存储目录',
+      defaultPath: currentDir,
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: '选择此目录',
+    })
+    if (picked.canceled || !picked.filePaths?.[0]) {
+      return { canceled: true }
+    }
+
+    const validation = validateMigrationTarget(currentDir, picked.filePaths[0])
+    if (!validation.valid || !validation.resolvedDir) {
+      return { canceled: false, error: validation.error || '目标目录无效' }
+    }
+
+    const targetDir = validation.resolvedDir
+    let mode: 'migrate' | 'overwrite' | 'use-existing' = 'migrate'
+
+    if (validation.hasExistingDb) {
+      const box = await dialog.showMessageBox(owner!, {
+        type: 'question',
+        title: '目标目录已存在星页数据',
+        message: `检测到「${targetDir}」中已有星页数据库，请选择处理方式：`,
+        detail:
+          '· 直接使用已有数据：直接切换到该目录，不覆盖其中记录；\n' +
+          '· 用当前数据覆盖：先将目标目录原数据库自动备份为 .bak 文件，再迁移当前数据。',
+        buttons: ['直接使用已有数据', '用当前数据覆盖迁移', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+      })
+      if (box.response === 2) return { canceled: true }
+      mode = box.response === 0 ? 'use-existing' : 'overwrite'
+    } else {
+      const rootNote = validation.appendedSubfolder
+        ? `\n（为避免文件散落在磁盘根目录，已自动为你创建子目录：${targetDir}）`
+        : ''
+      const box = await dialog.showMessageBox(owner!, {
+        type: 'question',
+        title: '确认迁移数据位置',
+        message: `确定将星页数据迁移到以下目录吗？`,
+        detail: `${targetDir}${rootNote}\n\n星页会先安全停掉本地数据库服务、完整拷贝你的专注记录/笔记/错题/壁纸/学伴素材，校验无误后自动重启生效。`,
+        buttons: ['确认迁移并重启', '取消'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      if (box.response !== 0) return { canceled: true }
+    }
+
+    let localStorageEntries: Array<[string, string]> | null = null
+    if (mode !== 'use-existing' && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        const raw = await mainWindow.webContents.executeJavaScript(
+          'JSON.stringify(Object.entries(window.localStorage))'
+        )
+        if (typeof raw === 'string') {
+          const parsed: unknown = JSON.parse(raw)
+          if (Array.isArray(parsed)) {
+            localStorageEntries = parsed as Array<[string, string]>
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // 停掉后端释放 SQLite 文件句柄与 WAL 锁
+    try {
+      await sidecar?.stop()
+    } catch {
+      // continue
+    }
+
+    if (mode !== 'use-existing') {
+      try {
+        copyBusinessDataToTarget(currentDir, targetDir, {
+          backupExistingTargetDb: mode === 'overwrite',
+          localStorageEntries,
+        })
+      } catch (err) {
+        // 迁移失败时恢复当前目录服务，确保原数据与当前会话零影响
+        try {
+          await sidecar?.start(loadSettings())
+        } catch {
+          // ignore
+        }
+        return {
+          canceled: false,
+          error: err instanceof Error ? err.message : '迁移数据时发生错误，已保留原目录',
+        }
+      }
+    }
+
+    writeStoragePointer(DEFAULT_USER_DATA_DIR, targetDir)
+
+    try {
+      await dndManager?.setEnabled(false)
+    } catch {
+      // ignore
+    }
+    globalShortcut.unregisterAll()
+
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 180)
+
+    return {
+      canceled: false,
+      migrated: true,
+      mode,
+      targetDir,
+    }
   })
 
   ipcMain.handle('karo:save-json-file', async (_event, filename: string, content: string) => {

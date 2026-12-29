@@ -92,6 +92,16 @@ export function App() {
       let status: SidecarStatus | null = null
 
       if (window.karoDesktop) {
+        try {
+          const importedEntries = await window.karoDesktop.consumeLocalStorageImport()
+          if (importedEntries && importedEntries.length > 0) {
+            for (const [k, v] of importedEntries) {
+              localStorage.setItem(k, v)
+            }
+          }
+        } catch {
+          // ignore localStorage import errors
+        }
         currentSettings = { ...FALLBACK_SETTINGS, ...(await window.karoDesktop.getSettings()) }
         currentSettings.subjects = normalizeSubjectList(currentSettings.subjects)
         status = await window.karoDesktop.getStatus()

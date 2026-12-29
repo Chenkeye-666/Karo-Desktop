@@ -7,7 +7,9 @@ import {
   ChevronUp,
   Compass,
   Download,
+  FolderInput,
   FolderOpen,
+  HardDrive,
   KeyRound,
   Palette,
   Plus,
@@ -21,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
+import type { StorageLocationInfo } from '../../electron/storageManager'
 import { api } from '../api/client'
 import { SettingsThemeGrid } from '../components/ThemePalettePicker'
 import { getSubjectColor, MAX_SUBJECT_LENGTH, UNCATEGORIZED_SUBJECT } from '../constants/subjects'
@@ -82,6 +85,39 @@ export function SettingsPage({
   const [tab, setTab] = useState<SettingsTab>('ai')
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const [subjectDraft, setSubjectDraft] = useState('')
+  const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null)
+  const [migratingDir, setMigratingDir] = useState(false)
+
+  useEffect(() => {
+    if (!window.karoDesktop) return
+    void window.karoDesktop.getStorageInfo().then(setStorageInfo).catch(() => null)
+  }, [])
+
+  function formatBytesHuman(bytes: number): string {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  async function handleMigrateDataDir() {
+    if (!window.karoDesktop || migratingDir) return
+    setMigratingDir(true)
+    try {
+      const res = await window.karoDesktop.migrateDataDir()
+      if (res.canceled) return
+      if (res.error) {
+        onToast(res.error, 'error')
+        return
+      }
+      if (res.migrated) {
+        onToast(`数据已迁移至 ${res.targetDir}，星页正在重启生效…`, 'success')
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '迁移失败', 'error')
+    } finally {
+      setMigratingDir(false)
+    }
+  }
 
   const [form, setForm] = useState<DesktopSettings>(desktopSettings)
   const [savingAi, setSavingAi] = useState(false)
@@ -494,13 +530,61 @@ export function SettingsPage({
                 />
               </label>
 
+              {storageInfo && (
+                <div className="card-subtle col" style={{ gap: 8 }}>
+                  <div className="between">
+                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
+                      <HardDrive size={14} color="var(--accent)" /> 数据存储位置
+                    </span>
+                    <span className="badge">{formatBytesHuman(storageInfo.businessBytes)}</span>
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 12,
+                      color: 'var(--text-primary)',
+                      wordBreak: 'break-all',
+                      padding: '6px 9px',
+                      borderRadius: 8,
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    {storageInfo.currentDir}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    数据库、学习资料、动态壁纸、纯音乐与自定义学伴素材均保存在此目录，更换位置会自动安全迁移并重启。
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={migratingDir}
+                      onClick={() => void handleMigrateDataDir()}
+                    >
+                      <FolderInput size={13} color="var(--accent)" />
+                      {migratingDir ? '正在安全迁移…' : '更改存储位置'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void window.karoDesktop?.openDataDir()}
+                    >
+                      <FolderOpen size={13} /> 打开资料夹
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="row" style={{ marginTop: 4 }}>
                 <button className="btn btn-sm" onClick={onOpenGuide}>
                   <Compass size={13} color="var(--teal)" /> 重新查看新手引导
                 </button>
-                <button className="btn btn-sm" onClick={() => void window.karoDesktop?.openDataDir()}>
-                  <FolderOpen size={13} /> 打开本地资料夹
-                </button>
+                {!storageInfo && (
+                  <button className="btn btn-sm" onClick={() => void window.karoDesktop?.openDataDir()}>
+                    <FolderOpen size={13} /> 打开本地资料夹
+                  </button>
+                )}
               </div>
             </div>
 
