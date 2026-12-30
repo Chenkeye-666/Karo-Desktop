@@ -1079,3 +1079,24 @@ def test_brn09_ai_assist_diary_feynman_and_flashcard_draft(app, client, monkeypa
     assert client.post("/api/v1/brain/ai-assist", json={"mode": "flashcard_draft"}, headers=auth(tok)).status_code == 422
     assert client.post("/api/v1/brain/ai-assist", json={"mode": "feynman_eval", "back": "ans"}, headers=auth(tok)).status_code == 422
 
+
+def test_upload_markdown_file_parse_and_search(client):
+    """BRN-01：支持直接上传 .md / .markdown 学习资料并按文本切片入库、支持检索与陪读。"""
+    tok = _login_user(client, "13960000099")["access_token"]
+    md_bytes = "# 麦克斯韦方程组\n\n高斯定律：$\\nabla \\cdot \\mathbf{E} = \\frac{\\rho}{\\varepsilon_0}$。\n\n法拉第电磁感应定律描述变化磁场产生涡旋电场。".encode("utf-8")
+
+    r_md = _upload(client, tok, "大学物理电磁学总结.md", md_bytes, subject_tag="大学物理")
+    assert r_md.status_code == 201
+    f_md = r_md.get_json()["data"]
+    assert f_md["file_type"] == "txt"
+    assert f_md["title"] == "大学物理电磁学总结.md"
+    assert f_md["parse_status"] == "ok"
+
+    detail = client.get(f"/api/v1/brain/files/{f_md['id']}", headers=auth(tok)).get_json()["data"]
+    assert detail["chunks"] and "法拉第电磁感应定律" in detail["chunks"][0]["content"]
+
+    r_md2 = _upload(client, tok, "数字逻辑化简.markdown", "## 卡诺图化简\n相邻最小项合并消去互补变量。".encode("utf-8"), subject_tag="数字逻辑")
+    assert r_md2.status_code == 201
+    assert r_md2.get_json()["data"]["parse_status"] == "ok"
+
+

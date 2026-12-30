@@ -1085,25 +1085,20 @@ export function BrainPage({
       {tab === 'files' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 18, flex: 1, minHeight: 0 }}>
           <div className="card col" style={{ minHeight: 0 }}>
-            <div className="between">
-              <div className="row">
+            <div className="between" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <div className="row" style={{ gap: 8 }}>
                 <span className="muted">上传归类：</span>
                 <SubjectSelect
                   subjects={userSubjects}
                   value={fileSubject}
                   onChange={setFileSubject}
                   onAddSubject={onAddSubject}
-                  width={132}
+                  width={142}
                 />
               </div>
-              <SubjectSelect
-                subjects={userSubjects}
-                value={fileFilterSubject}
-                onChange={setFileFilterSubject}
-                includeAllOption
-                extraSubjects={files.map((f) => f.subject_tag)}
-                width={142}
-              />
+              <span className="muted" style={{ fontSize: 12 }}>
+                新拖入或选择的资料将自动归入此科目
+              </span>
             </div>
 
             <div
@@ -1124,20 +1119,49 @@ export function BrainPage({
               <div style={{ fontWeight: 600, marginTop: 6 }}>
                 {uploading ? '正在上传整理…' : '拖入或点击上传学习资料'}
               </div>
-              <div className="muted">支持 PDF、Word、TXT 和图片，上传后可直接划词出卡或让学伴陪读</div>
+              <div className="muted">支持 PDF、Word、Markdown (.md)、TXT 和图片，上传后可直接划词出卡或让学伴陪读</div>
               <input
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg"
+                accept=".pdf,.doc,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg"
                 style={{ display: 'none' }}
                 onChange={(e) => void handleUploadFiles(e.target.files)}
               />
             </div>
 
+            <div
+              className="between"
+              style={{
+                gap: 10,
+                paddingTop: 6,
+                borderTop: '1px solid var(--border-subtle)',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                已上传资料 ({files.length})
+              </span>
+              <div className="row" style={{ gap: 8 }}>
+                <span className="muted" style={{ fontSize: 12 }}>按科目筛选：</span>
+                <SubjectSelect
+                  subjects={userSubjects}
+                  value={fileFilterSubject}
+                  onChange={setFileFilterSubject}
+                  includeAllOption
+                  extraSubjects={files.map((f) => f.subject_tag)}
+                  width={142}
+                />
+              </div>
+            </div>
+
             <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 8 }}>
               {files.length === 0 ? (
-                <div className="empty-state">暂无资料，把技术讲义、教材或真题 PDF 拖进来吧</div>
+                <div className="empty-state">
+                  {fileFilterSubject
+                    ? `「${fileFilterSubject}」下暂无资料，可切换右侧筛选或拖入新资料`
+                    : '暂无资料，把技术讲义、Markdown 笔记、教材或真题 PDF 拖进来吧'}
+                </div>
               ) : (
                 files.map((f) => (
                   <div
@@ -1169,7 +1193,7 @@ export function BrainPage({
                         </span>
                       </div>
                       <div className="muted" style={{ marginTop: 3 }}>
-                        {f.file_type.toUpperCase()} · {new Date(f.created_at).toLocaleDateString()} · {f.summary || '解析中'}
+                        {/\.(?:md|markdown)$/i.test(f.title) ? 'MD' : f.file_type.toUpperCase()} · {new Date(f.created_at).toLocaleDateString()} · {f.summary || '解析中'}
                       </div>
                     </div>
                     <button
@@ -1229,7 +1253,11 @@ export function BrainPage({
                         <span className="muted">第 {c.seq + 1} 段</span>
                         {isHl && <span className="badge badge-gold">引用命中</span>}
                       </div>
-                      <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
+                      {/\.(?:md|markdown)$/i.test(selectedFile.title) ? (
+                        <MarkdownView content={c.content} />
+                      ) : (
+                        <div style={{ whiteSpace: 'pre-wrap' }}>{c.content}</div>
+                      )}
                     </div>
                   )
                 })}

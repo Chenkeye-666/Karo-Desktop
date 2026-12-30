@@ -35,6 +35,8 @@ EXT_TO_FILE_TYPE = {
     ".doc": "word",
     ".docx": "word",
     ".txt": "txt",
+    ".md": "txt",
+    ".markdown": "txt",
 }
 
 CHUNK_SIZE = rag.DEFAULT_CHUNK_SIZE
@@ -395,7 +397,7 @@ def upload_file(user_id: int, file_storage, payload: dict) -> dict:
     filename, ext = _resolve_upload_filename(file_storage, payload)
     file_type = EXT_TO_FILE_TYPE.get(ext)
     if file_type is None:
-        raise ApiError("VALIDATION_ERROR", "仅支持 pdf、png、jpg、jpeg、doc、docx、txt 格式", 422)
+        raise ApiError("VALIDATION_ERROR", "仅支持 pdf、png、jpg、jpeg、doc、docx、txt、md、markdown 格式", 422)
 
     max_bytes = int(current_app.config.get("BRAIN_MAX_FILE_BYTES", 20 * 1024 * 1024))
     raw_bytes = file_storage.read(max_bytes + 1)
