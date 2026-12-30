@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import {
   AlertCircle,
   Archive,
+  BellOff,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -18,6 +20,8 @@ import {
   History,
   KeyRound,
   Loader2,
+  Maximize2,
+  Minimize2,
   Palette,
   PlugZap,
   Plus,
@@ -39,6 +43,7 @@ import type { UpdaterState } from '../../electron/updater'
 import { api } from '../api/client'
 import { SettingsThemeGrid } from '../components/ThemePalettePicker'
 import { requestLosRefresh } from '../constants/losDispatch'
+import { EASE_SMOOTH, SPRING_POP, SPRING_SNAPPY, TRANSITION_COLLAPSE } from '../constants/motion'
 import { getSubjectColor, MAX_SUBJECT_LENGTH, UNCATEGORIZED_SUBJECT } from '../constants/subjects'
 import { resolveAppTheme } from '../constants/themes'
 import {
@@ -68,6 +73,13 @@ interface SettingsPageProps {
 
 type SettingsTab = 'ai' | 'profile' | 'questionnaire' | 'privacy'
 
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; icon: typeof KeyRound }> = [
+  { id: 'ai', label: '通用与 AI', icon: KeyRound },
+  { id: 'profile', label: '个人资料', icon: User },
+  { id: 'questionnaire', label: '学习画像', icon: Sparkles },
+  { id: 'privacy', label: '隐私与数据', icon: Shield },
+]
+
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   export: '数据导出',
   delete: '账号注销',
@@ -96,7 +108,19 @@ export function SettingsPage({
   onResetSubjects,
 }: SettingsPageProps) {
   const [tab, setTab] = useState<SettingsTab>('ai')
-  const [showDiagnostics, setShowDiagnostics] = useState(false)
+  const [tabDir, setTabDir] = useState<number>(0)
+  const [showAiAdvanced, setShowAiAdvanced] = useState(false)
+
+  const handleSelectTab = useCallback((next: SettingsTab) => {
+    setTab((prev) => {
+      if (prev === next) return prev
+      const prevIdx = SETTINGS_TABS.findIndex((t) => t.id === prev)
+      const nextIdx = SETTINGS_TABS.findIndex((t) => t.id === next)
+      setTabDir(nextIdx >= prevIdx ? 1 : -1)
+      return next
+    })
+  }, [])
+  const [showBackupHistory, setShowBackupHistory] = useState(false)
   const [subjectDraft, setSubjectDraft] = useState('')
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null)
   const [migratingDir, setMigratingDir] = useState(false)
@@ -226,12 +250,12 @@ export function SettingsPage({
     const onTourStep = (e: Event) => {
       const detail = (e as CustomEvent<{ nav?: string; stepId?: string }>).detail
       if (detail?.nav === 'settings' && detail?.stepId === 'settings-ai') {
-        setTab('ai')
+        handleSelectTab('ai')
       }
     }
     window.addEventListener('xingye:tour-step', onTourStep)
     return () => window.removeEventListener('xingye:tour-step', onTourStep)
-  }, [])
+  }, [handleSelectTab])
 
   const loadAccountData = useCallback(async () => {
     try {
@@ -274,6 +298,21 @@ export function SettingsPage({
   useEffect(() => {
     void loadAccountData()
   }, [loadAccountData])
+
+  const aiDirty = useMemo(
+    () =>
+      form.llmApiKey !== desktopSettings.llmApiKey ||
+      form.llmBaseUrl !== desktopSettings.llmBaseUrl ||
+      form.llmModel !== desktopSettings.llmModel ||
+      form.visionModel !== desktopSettings.visionModel ||
+      form.aiDailyQuota !== desktopSettings.aiDailyQuota ||
+      form.ocrDailyQuota !== desktopSettings.ocrDailyQuota,
+    [form, desktopSettings]
+  )
+
+  const hasApiKey = Boolean(form.llmApiKey?.trim())
+  const hasUpdateNotice = updaterState?.status === 'available' || updaterState?.status === 'downloaded'
+  const backendRunning = sidecarStatus ? sidecarStatus.running : true
 
   async function handleSaveAi() {
     setSavingAi(true)
@@ -422,7 +461,7 @@ export function SettingsPage({
       saveQuestionnaireAnswers(answers)
       setProfile(updated)
       onToast('学习画像已保存，已为你更新学伴偏好', 'success')
-      setTab('profile')
+      handleSelectTab('profile')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '提交问卷失败', 'error')
     } finally {
@@ -452,6 +491,36 @@ export function SettingsPage({
     { label: '情绪倾向', list: profile?.tags?.emotion_tendency ?? profile?.emotion_tendency ?? [] },
   ]
 
+  const controlTiles: Array<{
+    key: 'closeToTray' | 'focusAutoImmersive' | 'focusAutoDnd'
+    title: string
+    desc: string
+    icon: typeof Minimize2
+    checked: boolean
+  }> = [
+    {
+      key: 'closeToTray',
+      title: '关闭缩托盘',
+      desc: '后台保持计时与音乐',
+      icon: Minimize2,
+      checked: form.closeToTray,
+    },
+    {
+      key: 'focusAutoImmersive',
+      title: '专注自动全屏',
+      desc: '开始计时进沉浸书房',
+      icon: Maximize2,
+      checked: form.focusAutoImmersive,
+    },
+    {
+      key: 'focusAutoDnd',
+      title: '专注自动勿扰',
+      desc: '静音外部消息与通知',
+      icon: BellOff,
+      checked: form.focusAutoDnd,
+    },
+  ]
+
   return (
     <div className="page-scroll">
       <div className="page-header">
@@ -459,165 +528,441 @@ export function SettingsPage({
           <h1 className="page-title">设置</h1>
           <p className="page-desc">管理 AI 服务、个人资料与桌面使用偏好</p>
         </div>
-        <div className="tabs">
-          <button className={`tab ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
-            <KeyRound size={13} /> 通用与 AI
-          </button>
-          <button className={`tab ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
-            <User size={13} /> 个人资料
-          </button>
-          <button className={`tab ${tab === 'questionnaire' ? 'active' : ''}`} onClick={() => setTab('questionnaire')}>
-            学习画像
-          </button>
-          <button className={`tab ${tab === 'privacy' ? 'active' : ''}`} onClick={() => setTab('privacy')}>
-            <Shield size={13} /> 隐私与数据
-          </button>
+        <div className="tabs" role="tablist" aria-label="设置分类">
+          {SETTINGS_TABS.map(({ id, label, icon: Icon }) => {
+            const active = tab === id
+            return (
+              <motion.button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                whileTap={{ scale: 0.96 }}
+                className={`tab tab-motion ${active ? 'active' : ''}`}
+                onClick={() => handleSelectTab(id)}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="settings-main-tab"
+                    className="tab-active-bg"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden="true"
+                  />
+                )}
+                <motion.span
+                  className="tab-content"
+                  style={{ display: 'inline-flex', alignItems: 'center' }}
+                  initial={false}
+                  animate={{ scale: active ? 1.08 : 1 }}
+                  transition={SPRING_POP}
+                  aria-hidden="true"
+                >
+                  <Icon size={13} />
+                </motion.span>
+                <span className="tab-content">{label}</span>
+              </motion.button>
+            )
+          })}
         </div>
       </div>
 
+      <motion.div
+        key={tab}
+        initial={tabDir === 0 ? false : { opacity: 0, x: tabDir * 14 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+      >
       {tab === 'ai' && (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
-          <div className="card col" data-tour="settings-ai">
-            <div className="card-title">AI 模型配置</div>
-            <label>
-              <div className="muted" style={{ marginBottom: 4 }}>API 密钥（仅在本机加密保存）</div>
-              <div className="ai-key-input-wrap">
-                <input
-                  type={showApiKey ? 'text' : 'password'}
-                  className="input"
-                  placeholder="sk-..."
-                  value={form.llmApiKey}
-                  onChange={(e) => {
-                    setForm({ ...form, llmApiKey: e.target.value })
-                    setAiTestResult(null)
-                  }}
-                />
-                <button
-                  type="button"
-                  className="ai-key-eye-btn"
-                  title={showApiKey ? '隐藏密钥' : '显示密钥'}
-                  aria-label={showApiKey ? '隐藏密钥' : '显示密钥'}
-                  onClick={() => setShowApiKey((v) => !v)}
-                >
-                  {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-              </div>
-            </label>
-            <label>
-              <div className="muted" style={{ marginBottom: 4 }}>接口地址</div>
-              <input
-                className="input"
-                value={form.llmBaseUrl}
-                onChange={(e) => {
-                  setForm({ ...form, llmBaseUrl: e.target.value })
-                  setAiTestResult(null)
-                }}
-              />
-            </label>
-            <label>
-              <div className="muted" style={{ marginBottom: 4 }}>对话与解题模型</div>
-              <input
-                className="input"
-                placeholder="例如 deepseek-chat / gpt-4o-mini"
-                value={form.llmModel}
-                onChange={(e) => {
-                  setForm({ ...form, llmModel: e.target.value })
-                  setAiTestResult(null)
-                }}
-              />
-            </label>
-            <label>
-              <div className="muted" style={{ marginBottom: 4 }}>识图模型（选填，用于截图识题）</div>
-              <input
-                className="input"
-                placeholder="例如 qwen-vl-plus"
-                value={form.visionModel}
-                onChange={(e) => {
-                  setForm({ ...form, visionModel: e.target.value })
-                  setAiTestResult(null)
-                }}
-              />
-            </label>
-            <div className="grid-2">
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>每日对话与解题上限</div>
-                <input type="number" className="input" value={form.aiDailyQuota} onChange={(e) => setForm({ ...form, aiDailyQuota: Number(e.target.value) })} />
-              </label>
-              <label>
-                <div className="muted" style={{ marginBottom: 4 }}>每日识图上限</div>
-                <input type="number" className="input" value={form.ocrDailyQuota} onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })} />
-              </label>
-            </div>
-
-            {aiTestResult && (
-              <div className={`ai-key-status ${aiTestResult.ok ? 'is-ok' : 'is-err'}`} role="status">
-                <div className="ai-key-status-row">
-                  {aiTestResult.ok ? (
-                    <CheckCircle2 size={15} className="ai-key-status-ico" />
-                  ) : (
-                    <AlertCircle size={15} className="ai-key-status-ico" />
-                  )}
-                  <div className="ai-key-status-body">
-                    <div className="ai-key-status-title">{aiTestResult.llm.message}</div>
-                    {aiTestResult.llm.detail && !aiTestResult.llm.ok && (
-                      <div className="ai-key-status-detail">服务商返回：{aiTestResult.llm.detail}</div>
+        <div className="settings-bento">
+          {/* 第一段：顶部轻控制台（版本检查更新 · 本地引擎状态 · 目录与引导） */}
+          <div className={`card settings-command-strip ${hasUpdateNotice ? 'has-update' : ''}`}>
+            <div className="settings-command-row">
+              <div className="settings-command-cluster">
+                <span className="settings-command-ver">
+                  <Sparkles size={14} color="var(--accent)" />
+                  <strong>{updaterState ? `星页 v${updaterState.currentVersion}` : '星页桌面端'}</strong>
+                </span>
+                {updaterState && (
+                  <span className={`settings-command-msg ${hasUpdateNotice ? 'is-highlight' : ''}`}>
+                    {hasUpdateNotice
+                      ? `发现新版本 v${updaterState.availableVersion}`
+                      : updaterState.message}
+                  </span>
+                )}
+                {updaterState && (
+                  <div className="row" style={{ gap: 6 }}>
+                    {updaterState.status !== 'unsupported' &&
+                      updaterState.status !== 'downloading' &&
+                      updaterState.status !== 'downloaded' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={updaterState.status === 'checking'}
+                          onClick={() => void handleCheckUpdates()}
+                        >
+                          <RefreshCw size={12} className={updaterState.status === 'checking' ? 'spin' : ''} />
+                          {updaterState.status === 'checking' ? '检查中…' : '检查更新'}
+                        </button>
+                      )}
+                    {updaterState.status === 'available' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        <Download size={12} /> 下载 v{updaterState.availableVersion}
+                      </button>
                     )}
-                    {aiTestResult.vision && (
-                      <div className="ai-key-status-vision">
-                        <span>识图模型（{aiTestResult.vision.model}）：</span>
-                        <span>{aiTestResult.vision.message}</span>
-                        {aiTestResult.vision.detail && !aiTestResult.vision.ok && (
-                          <div className="ai-key-status-detail">服务商返回：{aiTestResult.vision.detail}</div>
-                        )}
-                      </div>
+                    {updaterState.status === 'downloaded' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void window.karoDesktop?.installUpdate()}
+                      >
+                        <RefreshCw size={12} /> 重启并安装
+                      </button>
                     )}
                   </div>
+                )}
+              </div>
+
+              <div className="settings-command-cluster settings-command-right">
+                <span className="settings-command-sep" aria-hidden="true" />
+                <span className="row" style={{ gap: 6, fontSize: 12.5 }}>
+                  <span className={`status-dot ${backendRunning ? 'online' : 'offline'}`} />
+                  <span className="muted">{backendRunning ? '本地服务正常' : '服务异常'}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '4px 8px' }}
+                    title="重启本地学习引擎服务"
+                    onClick={() => void onRestartBackend()}
+                  >
+                    <RefreshCw size={12} /> 重启
+                  </button>
+                </span>
+
+                {storageInfo && (
+                  <>
+                    <span className="settings-command-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '4px 8px' }}
+                      title={`打开数据目录：${storageInfo.currentDir}`}
+                      onClick={() => void window.karoDesktop?.openDataDir()}
+                    >
+                      <HardDrive size={12} color="var(--accent)" />
+                      <span>{formatBytesHuman(storageInfo.businessBytes)}</span>
+                    </button>
+                  </>
+                )}
+
+                <span className="settings-command-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '4px 9px' }}
+                  onClick={onOpenGuide}
+                >
+                  <Compass size={13} color="var(--teal)" /> 新手引导
+                </button>
+              </div>
+            </div>
+
+            {updaterState?.status === 'downloading' && (
+              <div className="settings-command-extra">
+                <div className="between" style={{ fontSize: 11.5, marginBottom: 5 }}>
+                  <span className="muted">正在下载新版本安装包…</span>
+                  <strong>{updaterState.percent}%</strong>
+                </div>
+                <div className="settings-progress-track">
+                  <div className="settings-progress-fill" style={{ width: `${updaterState.percent}%` }} />
                 </div>
               </div>
             )}
 
-            <div className="row" style={{ gap: 10 }}>
-              <button
-                type="button"
-                className="btn"
-                style={{ flex: 1 }}
-                disabled={testingAi || savingAi}
-                onClick={() => void handleTestAiKey()}
-              >
-                {testingAi ? <Loader2 size={14} className="spin" /> : <PlugZap size={14} />}
-                {testingAi ? '正在检测连通性…' : '检测密钥是否有效'}
-              </button>
-              <button className="btn btn-primary" style={{ flex: 1 }} disabled={savingAi || testingAi} onClick={() => void handleSaveAi()}>
-                <Save size={14} /> {savingAi ? '正在应用配置…' : '保存并生效'}
-              </button>
+            {updaterState?.releaseNotes &&
+              (updaterState.status === 'available' || updaterState.status === 'downloaded') && (
+                <div className="settings-command-extra settings-command-notes">
+                  {updaterState.releaseNotes}
+                </div>
+              )}
+
+            {sidecarStatus?.lastError && (
+              <div className="settings-command-extra">
+                <span className="badge badge-danger">{sidecarStatus.lastError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 第二段：主舞台（左 AI 模型配置 / 右 外观色盘 + 3 格控制中心磁贴，严格等高） */}
+          <div className="settings-stage-grid">
+            <div className="card settings-bento-card" data-tour="settings-ai">
+              <div className="card-title">
+                <span className="row" style={{ gap: 7 }}>
+                  <KeyRound size={15} color="var(--accent)" /> AI 模型配置
+                </span>
+                <div className="row" style={{ gap: 6 }}>
+                  {aiDirty && <span className="badge badge-gold">未保存</span>}
+                  <span className={`badge ${hasApiKey ? 'badge-success' : 'badge-warning'}`}>
+                    {hasApiKey ? '已配置' : '待填入密钥'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="col" style={{ gap: 12, flex: 1 }}>
+                <label className="settings-field">
+                  <div className="between">
+                    <span className="settings-field-label">API 密钥</span>
+                    <span className="muted" style={{ fontSize: 11 }}>仅在本机加密保存</span>
+                  </div>
+                  <div className="ai-key-input-wrap">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      className="input"
+                      placeholder="sk-..."
+                      value={form.llmApiKey}
+                      onChange={(e) => {
+                        setForm({ ...form, llmApiKey: e.target.value })
+                        setAiTestResult(null)
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="ai-key-eye-btn"
+                      title={showApiKey ? '隐藏密钥' : '显示密钥'}
+                      aria-label={showApiKey ? '隐藏密钥' : '显示密钥'}
+                      onClick={() => setShowApiKey((v) => !v)}
+                    >
+                      {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                </label>
+
+                <div className="grid-2" style={{ gap: 12 }}>
+                  <label className="settings-field">
+                    <span className="settings-field-label">接口地址</span>
+                    <input
+                      className="input"
+                      placeholder="https://api.deepseek.com/v1"
+                      value={form.llmBaseUrl}
+                      onChange={(e) => {
+                        setForm({ ...form, llmBaseUrl: e.target.value })
+                        setAiTestResult(null)
+                      }}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span className="settings-field-label">对话与解题模型</span>
+                    <input
+                      className="input"
+                      placeholder="例如 deepseek-chat / gpt-4o-mini"
+                      value={form.llmModel}
+                      onChange={(e) => {
+                        setForm({ ...form, llmModel: e.target.value })
+                        setAiTestResult(null)
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {/* 进阶：识图模型与每日配额（默认紧凑摘要行，点开微调） */}
+                <div className="settings-advanced-box">
+                  <button
+                    type="button"
+                    className="settings-advanced-toggle"
+                    aria-expanded={showAiAdvanced}
+                    onClick={() => setShowAiAdvanced((v) => !v)}
+                  >
+                    <span className="row" style={{ gap: 7, minWidth: 0 }}>
+                      <SlidersHorizontal size={13} color="var(--teal)" style={{ flexShrink: 0 }} />
+                      <strong style={{ fontSize: 12.5, flexShrink: 0 }}>识图模型与每日配额</strong>
+                      <span className="muted settings-advanced-summary">
+                        {form.visionModel.trim() ? `识图 ${form.visionModel.trim()}` : '未设识图'} · 上限 {form.aiDailyQuota}/{form.ocrDailyQuota}
+                      </span>
+                    </span>
+                    <span className="row muted" style={{ gap: 3, fontSize: 11.5, flexShrink: 0 }}>
+                      {showAiAdvanced ? '收起' : '调整'}
+                      {showAiAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </span>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showAiAdvanced && (
+                      <motion.div
+                        key="settings-ai-advanced"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={TRANSITION_COLLAPSE}
+                        style={{ overflow: 'hidden' }}
+                      >
+                        <div className="settings-advanced-body col" style={{ gap: 10 }}>
+                          <label className="settings-field">
+                            <span className="settings-field-label">识图模型（选填，用于截屏识题）</span>
+                            <input
+                              className="input"
+                              placeholder="例如 qwen-vl-plus"
+                              value={form.visionModel}
+                              onChange={(e) => {
+                                setForm({ ...form, visionModel: e.target.value })
+                                setAiTestResult(null)
+                              }}
+                            />
+                          </label>
+                          <div className="grid-2" style={{ gap: 10 }}>
+                            <label className="settings-field">
+                              <span className="settings-field-label">每日对话与解题上限</span>
+                              <input
+                                type="number"
+                                className="input"
+                                min={1}
+                                value={form.aiDailyQuota}
+                                onChange={(e) => setForm({ ...form, aiDailyQuota: Number(e.target.value) })}
+                              />
+                            </label>
+                            <label className="settings-field">
+                              <span className="settings-field-label">每日识图上限</span>
+                              <input
+                                type="number"
+                                className="input"
+                                min={1}
+                                value={form.ocrDailyQuota}
+                                onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {aiTestResult && (
+                  <div className={`ai-key-status ${aiTestResult.ok ? 'is-ok' : 'is-err'}`} role="status">
+                    <div className="ai-key-status-row">
+                      {aiTestResult.ok ? (
+                        <CheckCircle2 size={15} className="ai-key-status-ico" />
+                      ) : (
+                        <AlertCircle size={15} className="ai-key-status-ico" />
+                      )}
+                      <div className="ai-key-status-body">
+                        <div className="ai-key-status-title">{aiTestResult.llm.message}</div>
+                        {aiTestResult.llm.detail && !aiTestResult.llm.ok && (
+                          <div className="ai-key-status-detail">服务商返回：{aiTestResult.llm.detail}</div>
+                        )}
+                        {aiTestResult.vision && (
+                          <div className="ai-key-status-vision">
+                            <span>识图模型（{aiTestResult.vision.model}）：</span>
+                            <span>{aiTestResult.vision.message}</span>
+                            {aiTestResult.vision.detail && !aiTestResult.vision.ok && (
+                              <div className="ai-key-status-detail">服务商返回：{aiTestResult.vision.detail}</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="settings-card-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ flex: 1 }}
+                  disabled={testingAi || savingAi}
+                  onClick={() => void handleTestAiKey()}
+                >
+                  {testingAi ? <Loader2 size={14} className="spin" /> : <PlugZap size={14} />}
+                  {testingAi ? '正在检测连通性…' : '检测密钥是否有效'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={savingAi || testingAi}
+                  onClick={() => void handleSaveAi()}
+                >
+                  <Save size={14} /> {savingAi ? '正在应用配置…' : '保存并生效'}
+                </button>
+              </div>
+            </div>
+
+            <div className="card settings-bento-card">
+              <div className="card-title">
+                <span className="row" style={{ gap: 7 }}>
+                  <Palette size={15} color="var(--accent)" /> 外观主题色盘
+                </span>
+                <span className="muted" style={{ fontSize: 12 }}>当前：{resolveAppTheme(form.theme).label}</span>
+              </div>
+
+              <div className="settings-theme-wrap">
+                <SettingsThemeGrid
+                  currentTheme={form.theme}
+                  onSelectTheme={(nextTheme) => {
+                    const next = { ...form, theme: nextTheme }
+                    setForm(next)
+                    void onSaveDesktopSettings({ theme: nextTheme }, false)
+                  }}
+                />
+              </div>
+
+              <div className="settings-bento-divider" />
+
+              <div className="col" style={{ gap: 9 }}>
+                <div className="between">
+                  <span className="row" style={{ gap: 6, fontSize: 13, fontWeight: 600 }}>
+                    <SlidersHorizontal size={13} color="var(--accent)" /> 桌面与专注控制
+                  </span>
+                  <span className="muted" style={{ fontSize: 11.5 }}>点击磁贴即时生效</span>
+                </div>
+                <div className="settings-tile-grid">
+                  {controlTiles.map((tile) => {
+                    const Icon = tile.icon
+                    return (
+                      <button
+                        key={tile.key}
+                        type="button"
+                        role="switch"
+                        aria-checked={tile.checked}
+                        aria-label={tile.title}
+                        className={`settings-tile ${tile.checked ? 'is-on' : ''}`}
+                        onClick={() => {
+                          const nextVal = !tile.checked
+                          setForm({ ...form, [tile.key]: nextVal })
+                          void onSaveDesktopSettings({ [tile.key]: nextVal }, false)
+                        }}
+                      >
+                        <div className="settings-tile-top">
+                          <span className="settings-tile-ico">
+                            <Icon size={14} />
+                          </span>
+                          <span className={`settings-tile-pill ${tile.checked ? 'is-on' : ''}`}>
+                            {tile.checked ? '开' : '关'}
+                          </span>
+                        </div>
+                        <div className="settings-tile-title">{tile.title}</div>
+                        <div className="settings-tile-desc">{tile.desc}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="col" style={{ gap: 16 }}>
-            <div className="card col">
+          {/* 第三段：底翼双卡（左 学习科目 / 右 本地存储与快照备份，严格等高） */}
+          <div className="settings-bottom-grid">
+            <div className="card settings-bento-card">
               <div className="card-title">
-                <span className="row"><Palette size={15} color="var(--accent)" /> 外观主题色盘</span>
-                <span className="muted" style={{ fontSize: 12 }}>当前：{resolveAppTheme(form.theme).label}</span>
-              </div>
-              <SettingsThemeGrid
-                currentTheme={form.theme}
-                onSelectTheme={(nextTheme) => {
-                  const next = { ...form, theme: nextTheme }
-                  setForm(next)
-                  void onSaveDesktopSettings({ theme: nextTheme }, false)
-                }}
-              />
-            </div>
-
-            <div className="card col">
-              <div className="card-title">
-                <span className="row"><BookOpen size={15} color="var(--accent)" /> 我的学习科目</span>
+                <span className="row" style={{ gap: 7 }}>
+                  <BookOpen size={15} color="var(--accent)" /> 我的学习科目
+                </span>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={onResetSubjects}>
                   恢复默认
                 </button>
-              </div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                自定义后将同步到专注圣殿、学习智脑与 AI 解题室，移除科目不会删掉历史记录。
               </div>
               <form
                 className="row"
@@ -639,7 +984,7 @@ export function SettingsPage({
                   <Plus size={13} /> 添加
                 </button>
               </form>
-              <div className="chips">
+              <div className="chips" style={{ flex: 1, alignContent: 'flex-start' }}>
                 <span className="chip subject-chip pinned" title="系统默认兜底分类">
                   <span className="subject-dot" style={{ background: getSubjectColor(UNCATEGORIZED_SUBJECT) }} />
                   {UNCATEGORIZED_SUBJECT}
@@ -660,323 +1005,165 @@ export function SettingsPage({
                   </span>
                 ))}
               </div>
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                同步至专注圣殿、学习智脑与 AI 解题室，移除科目不会删掉历史记录。
+              </div>
             </div>
 
-            <div className="card col">
+            <div className="card settings-bento-card">
               <div className="card-title">
-                <span className="row"><SlidersHorizontal size={15} color="var(--accent)" /> 桌面体验</span>
+                <span className="row" style={{ gap: 7 }}>
+                  <Archive size={15} color="var(--teal)" /> 存储与快照备份
+                </span>
+                {backupInfo && (
+                  <span className="badge badge-teal">
+                    每 {backupInfo.weeklyIntervalDays} 天自动 · 留 {backupInfo.maxAutoKeep} 份
+                  </span>
+                )}
               </div>
 
-              <label className="card-subtle between" style={{ cursor: 'pointer' }}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>关闭窗口时最小化到系统托盘</strong>
-                  <div className="muted" style={{ fontSize: 11.5 }}>后台保持计时与音乐运行，可在托盘右键完全退出</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={form.closeToTray}
-                  onChange={(e) => {
-                    const next = { ...form, closeToTray: e.target.checked }
-                    setForm(next)
-                    void onSaveDesktopSettings({ closeToTray: e.target.checked }, false)
-                  }}
-                />
-              </label>
-
-              <label className="card-subtle between" style={{ cursor: 'pointer' }}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>开始专注时自动进入全屏</strong>
-                  <div className="muted" style={{ fontSize: 11.5 }}>启动计时后直接切换至沉浸自习室画面</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={form.focusAutoImmersive}
-                  onChange={(e) => {
-                    const next = { ...form, focusAutoImmersive: e.target.checked }
-                    setForm(next)
-                    void onSaveDesktopSettings({ focusAutoImmersive: e.target.checked }, false)
-                  }}
-                />
-              </label>
-
-              <label className="card-subtle between" style={{ cursor: 'pointer' }}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>开始专注时自动开启勿扰</strong>
-                  <div className="muted" style={{ fontSize: 11.5 }}>自动静音外部聊天与通知声音，结束时自动恢复</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={form.focusAutoDnd}
-                  onChange={(e) => {
-                    const next = { ...form, focusAutoDnd: e.target.checked }
-                    setForm(next)
-                    void onSaveDesktopSettings({ focusAutoDnd: e.target.checked }, false)
-                  }}
-                />
-              </label>
-
-              {storageInfo && (
-                <div className="card-subtle col" style={{ gap: 8 }}>
-                  <div className="between">
-                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
-                      <HardDrive size={14} color="var(--accent)" /> 数据存储位置
-                    </span>
-                    <span className="badge">{formatBytesHuman(storageInfo.businessBytes)}</span>
-                  </div>
-                  <div
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 12,
-                      color: 'var(--text-primary)',
-                      wordBreak: 'break-all',
-                      padding: '6px 9px',
-                      borderRadius: 8,
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
-                  >
-                    {storageInfo.currentDir}
-                  </div>
-                  <div className="muted" style={{ fontSize: 11.5 }}>
-                    数据库、学习资料、动态壁纸、纯音乐与自定义学伴素材均保存在此目录，更换位置会自动安全迁移并重启。
-                  </div>
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={migratingDir}
-                      onClick={() => void handleMigrateDataDir()}
-                    >
-                      <FolderInput size={13} color="var(--accent)" />
-                      {migratingDir ? '正在安全迁移…' : '更改存储位置'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void window.karoDesktop?.openDataDir()}
-                    >
-                      <FolderOpen size={13} /> 打开资料夹
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {backupInfo && (
-                <div className="card-subtle col" style={{ gap: 8 }}>
-                  <div className="between">
-                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
-                      <Archive size={14} color="var(--teal)" /> 数据备份与恢复
-                    </span>
-                    <span className="badge badge-teal">
-                      每 {backupInfo.weeklyIntervalDays} 天自动备份 · 留存 {backupInfo.maxAutoKeep} 份
-                    </span>
-                  </div>
-                  <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
-                    完整打包数据库、资料、壁纸、音乐与学伴素材为 `.zip`；恢复前会自动保留一份 `pre-restore` 安全快照。
-                    {backupInfo.lastAutoBackupAt && (
-                      <> · 最近自动备份：{new Date(backupInfo.lastAutoBackupAt).toLocaleString('zh-CN')}</>
-                    )}
-                  </div>
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={backupBusy !== 'idle'}
-                      onClick={() => void handleCreateBackup(false)}
-                    >
-                      <Archive size={13} />
-                      {backupBusy === 'creating' ? '正在打包备份…' : '立即备份'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={backupBusy !== 'idle'}
-                      onClick={() => void handleCreateBackup(true)}
-                    >
-                      <Download size={13} /> 导出备份到…
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={backupBusy !== 'idle'}
-                      onClick={() => void handleRestoreBackup()}
-                    >
-                      <RotateCcw size={13} color="var(--accent)" />
-                      {backupBusy === 'restoring' ? '正在恢复…' : '从备份恢复'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void window.karoDesktop?.openBackupsDir()}
-                    >
-                      <FolderOpen size={13} /> 备份目录
-                    </button>
-                  </div>
-                  {backupInfo.backups.length > 0 && (
-                    <div className="col" style={{ gap: 6, marginTop: 2 }}>
-                      <div className="row muted" style={{ fontSize: 11.5, gap: 5 }}>
-                        <History size={12} /> 最近备份记录（共 {backupInfo.backups.length} 份）
-                      </div>
-                      {backupInfo.backups.slice(0, 5).map((b) => (
-                        <div
-                          key={b.filename}
-                          className="between"
-                          style={{
-                            padding: '6px 9px',
-                            borderRadius: 8,
-                            background: 'var(--bg-input)',
-                            border: '1px solid var(--border-subtle)',
-                            fontSize: 12,
-                            gap: 8,
-                          }}
-                        >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                              <span
-                                style={{
-                                  fontFamily: 'var(--font-mono)',
-                                  fontSize: 11.5,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {b.filename}
-                              </span>
-                              <span className={`badge ${b.kind === 'auto' ? 'badge-teal' : b.kind === 'pre-restore' ? 'badge-gold' : ''}`}>
-                                {b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}
-                              </span>
-                            </div>
-                            <div className="muted" style={{ fontSize: 11 }}>
-                              {new Date(b.createdAt).toLocaleString('zh-CN')} · {formatBytesHuman(b.sizeBytes)}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={backupBusy !== 'idle'}
-                            onClick={() => void handleRestoreBackup(b.fullPath)}
-                          >
-                            恢复
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {updaterState && (
-                <div className="card-subtle col" style={{ gap: 8 }}>
-                  <div className="between">
-                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
-                      <Sparkles size={14} color="var(--accent)" /> 版本与自动更新
-                    </span>
-                    <span className="badge">v{updaterState.currentVersion}</span>
-                  </div>
-                  <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-                    {updaterState.message}
-                  </div>
-                  {updaterState.status === 'downloading' && (
-                    <div
-                      style={{
-                        height: 6,
-                        borderRadius: 999,
-                        background: 'var(--bg-input)',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${updaterState.percent}%`,
-                          height: '100%',
-                          background: 'var(--accent)',
-                          transition: 'width 0.25s ease',
-                        }}
-                      />
-                    </div>
-                  )}
-                  {updaterState.releaseNotes && (updaterState.status === 'available' || updaterState.status === 'downloaded') && (
-                    <div
-                      className="muted"
-                      style={{
-                        fontSize: 11.5,
-                        padding: '6px 9px',
-                        borderRadius: 8,
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      {updaterState.releaseNotes}
-                    </div>
-                  )}
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    {updaterState.status !== 'unsupported' &&
-                      updaterState.status !== 'downloading' &&
-                      updaterState.status !== 'downloaded' && (
+              {storageInfo || backupInfo ? (
+                <div className="col" style={{ gap: 11, flex: 1 }}>
+                  {storageInfo && (
+                    <div className="settings-path-strip">
+                      <HardDrive size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span className="settings-path-text" title={storageInfo.currentDir}>
+                        {storageInfo.currentDir}
+                      </span>
+                      <div className="row" style={{ gap: 6, flexShrink: 0 }}>
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={updaterState.status === 'checking'}
-                          onClick={() => void handleCheckUpdates()}
+                          style={{ padding: '4px 9px' }}
+                          disabled={migratingDir}
+                          onClick={() => void handleMigrateDataDir()}
                         >
-                          <RefreshCw size={13} />
-                          {updaterState.status === 'checking' ? '正在检查…' : '检查更新'}
+                          <FolderInput size={12} color="var(--accent)" />
+                          {migratingDir ? '迁移中…' : '更换'}
                         </button>
-                      )}
-                    {updaterState.status === 'available' && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => void handleDownloadUpdate()}
-                      >
-                        <Download size={13} /> 下载新版本 v{updaterState.availableVersion}
-                      </button>
-                    )}
-                    {updaterState.status === 'downloaded' && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => void window.karoDesktop?.installUpdate()}
-                      >
-                        <RefreshCw size={13} /> 重启并安装 v{updaterState.availableVersion}
-                      </button>
-                    )}
-                  </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '4px 9px' }}
+                          onClick={() => void window.karoDesktop?.openDataDir()}
+                        >
+                          <FolderOpen size={12} /> 打开
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {backupInfo && (
+                    <>
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={backupBusy !== 'idle'}
+                          onClick={() => void handleCreateBackup(false)}
+                        >
+                          <Archive size={13} />
+                          {backupBusy === 'creating' ? '打包中…' : '立即备份'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={backupBusy !== 'idle'}
+                          onClick={() => void handleCreateBackup(true)}
+                        >
+                          <Download size={13} /> 导出到…
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={backupBusy !== 'idle'}
+                          onClick={() => void handleRestoreBackup()}
+                        >
+                          <RotateCcw size={13} color="var(--accent)" />
+                          {backupBusy === 'restoring' ? '恢复中…' : '从备份恢复'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void window.karoDesktop?.openBackupsDir()}
+                        >
+                          <FolderOpen size={13} /> 备份目录
+                        </button>
+                      </div>
+
+                      <div className="between" style={{ gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {backupInfo.lastAutoBackupAt
+                            ? `最近自动备份：${new Date(backupInfo.lastAutoBackupAt).toLocaleString('zh-CN')}`
+                            : '恢复前会自动生成 pre-restore 安全快照'}
+                        </span>
+                        {backupInfo.backups.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '3px 8px', fontSize: 12 }}
+                            aria-expanded={showBackupHistory}
+                            onClick={() => setShowBackupHistory((v) => !v)}
+                          >
+                            <History size={12} />
+                            历史备份 ({backupInfo.backups.length})
+                            {showBackupHistory ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          </button>
+                        )}
+                      </div>
+
+                      <AnimatePresence initial={false}>
+                        {showBackupHistory && backupInfo.backups.length > 0 && (
+                          <motion.div
+                            key="settings-backup-history"
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={TRANSITION_COLLAPSE}
+                            style={{ overflow: 'hidden' }}
+                          >
+                            <div className="settings-backup-drawer col" style={{ gap: 6 }}>
+                              {backupInfo.backups.slice(0, 6).map((b) => (
+                                <div key={b.filename} className="settings-backup-row">
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                                      <span className="settings-backup-name">{b.filename}</span>
+                                      <span
+                                        className={`badge ${
+                                          b.kind === 'auto'
+                                            ? 'badge-teal'
+                                            : b.kind === 'pre-restore'
+                                              ? 'badge-gold'
+                                              : ''
+                                        }`}
+                                      >
+                                        {b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}
+                                      </span>
+                                    </div>
+                                    <div className="muted" style={{ fontSize: 11, marginTop: 1 }}>
+                                      {new Date(b.createdAt).toLocaleString('zh-CN')} · {formatBytesHuman(b.sizeBytes)}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={backupBusy !== 'idle'}
+                                    onClick={() => void handleRestoreBackup(b.fullPath)}
+                                  >
+                                    恢复
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </>
+                  )}
                 </div>
-              )}
-
-              <div className="row" style={{ marginTop: 4 }}>
-                <button className="btn btn-sm" onClick={onOpenGuide}>
-                  <Compass size={13} color="var(--teal)" /> 重新查看新手引导
-                </button>
-                {!storageInfo && (
-                  <button className="btn btn-sm" onClick={() => void window.karoDesktop?.openDataDir()}>
-                    <FolderOpen size={13} /> 打开本地资料夹
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="card" style={{ padding: '14px 18px' }}>
-              <div className="between" style={{ cursor: 'pointer' }} onClick={() => setShowDiagnostics((v) => !v)}>
-                <span className="muted" style={{ fontWeight: 600 }}>故障排查</span>
-                {showDiagnostics ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-              </div>
-              {showDiagnostics && (
-                <div className="col" style={{ marginTop: 12, gap: 10 }}>
-                  <div className="between" style={{ fontSize: 13 }}>
-                    <span>
-                      本地服务状态：
-                      <span className={`badge ${sidecarStatus?.running ? 'badge-success' : 'badge-danger'}`} style={{ marginLeft: 6 }}>
-                        {sidecarStatus?.running ? '正常' : '异常'}
-                      </span>
-                    </span>
-                    <button className="btn btn-sm" onClick={() => void onRestartBackend()}>
-                      <RefreshCw size={12} /> 重启服务
-                    </button>
-                  </div>
-                  {sidecarStatus?.lastError && <div className="badge badge-danger">{sidecarStatus.lastError}</div>}
+              ) : (
+                <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+                  数据目录迁移与本地 ZIP 快照备份仅在桌面客户端中可用。
                 </div>
               )}
             </div>
@@ -1013,7 +1200,7 @@ export function SettingsPage({
           <div className="card col">
             <div className="card-title">
               <span>学习画像标签</span>
-              <button className="btn btn-sm btn-primary" onClick={() => setTab('questionnaire')}>
+              <button className="btn btn-sm btn-primary" onClick={() => handleSelectTab('questionnaire')}>
                 {answeredCount > 0 ? '修改画像问卷' : '填写画像问卷'}
               </button>
             </div>
@@ -1066,18 +1253,33 @@ export function SettingsPage({
             </div>
             <div className="row" style={{ gap: 8 }}>
               <div className="tabs">
-                <button
-                  className={`tab ${quizMode === 'quick' ? 'active' : ''}`}
-                  onClick={() => setQuizMode('quick')}
-                >
-                  极速 8 题（{quickAnsweredCount}/8）
-                </button>
-                <button
-                  className={`tab ${quizMode === 'full' ? 'active' : ''}`}
-                  onClick={() => setQuizMode('full')}
-                >
-                  完整 25 题（分 5 章）
-                </button>
+                {(
+                  [
+                    ['quick', `极速 8 题（${quickAnsweredCount}/8）`],
+                    ['full', '完整 25 题（分 5 章）'],
+                  ] as const
+                ).map(([modeKey, label]) => {
+                  const active = quizMode === modeKey
+                  return (
+                    <motion.button
+                      key={modeKey}
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      className={`tab tab-motion ${active ? 'active' : ''}`}
+                      onClick={() => setQuizMode(modeKey)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="settings-quiz-tab"
+                          className="tab-active-bg"
+                          transition={SPRING_SNAPPY}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="tab-content">{label}</span>
+                    </motion.button>
+                  )
+                })}
               </div>
               <button className="btn btn-primary" disabled={submittingQ} onClick={() => void handleSubmitQuestionnaire()}>
                 {submittingQ ? '保存中…' : '保存并生成画像'}
@@ -1085,17 +1287,15 @@ export function SettingsPage({
             </div>
           </div>
 
-          <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
+          <div className="settings-progress-track">
             <div
+              className="settings-progress-fill"
               style={{
                 width: `${Math.round(
                   ((quizMode === 'quick' ? quickAnsweredCount : answeredCount) /
                     (quizMode === 'quick' ? quickQuestions.length : QUESTIONNAIRE.length)) *
                     100
                 )}%`,
-                height: '100%',
-                background: 'var(--accent)',
-                transition: 'width 0.3s ease',
               }}
             />
           </div>
@@ -1300,6 +1500,7 @@ export function SettingsPage({
           </div>
         </div>
       )}
+      </motion.div>
     </div>
   )
 }
