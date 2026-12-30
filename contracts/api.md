@@ -40,7 +40,7 @@
 - TMR-05 POST /timer/sessions/{id}/interrupt — 中断上报（Sprint W2 / 规格书 §2 TMR-05）
 - TMR-08 GET /timer/stats/month — 月度统计（Sprint W2 / 规格书 §2 TMR-08）
 
-## twin 数字孪生（学伴）（12 · B · W3-W4 / V0.3）
+## twin 数字孪生（学伴）（13 · B · W3-W4 / V0.3）
 - ★ TWN-02 POST /twin/config — 形象选择（Sprint W3 / 规格书 §3 TWN-02）
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
@@ -50,6 +50,7 @@
 - TWN-04 GET /twin/memories — 长期记忆分页列表（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-04 DELETE /twin/memories/{id} — 手动删除单条长期记忆（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-06 GET /twin/proactive — 主动消息列表（Sprint V0.3 / 规格书 §3 TWN-06）
+- TWN-09 POST /twin/proactive/{id}/reply — 小纸条背面回信与学伴回笺（Sprint V0.3 / 规格书 §3 TWN-09）
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 - TWN-05 POST /twin/mood/reset — 重置当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
@@ -155,7 +156,8 @@
   - `POST /brain/chat`（`{question, scope?: "file"|"note"|"all"}`）：复用统一 NDJSON 流式协议，末帧 `done.data` 回 `{answer, citations: [{source_type, source_id, title, seq, snippet}]}`；零命中时不调大模型直接返回确定性提示与 `citations: []`。
 - **学伴情绪、长期记忆与主动关怀（`TWN-04` / `TWN-05` / `TWN-06` / `TWN-07`）**：
   - `POST /twin/memory/search`（`{query, top_k?: 1..10}`）：基于本人对话沉淀的 `twin_memory` 执行 BM25+ 检索并返回 `{items: [{id, memory_type, content, score, source_message_id, created_at, updated_at}], personalized_enabled}`；零命中返回 `items: []` 不编造；关闭 `user_profile.personalized_rec` 后立即停用提炼、对话注入与检索；
-  - `GET /twin/proactive`（可选查询参数 `call_name`/`companion_name`/`companion_style`）：混合驱动生成学伴私密小纸条并返回 `{items: [{id, scene, title, content, status, ai_generated, author_avatar_id, created_at}], push_enabled, suppressed_reason}`；规则引擎决定何时触发（严格遵守 `user_profile.push_enabled` 开关、客户端本地 `07:30–22:30` 夜间静默、自然日与滚动 24h 双重上限 6 条及同类 6h 冷却），在配置真实 API Key 且开启 `personalized_rec` 时结合近期专注、错题、闪卡与学伴长期记忆由 AI 现写角色专属小纸条（无 Key/异常/触发违禁词时自动无缝降级预置模板），低落情绪（`crushed`）仅安抚不催促；
+  - `GET /twin/proactive`（可选查询参数 `call_name`/`companion_name`/`companion_style`）：混合驱动生成学伴私密小纸条并返回 `{items: [{id, scene, title, content, status, ai_generated, author_avatar_id, created_at, replies}], push_enabled, suppressed_reason}`；规则引擎决定何时触发（严格遵守 `user_profile.push_enabled` 开关、客户端本地 `07:30–22:30` 夜间静默、自然日与滚动 24h 双重上限 6 条及同类 6h 冷却），在配置真实 API Key 且开启 `personalized_rec` 时结合近期专注、错题、闪卡与学伴长期记忆由 AI 现写角色专属小纸条（无 Key/异常/触发违禁词时自动无缝降级预置模板），低落情绪（`crushed`）仅安抚不催促；
+  - `POST /twin/proactive/{id}/reply`（`{content, avatar_id?, call_name?, companion_name?, companion_style?, sync_to_chat?: true}`）：在本人指定小纸条背面写入回信并生成学伴回笺（有真实 API Key 时顺着原纸条与历史往来由 AI 手写回笺，否则自动按角色人设兜底），首次回信自动赠送 `+5` 羁绊，支持同步写入 `twin_message` 聊天流，返回 `{note, user_reply, assistant_reply, intimacy_delta, intimacy, level, level_title, synced_to_chat}`；
   - `GET /twin/mood`：返回当前情绪与对应语气策略 `{emotion, label, mood_today, tone, tone_guidance, reduce_push, updated_at}`（未对话默认 `emotion="calm"`、`mood_today=""`；`mood_today` 按 `X-Client-Timezone` 自然日实时计算；`crushed` 时 `reduce_push=true`）；
   - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat` / `proactive_click` 保持每次上报原子累加。
 - **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07`）**：

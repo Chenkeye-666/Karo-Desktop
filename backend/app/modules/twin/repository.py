@@ -6,7 +6,15 @@ from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
-from app.modules.twin.models import NotificationLog, TwinBond, TwinMemory, TwinMessage, TwinProfile, utcnow_naive
+from app.modules.twin.models import (
+    NotificationLog,
+    TwinBond,
+    TwinMemory,
+    TwinMessage,
+    TwinProactiveReply,
+    TwinProfile,
+    utcnow_naive,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -461,6 +469,71 @@ def list_proactive_messages(user_id, *, limit=20):
         .scalars()
         .all()
     )
+
+
+def get_notification_log_by_id(user_id, note_id):
+    """按 (user_id, note_id) 查单张小纸条（防越权）。（TWN-09）"""
+    return db.session.execute(
+        db.select(NotificationLog).where(
+            NotificationLog.user_id == user_id,
+            NotificationLog.id == note_id,
+        )
+    ).scalar_one_or_none()
+
+
+def list_proactive_replies(user_id, note_id):
+    """按 id 正序查询单张小纸条背面的全部往来回信。（TWN-09）"""
+    return (
+        db.session.execute(
+            db.select(TwinProactiveReply)
+            .where(
+                TwinProactiveReply.user_id == user_id,
+                TwinProactiveReply.notification_id == note_id,
+            )
+            .order_by(TwinProactiveReply.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+
+
+def list_proactive_replies_for_notes(user_id, note_ids):
+    """批量查询多张小纸条背面的往来回信，按 notification_id 分组（防 N+1）。（TWN-06 / TWN-09）"""
+    if not note_ids:
+        return {}
+    rows = (
+        db.session.execute(
+            db.select(TwinProactiveReply)
+            .where(
+                TwinProactiveReply.user_id == user_id,
+                TwinProactiveReply.notification_id.in_(list(note_ids)),
+            )
+            .order_by(TwinProactiveReply.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.notification_id, []).append(row)
+    return grouped
+
+
+def create_proactive_reply(user_id, *, notification_id, avatar_id, role, content, ai_generated=False, now=None):
+    """写入单条小纸条背面往来回信并 flush（不 commit）。（TWN-09）"""
+    ts = now or utcnow_naive()
+    rec = TwinProactiveReply(
+        user_id=user_id,
+        notification_id=notification_id,
+        avatar_id=avatar_id,
+        role=role,
+        content=content,
+        ai_generated=bool(ai_generated),
+        created_at=ts,
+    )
+    db.session.add(rec)
+    db.session.flush()
+    return rec
 
 
 def get_twin_mood(user_id):

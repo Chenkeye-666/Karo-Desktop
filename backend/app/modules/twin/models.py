@@ -120,7 +120,7 @@ class NotificationLog(db.Model):
     status = db.Column(db.String(16), nullable=False, default="delivered")
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
 
-    def to_dict(self):
+    def to_dict(self, *, replies=None):
         raw_status = str(self.status or "delivered")
         is_ai = raw_status.startswith("ai:")
         return {
@@ -131,5 +131,33 @@ class NotificationLog(db.Model):
             "status": "delivered" if is_ai else raw_status,
             "ai_generated": is_ai,
             "author_avatar_id": raw_status[3:] if is_ai else None,
+            "created_at": iso_utc(self.created_at),
+            "replies": list(replies) if replies is not None else [],
+        }
+
+
+class TwinProactiveReply(db.Model):
+    __tablename__ = "twin_proactive_reply"
+    __table_args__ = (
+        db.Index("idx_proactive_reply_user_note", "user_id", "notification_id", "id"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    notification_id = db.Column(BIGINT_ID, db.ForeignKey("notification_log.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
+    role = db.Column(db.String(16), nullable=False)
+    content = db.Column(db.String(600), nullable=False)
+    ai_generated = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "notification_id": self.notification_id,
+            "avatar_id": self.avatar_id,
+            "role": self.role,
+            "content": self.content,
+            "ai_generated": bool(self.ai_generated),
             "created_at": iso_utc(self.created_at),
         }

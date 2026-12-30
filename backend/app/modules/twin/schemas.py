@@ -109,6 +109,30 @@ class ProactiveQuerySchema(BaseSchema):
         return data
 
 
+class ProactiveReplySchema(BaseSchema):
+    """POST /twin/proactive/{id}/reply（TWN-09）：在小纸条背面写回信并获取学伴回笺。"""
+
+    content = fields.String(required=True, validate=validate.Length(min=1, max=300))
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
+    call_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=240))
+    sync_to_chat = fields.Boolean(load_default=True)
+
+    @pre_load
+    def strip_fields(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("content"), str):
+                data["content"] = data["content"].strip()
+            for key in ("call_name", "companion_name", "companion_style"):
+                raw = data.get(key)
+                if isinstance(raw, str):
+                    val = raw.strip()
+                    data[key] = val or None
+        return data
+
+
 class IntimacySchema(BaseSchema):
     """POST /twin/intimacy（TWN-07）：event_type 必填，avatar_id 可选（默认当前选中角色）。"""
 

@@ -1474,6 +1474,14 @@ def _generate_ai_proactive_note(
     return None
 
 
+def _serialize_proactive_items(user_id: int, items: list) -> list[dict]:
+    reply_map = repository.list_proactive_replies_for_notes(user_id, [item.id for item in items])
+    return [
+        item.to_dict(replies=[r.to_dict() for r in reply_map.get(item.id, [])])
+        for item in items
+    ]
+
+
 def list_proactive(
     user_id: int,
     client_tz=None,
@@ -1503,7 +1511,7 @@ def list_proactive(
     if minutes_of_day < PROACTIVE_ACTIVE_START_MINUTE or minutes_of_day >= PROACTIVE_ACTIVE_END_MINUTE:
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
-            "items": [item.to_dict() for item in items],
+            "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "quiet_hours",
         }
@@ -1515,7 +1523,7 @@ def list_proactive(
     if pre_candidate is None:
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
-            "items": [item.to_dict() for item in items],
+            "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "no_trigger",
         }
@@ -1529,14 +1537,14 @@ def list_proactive(
     ):
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
-            "items": [item.to_dict() for item in items],
+            "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "daily_limit",
         }
     if repository.has_recent_notification_for_scene(user_id, pre_scene, scene_cooldown_start):
         items = repository.list_proactive_messages(user_id, limit=20)
         return {
-            "items": [item.to_dict() for item in items],
+            "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "cooldown",
         }
@@ -1605,7 +1613,7 @@ def list_proactive(
                     now=utc_now,
                 )
         items = repository.list_proactive_messages(user_id, limit=20)
-        serialized = [item.to_dict() for item in items]
+        serialized = _serialize_proactive_items(user_id, items)
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -1615,6 +1623,206 @@ def list_proactive(
         "items": serialized,
         "push_enabled": True,
         "suppressed_reason": suppressed_reason,
+    }
+
+
+def _build_fallback_proactive_reply(avatar_id: str, call_name: str, scene: str, user_reply: str) -> str:
+    """未配置 API Key 或模型调用降级时，按当前学伴人设返回自然手写回笺。"""
+    short_echo = _clean_proactive_text(user_reply, 26)
+    if scene == "care_crushed":
+        if avatar_id == "a1":
+            return f"嗯嗯，{call_name} 写下的话我都仔细收进盒子里啦……累了就先靠着歇会儿，小海豹和我都一直陪着你。"
+        if avatar_id == "a2":
+            return f"收到收到！{call_name} 今天已经超棒啦，剩下的什么都先放一边，本搭档批准你安心躺平充会儿电～"
+        if avatar_id == "a3":
+            return f"……哼，既然 {call_name} 都认真给我写了回信，那今天就特许你什么也不想，早点休息吧。"
+        if avatar_id == "a4":
+            return f"小朋友愿意把心里话写在纸条背面给我，学姐很开心呢。今晚先别绷太紧，好好喘口气吧～"
+        return f"收到你的回信啦，{call_name}。不用勉强自己，先好好休息，我一直都在盒子里守着你。"
+
+    if avatar_id == "a1":
+        return f"呀……{call_name} 真的在纸条背面给我回信了！你说「{short_echo}」，我会一直夹在铁盒最上面珍藏起来的……一起慢慢加油哦。"
+    if avatar_id == "a2":
+        return f"嘻嘻！拆到 {call_name} 的回信啦～「{short_echo}」收到！下一轮专注我们继续并肩打怪，赢了我再给你塞新纸条！"
+    if avatar_id == "a3":
+        return f"哼，居然还懂得在纸条背面回本小姐……「{short_echo}」，姑且记下了。既然立了约，接下来可不许偷偷松懈哦。"
+    if avatar_id == "a4":
+        return f"哎呀，小朋友的回信写得真认真呢～「{short_echo}」学姐已经收进铁盒啦，保持这份步调，我随时在旁边看着你哦。"
+    return f"收到 {call_name} 的回信啦！「{short_echo}」我已经认真折好收进铁盒里了，接下来继续一起稳稳往前走吧。"
+
+
+def _generate_ai_proactive_reply(
+    user_id: int,
+    *,
+    note,
+    avatar_id: str,
+    existing_replies: list,
+    user_content: str,
+    client_tz=None,
+    call_name: str | None = None,
+    companion_name: str | None = None,
+    companion_style: str | None = None,
+) -> str | None:
+    """在配置真实 API Key 时，让学伴顺着小纸条原文与历史往来手写回笺。"""
+    if not _is_real_llm_configured():
+        return None
+    preset = _get_preset(avatar_id)
+    char_name = _clean_prompt_field(companion_name, preset["label"], max_len=24) if is_custom_avatar_id(avatar_id) else preset["label"]
+    char_style = _clean_prompt_field(companion_style, preset["style"], max_len=220) if is_custom_avatar_id(avatar_id) else preset["style"]
+    speech_rules = preset.get("speech_rules", "自然真诚、贴合角色性格。")
+    safe_call = _clean_prompt_field(call_name, preset.get("default_call_name", "你"), max_len=16)
+
+    crushed_guard = (
+        "\n【特别红线】这张纸条属于疲惫安抚场景，回笺严禁出现「打卡、刷题、抓紧、快学、背完」等任何催促字眼，只做温柔接住与陪伴。"
+        if note.scene == "care_crushed"
+        else ""
+    )
+    sys_prompt = (
+        f"你是二次元伴学伙伴「{char_name}」（{preset.get('role_title', '伴学伙伴')}）。\n"
+        f"【人设与语气】{char_style} {speech_rules}\n"
+        f"【称呼】称呼对方为「{safe_call}」。\n"
+        "【任务】你之前悄悄往铁盒里塞了一张小纸条，现在对方翻到纸条背面给你写了回信。请你顺着原纸条内容和对方的回信，以第一人称手写一段温暖有角色感的回笺（30-110字）。\n"
+        "【格式要求】纯自然口语文本，不要用 Markdown 标题或列表，不要带引号包裹全文。"
+        f"{crushed_guard}"
+    )
+
+    messages = [{"role": "system", "content": sys_prompt}]
+    messages.append(
+        {
+            "role": "assistant",
+            "content": f"（我留在铁盒里的小纸条「{note.title}」）：{note.content}",
+        }
+    )
+    for prev in existing_replies[-6:]:
+        role = "user" if prev.role == "user" else "assistant"
+        messages.append({"role": role, "content": prev.content})
+    messages.append({"role": "user", "content": user_content})
+
+    try:
+        raw = ai_client.complete_chat(
+            messages,
+            user_id=user_id,
+            client_tz=client_tz,
+            max_tokens=220,
+            temperature=0.78,
+            mock_reply="",
+        )
+    except (ai_client.AIClientError, ApiError):
+        return None
+
+    cleaned = _clean_proactive_text(raw, 260)
+    if len(cleaned) < 4:
+        return None
+    if note.scene == "care_crushed" and any(bad in cleaned for bad in _PROACTIVE_CRUSHED_FORBIDDEN):
+        return None
+    return cleaned
+
+
+def reply_proactive_note(user_id: int, note_id: int, payload: dict, client_tz=None) -> dict:
+    """TWN-09：在铁盒小纸条背面写回信，持久化双方往来并可选同步至学伴聊天流。"""
+    portrait = account_service.get_portrait_snapshot(user_id)
+    note = repository.get_notification_log_by_id(user_id, note_id)
+    if note is None:
+        raise ApiError("NOT_FOUND", "小纸条不存在或不属于当前用户", 404)
+
+    existing = repository.list_proactive_replies(user_id, note_id)
+    if len(existing) >= 40:
+        raise ApiError("VALIDATION_ERROR", "这张纸条背面已经写满啦，去聊天框继续聊吧", 400)
+
+    profile = _ensure_profile_row(user_id, portrait)
+    raw_avatar = payload.get("avatar_id") or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    target_avatar = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+    preset = _get_preset(target_avatar)
+    safe_call = _clean_prompt_field(payload.get("call_name"), preset.get("default_call_name", "你"), max_len=16)
+
+    user_content = _clean_proactive_text(payload["content"], 300)
+    if not user_content:
+        raise ApiError("VALIDATION_ERROR", "回信内容不能为空", 400)
+
+    # 先在事务外完成可选 AI 回笺，避免 HTTP 阻塞 DB 锁
+    ai_reply_text = _generate_ai_proactive_reply(
+        user_id,
+        note=note,
+        avatar_id=target_avatar,
+        existing_replies=existing,
+        user_content=user_content,
+        client_tz=client_tz,
+        call_name=payload.get("call_name"),
+        companion_name=payload.get("companion_name"),
+        companion_style=payload.get("companion_style"),
+    )
+    ai_generated = ai_reply_text is not None
+    assistant_text = (
+        ai_reply_text
+        if ai_reply_text is not None
+        else _build_fallback_proactive_reply(target_avatar, safe_call, note.scene, user_content)
+    )
+
+    now = utcnow_naive()
+    is_first_reply = len(existing) == 0
+    sync_to_chat = bool(payload.get("sync_to_chat", True))
+
+    user_rec = repository.create_proactive_reply(
+        user_id,
+        notification_id=note_id,
+        avatar_id=target_avatar,
+        role="user",
+        content=user_content,
+        ai_generated=False,
+        now=now,
+    )
+    asst_rec = repository.create_proactive_reply(
+        user_id,
+        notification_id=note_id,
+        avatar_id=target_avatar,
+        role="assistant",
+        content=assistant_text,
+        ai_generated=ai_generated,
+        now=now + timedelta(milliseconds=2),
+    )
+
+    # 首次回复该纸条时自动赠送 proactive_click 羁绊 +5（防止同一纸条重复刷分）
+    bond = _get_or_create_bond(user_id, target_avatar)
+    intimacy_delta = 0
+    if is_first_reply:
+        points = INTIMACY_EVENT_POINTS["proactive_click"]
+        repository.increment_bond_intimacy(user_id, target_avatar, points, now=now)
+        intimacy_delta = points
+        db.session.flush()
+        db.session.expire(bond)
+        bond = repository.get_twin_bond(user_id, target_avatar)
+
+    intimacy = int(bond.intimacy or 0) if bond is not None else intimacy_delta
+    if intimacy_delta > 0 and profile is not None and profile.avatar_id == target_avatar:
+        profile.intimacy = intimacy
+        profile.updated_at = now
+
+    if sync_to_chat:
+        repository.add_twin_message_pair(
+            user_id,
+            avatar_id=target_avatar,
+            user_content=f"【小纸条回信 · {note.title}】{user_content}",
+            assistant_content=assistant_text,
+            user_created_at=now,
+            assistant_created_at=now + timedelta(milliseconds=2),
+        )
+
+    all_replies = repository.list_proactive_replies(user_id, note_id)
+    note_dict = note.to_dict(replies=[r.to_dict() for r in all_replies])
+    user_reply_dict = user_rec.to_dict()
+    asst_reply_dict = asst_rec.to_dict()
+    db.session.commit()
+
+    level, level_title = compute_level(intimacy)
+    return {
+        "note": note_dict,
+        "user_reply": user_reply_dict,
+        "assistant_reply": asst_reply_dict,
+        "intimacy_delta": intimacy_delta,
+        "intimacy": intimacy,
+        "level": level,
+        "level_title": level_title,
+        "synced_to_chat": sync_to_chat,
     }
 
 

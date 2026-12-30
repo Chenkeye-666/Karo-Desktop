@@ -38,6 +38,7 @@ import type {
   TwinMessage,
   TwinMood,
   TwinProactiveItem,
+  TwinProactiveReplyResponse,
   TwinProfile,
   TwinQuickScene,
   TwinToolRunItem,
@@ -575,6 +576,21 @@ class KaroApiClient {
         companion_name: options?.companion_name,
         companion_style: options?.companion_style,
       },
+    })
+  }
+  replyTwinProactive(
+    noteId: number,
+    payload: {
+      content: string
+      avatar_id?: TwinAvatarId
+      call_name?: string
+      companion_name?: string
+      companion_style?: string
+      sync_to_chat?: boolean
+    }
+  ) {
+    return this.requestRaw<TwinProactiveReplyResponse>('POST', `/twin/proactive/${noteId}/reply`, {
+      body: payload,
     })
   }
   searchTwinMemories(query: string, topK = 5) {

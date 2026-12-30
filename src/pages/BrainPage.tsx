@@ -8,6 +8,7 @@ import {
   FileText,
   Keyboard,
   Layers,
+  List,
   MessageSquare,
   PenLine,
   Plus,
@@ -195,6 +196,9 @@ export function BrainPage({
   const [cardSourceType, setCardSourceType] = useState<'manual' | 'file' | 'note'>('manual')
   const [cardSourceId, setCardSourceId] = useState<number | null>(null)
   const [showCardForm, setShowCardForm] = useState(false)
+  const [cardViewMode, setCardViewMode] = useState<'stage' | 'list'>('stage')
+  const [deletingCardId, setDeletingCardId] = useState<number | null>(null)
+  const pendingSelectCardIdRef = useRef<number | null>(null)
   const [cardIndex, setCardIndex] = useState(0)
   const [cardFlipped, setCardFlipped] = useState(false)
   const [feynmanDraft, setFeynmanDraft] = useState('')
@@ -253,7 +257,18 @@ export function BrainPage({
     setCards(items)
     setAllCardsForMap(allRes.items || [])
     setDueCount(res.due_count ?? 0)
-    setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
+    const pendingId = pendingSelectCardIdRef.current
+    if (pendingId !== null) {
+      const foundIdx = items.findIndex((c) => c.id === pendingId)
+      pendingSelectCardIdRef.current = null
+      if (foundIdx >= 0) {
+        setCardIndex(foundIdx)
+      } else {
+        setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
+      }
+    } else {
+      setCardIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)))
+    }
     setCardFlipped(false)
     setFeynmanDraft('')
     setFeynmanAiResult(null)
@@ -649,20 +664,39 @@ export function BrainPage({
   }
 
   async function handleDeleteCard(id: number) {
+    if (deletingCardId === id) return
+    setDeletingCardId(id)
     try {
       await api.deleteFlashcard(id)
       await loadFlashcards()
       onToast('闪卡已删除', 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error')
+    } finally {
+      setDeletingCardId(null)
     }
+  }
+
+  function handleJumpToCard(cardId: number) {
+    const idxInQueue = cards.findIndex((c) => c.id === cardId)
+    if (idxInQueue >= 0) {
+      setCardIndex(idxInQueue)
+      setCardFlipped(false)
+      setFeynmanDraft('')
+      setFeynmanAiResult(null)
+      setCardViewMode('stage')
+      return
+    }
+    pendingSelectCardIdRef.current = cardId
+    setDueOnly(false)
+    setCardViewMode('stage')
   }
 
   const currentCard = cards[cardIndex] || null
 
   // Keyboard-driven rapid flashcard review (Space to flip, 1/2/3/4 to rate)
   useEffect(() => {
-    if (!isActive || tab !== 'flashcards' || showCardForm || !currentCard) return
+    if (!isActive || tab !== 'flashcards' || cardViewMode !== 'stage' || showCardForm || !currentCard) return
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return
@@ -681,7 +715,7 @@ export function BrainPage({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, tab, showCardForm, currentCard, cardFlipped])
+  }, [isActive, tab, cardViewMode, showCardForm, currentCard, cardFlipped])
 
   const feynmanEval = useMemo(() => {
     if (!cardFlipped || !currentCard || !feynmanDraft.trim()) return null
@@ -1324,10 +1358,19 @@ export function BrainPage({
                 费曼复述模式
               </label>
             </div>
-            <div className="row" style={{ gap: 8 }}>
-              <span className="muted row" style={{ fontSize: 11.5, gap: 4 }}>
-                <Keyboard size={13} /> Space 翻面 · 1/2/3/4 极速评分
-              </span>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              {cardViewMode === 'stage' && (
+                <span className="muted row" style={{ fontSize: 11.5, gap: 4 }}>
+                  <Keyboard size={13} /> Space 翻面 · 1/2/3/4 极速评分
+                </span>
+              )}
+              <button
+                className={`btn btn-sm ${cardViewMode === 'list' ? 'btn-teal' : ''}`}
+                onClick={() => setCardViewMode((m) => (m === 'stage' ? 'list' : 'stage'))}
+                title="查看并管理全部闪卡，支持快速删除"
+              >
+                <List size={14} /> {cardViewMode === 'list' ? '返回刷卡' : `管理卡片 (${allCardsForMap.length})`}
+              </button>
               <button className="btn btn-primary btn-sm" onClick={() => setShowCardForm((v) => !v)}>
                 <Plus size={14} /> {showCardForm ? '收起新建' : '新建闪卡'}
               </button>
@@ -1378,13 +1421,74 @@ export function BrainPage({
             )}
           </AnimatePresence>
 
-          {!currentCard ? (
+          {cardViewMode === 'list' ? (
+            allCardsForMap.length === 0 ? (
+              <div className="empty-state" style={{ flex: 1 }}>
+                <Layers size={28} color="var(--teal)" />
+                <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)' }}>
+                  还没有创建复习闪卡
+                </div>
+                <div className="muted">可在笔记/资料里划词一键生成，或点右上角「新建闪卡」</div>
+              </div>
+            ) : (
+              <div className="flashcard-manage-list">
+                {allCardsForMap.map((c) => {
+                  const isDue = new Date(c.due_at).getTime() <= Date.now()
+                  return (
+                    <div key={c.id} className="flashcard-manage-item">
+                      <div className="between" style={{ gap: 8 }}>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <span className="badge badge-gold">{c.subject_tag}</span>
+                          {isDue ? (
+                            <span className="badge badge-warning">待复习</span>
+                          ) : (
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              间隔 {c.interval_days} 天 · 已刷 {c.repetitions} 次
+                            </span>
+                          )}
+                        </div>
+                        <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '4px 8px' }}
+                            onClick={() => handleJumpToCard(c.id)}
+                          >
+                            刷这张
+                          </button>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: 'var(--danger)', padding: '4px 8px' }}
+                            disabled={deletingCardId === c.id}
+                            onClick={() => void handleDeleteCard(c.id)}
+                          >
+                            <Trash2 size={13} /> {deletingCardId === c.id ? '删除中…' : '删除'}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flashcard-manage-front">{c.front}</div>
+                      <div className="flashcard-manage-back">{c.back}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          ) : !currentCard ? (
             <div className="empty-state" style={{ flex: 1 }}>
               <Layers size={28} color="var(--teal)" />
               <div style={{ fontFamily: 'var(--font-serif)', fontSize: 18, color: 'var(--text-primary)' }}>
                 {dueOnly ? '今天到期的闪卡已经全部复习完毕' : '还没有创建复习闪卡'}
               </div>
               <div className="muted">可在笔记/资料里划词一键生成，或点右上角「新建闪卡」</div>
+              {dueOnly && allCardsForMap.length > 0 && (
+                <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                  <button className="btn btn-sm" onClick={() => setDueOnly(false)}>
+                    刷全部 {allCardsForMap.length} 张闪卡
+                  </button>
+                  <button className="btn btn-teal btn-sm" onClick={() => setCardViewMode('list')}>
+                    <List size={13} /> 管理 / 删除闪卡
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="col" style={{ alignItems: 'center', justifyContent: 'center', flex: 1, gap: 14, padding: '6px 0' }}>

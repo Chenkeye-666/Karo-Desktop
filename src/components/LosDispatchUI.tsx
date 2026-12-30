@@ -58,6 +58,8 @@ interface LosDispatchCardProps {
   onExecute: (signal: LosSignal) => void
   onFeedback: (signal: LosSignal, action: Exclude<LosFeedbackAction, 'accepted'>) => void
   onOpenSettings?: () => void
+  /** 嵌入到外部标签容器时隐藏外层卡片框与重复刷新按钮 */
+  embedded?: boolean
 }
 
 /**
@@ -74,6 +76,7 @@ export function LosDispatchCard({
   onExecute,
   onFeedback,
   onOpenSettings,
+  embedded = false,
 }: LosDispatchCardProps) {
   const pushDisabled = guardrail?.push_enabled === false
   const emotionGuard = Boolean(guardrail?.emotion_guard_active)
@@ -84,7 +87,10 @@ export function LosDispatchCard({
   const suppressHint = formatSuppressionHint(guardrail?.suppressed_reason, dailyLimit)
 
   return (
-    <div className="card los-dispatch-card" style={{ padding: '16px 18px' }}>
+    <div
+      className={embedded ? 'los-dispatch-card is-embedded' : 'card los-dispatch-card'}
+      style={embedded ? undefined : { padding: '16px 18px' }}
+    >
       <div className="between" style={{ gap: 8, marginBottom: 10 }}>
         <div className="row" style={{ gap: 9, minWidth: 0 }}>
           <img
@@ -95,7 +101,7 @@ export function LosDispatchCard({
           />
           <div style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 14 }}>今日学习建议</strong>
+              <strong style={{ fontSize: 13.5 }}>{embedded ? `${companion.name} · 智能调度` : '今日学习建议'}</strong>
               {emotionGuard ? (
                 <span className="badge badge-success" style={{ fontSize: 10.5, padding: '1.5px 7px' }}>
                   <HeartHandshake size={11} /> 轻柔保护
@@ -107,7 +113,7 @@ export function LosDispatchCard({
               ) : null}
             </div>
             <div className="muted" style={{ fontSize: 11.5, marginTop: 1 }}>
-              {companion.name} · 联动全站 5 大空间
+              {embedded ? '联动全站 5 大空间' : `${companion.name} · 联动全站 5 大空间`}
               {hasEnoughAdoptionSample && adoption
                 ? ` · 采纳率 ${Math.round(adoption.acceptance_rate * 100)}%`
                 : ` · 今日 ${dailyUsed}/${dailyLimit}`}
@@ -115,16 +121,18 @@ export function LosDispatchCard({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          disabled={busy}
-          onClick={onRefresh}
-          title="重新结合 5 大模块进度与当前心境评估建议"
-        >
-          <RefreshCw size={12} className={busy ? 'spin' : undefined} />
-          {busy ? '评估中…' : '刷新'}
-        </button>
+        {!embedded && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={onRefresh}
+            title="重新结合 5 大模块进度与当前心境评估建议"
+          >
+            <RefreshCw size={12} className={busy ? 'spin' : undefined} />
+            {busy ? '评估中…' : '刷新'}
+          </button>
+        )}
       </div>
 
       {emotionGuard && !pushDisabled && (

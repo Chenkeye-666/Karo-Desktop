@@ -194,6 +194,16 @@ export interface TwinToolRunItem {
   client_action?: TwinAgentClientAction | null
 }
 
+export interface TwinProactiveReplyItem {
+  id: number
+  notification_id: number
+  avatar_id: string
+  role: 'user' | 'assistant'
+  content: string
+  ai_generated: boolean
+  created_at: string
+}
+
 export interface TwinProactiveItem {
   id: number
   scene: string
@@ -203,6 +213,18 @@ export interface TwinProactiveItem {
   ai_generated?: boolean
   author_avatar_id?: string | null
   created_at: string
+  replies?: TwinProactiveReplyItem[]
+}
+
+export interface TwinProactiveReplyResponse {
+  note: TwinProactiveItem
+  user_reply: TwinProactiveReplyItem
+  assistant_reply: TwinProactiveReplyItem
+  intimacy_delta: number
+  intimacy: number
+  level: number
+  level_title: string
+  synced_to_chat: boolean
 }
 
 // Brain

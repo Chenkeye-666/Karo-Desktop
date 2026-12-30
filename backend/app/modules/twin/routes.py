@@ -15,6 +15,7 @@ from app.modules.twin.schemas import (
     MessageListQuerySchema,
     MoodResetSchema,
     ProactiveQuerySchema,
+    ProactiveReplySchema,
     TwinConfigSchema,
     TwinMessageSchema,
 )
@@ -77,6 +78,13 @@ def list_proactive():
             companion_style=params.get("companion_style"),
         )
     )
+
+
+@bp.post("/proactive/<int:note_id>/reply")
+@auth_required
+def reply_proactive(note_id):
+    payload = ProactiveReplySchema().load(get_json_object())
+    return success(service.reply_proactive_note(g.user_id, note_id, payload, client_tz=g.client_tz))
 
 
 @bp.post("/intimacy")

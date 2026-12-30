@@ -3367,7 +3367,8 @@ input[type='range'] {
 .palace-iso-stage {
   position: relative;
   flex: 1;
-  min-height: 410px;
+  min-height: 0;
+  height: 100%;
   border-radius: 16px;
   border: 1px solid var(--border-strong);
   overflow: hidden;
@@ -3381,7 +3382,6 @@ input[type='range'] {
 .palace-iso-svg {
   width: 100%;
   height: 100%;
-  max-height: 610px;
   display: block;
   touch-action: none;
 }
@@ -5614,6 +5614,816 @@ input[type='range'] {
   .rose-dial-orbit,
   .rose-audio-wave::after,
   .rose-audio-bar {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   Timer Sanctuary · Single-Viewport Equal-Height Bento Layout (Option A)
+   ========================================================================== */
+
+.timer-studio-page {
+  padding: 34px 26px 18px;
+}
+
+.timer-studio-header {
+  margin-bottom: 14px;
+}
+
+.timer-bento-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(430px, 1.18fr) minmax(360px, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.timer-hero-card {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.timer-hero-banner {
+  flex: 0 0 auto;
+  height: clamp(104px, 15vh, 138px);
+}
+
+.timer-hero-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 24px 18px;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.timer-hero-dial {
+  width: clamp(190px, 24vh, 224px);
+  height: clamp(190px, 24vh, 224px);
+  margin: -42px auto 4px;
+  flex-shrink: 0;
+}
+
+.timer-hero-dial .dial-digits {
+  font-size: clamp(34px, 4.4vh, 43px);
+}
+
+.timer-subject-strip {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 520px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 4px 6px;
+}
+
+.timer-right-col {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.timer-kpi-ribbon {
+  flex-shrink: 0;
+  padding: 13px 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 0.92fr) minmax(0, 1.24fr);
+  align-items: stretch;
+}
+
+.timer-kpi-cell {
+  padding: 0 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.timer-kpi-cell + .timer-kpi-cell {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.timer-kpi-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.timer-kpi-val {
+  margin-top: 4px;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timer-kpi-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timer-month-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  max-width: 84px;
+  height: 19px;
+}
+
+.timer-hub-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.timer-hub-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.timer-hub-tabs {
+  padding: 3px;
+}
+
+.timer-hub-tabs .tab {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.timer-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+  line-height: 1;
+}
+
+.tab.active .timer-hub-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+.timer-hub-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+}
+
+.los-dispatch-card.is-embedded {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+[data-theme='rose'] .timer-kpi-cell + .timer-kpi-cell {
+  border-left-color: rgba(240, 155, 176, 0.14);
+}
+
+[data-theme='rose'] .timer-hub-head {
+  border-bottom-color: rgba(240, 155, 176, 0.14);
+}
+
+@media (max-width: 980px) {
+  .timer-studio-page {
+    overflow-y: auto;
+  }
+
+  .timer-bento-grid {
+    grid-template-columns: 1fr;
+    flex: none;
+  }
+
+  .timer-hero-card,
+  .timer-right-col {
+    height: auto;
+  }
+
+  .timer-kpi-ribbon {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+
+  .timer-kpi-cell:nth-child(3) {
+    border-left: none;
+  }
+
+  .timer-hub-card {
+    min-height: 380px;
+  }
+}
+
+/* ==========================================================================
+   Twin Companion · Dual-State Keepsake Note Tin Box & Folded Notes Modal
+   ========================================================================== */
+
+@keyframes noteboxGlowPulse {
+  0%, 100% {
+    opacity: 0.48;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes noteboxGentleFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+.twin-notebox-entry {
+  width: 100%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 10px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.twin-notebox-entry.has-unread {
+  border-color: var(--border-strong);
+  background:
+    radial-gradient(ellipse 70% 90% at 16% 50%, var(--accent-soft), transparent 70%),
+    var(--bg-card);
+}
+
+.twin-notebox-entry:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.twin-notebox-sprite-wrap {
+  position: relative;
+  width: 96px;
+  height: 84px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.twin-notebox-glow {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%);
+  filter: blur(8px);
+  animation: noteboxGlowPulse 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.twin-notebox-sprite {
+  position: relative;
+  z-index: 1;
+  width: 94px;
+  height: 82px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.24));
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.twin-notebox-sprite.is-open {
+  animation: noteboxGentleFloat 5.2s ease-in-out infinite;
+}
+
+.twin-notebox-entry:hover .twin-notebox-sprite {
+  transform: translateY(-2px) scale(1.05);
+}
+
+.twin-notebox-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  z-index: 2;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 0 0 2px var(--bg-card);
+}
+
+.twin-notebox-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.twin-notebox-preview {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.twin-notebox-arrow {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.twin-notebox-entry:hover .twin-notebox-arrow {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+
+/* Keepsake Note Box Modal */
+.twin-notebox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(8, 10, 16, 0.6);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+[data-theme='light'] .twin-notebox-backdrop,
+[data-theme='cuphead'] .twin-notebox-backdrop {
+  background: rgba(42, 31, 20, 0.34);
+}
+
+.twin-notebox-modal {
+  width: 100%;
+  max-width: 720px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 65% 42% at 88% 0%, var(--accent-soft), transparent 70%),
+    var(--bg-app);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--card-top-highlight);
+}
+
+[data-theme='cuphead'] .twin-notebox-modal {
+  border: 1.5px solid rgba(61, 40, 27, 0.44);
+  box-shadow: 0 24px 56px rgba(56, 36, 20, 0.24), 4px 4px 0 rgba(61, 40, 27, 0.14);
+}
+
+[data-theme='rose'] .twin-notebox-modal {
+  background:
+    radial-gradient(ellipse 60% 38% at 86% 0%, rgba(240, 155, 176, 0.18), transparent 68%),
+    #0c0910;
+  border-color: rgba(240, 155, 176, 0.36);
+  box-shadow: 0 30px 84px rgba(0, 0, 0, 0.84), 0 0 40px rgba(240, 155, 176, 0.18);
+}
+
+.twin-notebox-modal-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.twin-notebox-modal-sprite {
+  width: 94px;
+  height: 82px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.26));
+}
+
+.twin-notebox-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 18%;
+  border: 1.5px solid var(--accent);
+}
+
+.twin-notebox-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 22px;
+}
+
+.twin-notebox-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 16px;
+  gap: 6px;
+}
+
+.twin-notebox-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+/* Brain Flashcard Manage List */
+.flashcard-manage-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.flashcard-manage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.flashcard-manage-item:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.flashcard-manage-front {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.flashcard-manage-back {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.twin-folded-note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 16px 16px 13px;
+  border-radius: 16px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.twin-folded-note:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+.twin-folded-note.is-unread {
+  border-color: var(--border-strong);
+}
+
+.twin-folded-tape {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 18px;
+  height: 3px;
+  border-radius: 0 0 999px 999px;
+  opacity: 0.85;
+}
+
+.twin-folded-note.tint-0 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #e89bb0, transparent);
+}
+
+.twin-folded-note.tint-1 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #b39ee0, transparent);
+}
+
+.twin-folded-note.tint-2 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #7ec6b5, transparent);
+}
+
+.twin-folded-note.tint-3 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #e3bd78, transparent);
+}
+
+.twin-folded-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.twin-folded-new {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.twin-folded-content {
+  font-size: 12.6px;
+  line-height: 1.72;
+  color: var(--text-secondary);
+  width: 100%;
+  flex: 1;
+}
+
+.twin-folded-foot {
+  width: 100%;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.twin-folded-reply,
+.twin-folded-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.twin-folded-reply-btn:hover {
+  background: var(--accent-soft);
+}
+
+.twin-folded-replied-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+/* 3D Flip Folded Stationery Stage */
+.twin-flip-stage {
+  perspective: 1400px;
+  width: 100%;
+  max-width: 580px;
+  margin: 0 auto;
+}
+
+.twin-flip-inner {
+  display: grid;
+  grid-template-areas: 'sheet';
+  transform-style: preserve-3d;
+  width: 100%;
+}
+
+.twin-flip-face {
+  grid-area: sheet;
+  position: relative;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 20px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  padding: 22px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  min-height: 360px;
+}
+
+.twin-flip-front {
+  transform: rotateY(0deg);
+}
+
+.twin-flip-back {
+  transform: rotateY(180deg);
+  background:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 29px,
+      var(--border-subtle) 29px,
+      var(--border-subtle) 30px
+    ),
+    var(--bg-card);
+}
+
+.twin-flip-face.tint-0 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #e89bb0, transparent);
+}
+.twin-flip-face.tint-1 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #b39ee0, transparent);
+}
+.twin-flip-face.tint-2 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #7ec6b5, transparent);
+}
+.twin-flip-face.tint-3 .twin-folded-tape {
+  background: linear-gradient(90deg, transparent, #e3bd78, transparent);
+}
+
+.twin-flip-front-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 18%;
+  border: 2px solid var(--accent);
+}
+
+.twin-flip-front-title {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.twin-flip-front-body {
+  font-size: 14.5px;
+  line-height: 1.9;
+  color: var(--text-primary);
+  flex: 1;
+  white-space: pre-wrap;
+}
+
+.twin-flip-front-foot {
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.twin-flip-thread {
+  flex: 1;
+  min-height: 140px;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.twin-flip-thread-empty {
+  text-align: center;
+  padding: 28px 16px;
+  border-radius: 14px;
+  background: var(--bg-card-subtle);
+  border: 1px dashed var(--border);
+}
+
+.twin-note-exchange {
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--bg-card-subtle);
+}
+
+.twin-note-exchange.is-user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--user-bubble-bg);
+  border-color: var(--user-bubble-border);
+  color: var(--user-bubble-text);
+}
+
+.twin-note-exchange.is-assistant {
+  align-self: flex-start;
+  max-width: 92%;
+  background: var(--bg-card);
+  border-color: var(--border-strong);
+}
+
+.twin-note-exchange-body {
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.twin-flip-composer {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.twin-flip-textarea {
+  width: 100%;
+  resize: none;
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.twin-flip-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+[data-theme='cuphead'] .twin-folded-note,
+[data-theme='cuphead'] .twin-flip-face {
+  border: 1.4px solid rgba(61, 40, 27, 0.36);
+  box-shadow: 2.5px 2.5px 0 rgba(61, 40, 27, 0.12);
+}
+
+@media (max-width: 640px) {
+  .twin-notebox-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .twin-notebox-glow,
+  .twin-notebox-sprite.is-open {
     animation: none !important;
   }
 }

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from '@floating-ui/react'
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
-  Bell,
   BookMarked,
+  Check,
   CheckCircle2,
   Clock,
   Film,
@@ -14,7 +15,9 @@ import {
   Layers,
   LayoutPanelLeft,
   Loader2,
+  MailOpen,
   Plus,
+  RotateCw,
   Search,
   Send,
   Sparkles,
@@ -24,6 +27,8 @@ import {
   X,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import noteBoxClosedImg from '../assets/twin/note-box-closed.webp'
+import noteBoxOpenImg from '../assets/twin/note-box-open.webp'
 import type { CompanionMediaMap, CompanionSlot } from '../../electron/media'
 import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
@@ -51,7 +56,7 @@ import {
   upsertCustomOc,
 } from '../constants/companions'
 import { LOS_DISPATCH_EVENT, type LosDispatchDetail, requestLosRefresh } from '../constants/losDispatch'
-import { SPRING_DRAWER, SPRING_POP, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
+import { SPRING_DRAWER, SPRING_FLIP, SPRING_POP, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
 import type {
   LosFeedbackAction,
   LosSignal,
@@ -92,6 +97,29 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
 }
 
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
+
+function noteBoxReadKey(avatarId: string): string {
+  return `xingye_twin_read_notes_v1:${avatarId}`
+}
+
+function loadReadNoteIds(avatarId: string): number[] {
+  try {
+    const raw = window.localStorage.getItem(noteBoxReadKey(avatarId))
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((v): v is number => typeof v === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+function saveReadNoteIds(avatarId: string, ids: number[]): void {
+  try {
+    window.localStorage.setItem(noteBoxReadKey(avatarId), JSON.stringify(ids.slice(-100)))
+  } catch {
+    // ignore storage errors
+  }
+}
 const VIEW_MODE_KEY = 'karo_twin_view_mode_v1'
 
 export function TwinPage({
@@ -181,7 +209,17 @@ export function TwinPage({
   const [msgToolRuns, setMsgToolRuns] = useState<Record<number, TwinToolRunItem[]>>({})
   const abortRef = useRef<AbortController | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const switchSeqRef = useRef(0)
+  const [noteBoxOpen, setNoteBoxOpen] = useState(false)
+  const [readNoteIds, setReadNoteIds] = useState<number[]>([])
+  const [activeNoteId, setActiveNoteId] = useState<number | null>(null)
+  const [noteFlipped, setNoteFlipped] = useState(false)
+  const [noteReplyDraft, setNoteReplyDraft] = useState('')
+  const [noteReplySyncChat, setNoteReplySyncChat] = useState(true)
+  const [noteReplyBusy, setNoteReplyBusy] = useState(false)
+  const noteReplyInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const noteRepliesEndRef = useRef<HTMLDivElement | null>(null)
 
   const [memTab, setMemTab] = useState<'list' | 'search'>('list')
   const [memories, setMemories] = useState<TwinMemoryItem[]>([])
@@ -242,9 +280,139 @@ export function TwinPage({
   )
 
   const displayProactive = useMemo(
-    () => proactive.map((item) => resolveProactiveNote(activeChar, activeCallName, item)),
+    () =>
+      proactive.map((item) => ({
+        ...resolveProactiveNote(activeChar, activeCallName, item),
+        createdAt: item.created_at,
+        replies: item.replies || [],
+      })),
     [activeCallName, activeChar, proactive]
   )
+
+  useEffect(() => {
+    setReadNoteIds(loadReadNoteIds(currentAvatarId))
+    setNoteBoxOpen(false)
+    setActiveNoteId(null)
+    setNoteFlipped(false)
+    setNoteReplyDraft('')
+  }, [currentAvatarId])
+
+  const readNoteIdSet = useMemo(() => new Set(readNoteIds), [readNoteIds])
+  const unreadProactive = useMemo(
+    () => displayProactive.filter((p) => !readNoteIdSet.has(p.id)),
+    [displayProactive, readNoteIdSet]
+  )
+  const hasUnreadNotes = unreadProactive.length > 0
+
+  const activeNoteIndex = useMemo(
+    () => (activeNoteId === null ? -1 : displayProactive.findIndex((p) => p.id === activeNoteId)),
+    [activeNoteId, displayProactive]
+  )
+  const activeNote = activeNoteIndex >= 0 ? displayProactive[activeNoteIndex] : null
+
+  const markAllVisibleNotesRead = useCallback(() => {
+    if (displayProactive.length === 0) return
+    setReadNoteIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...displayProactive.map((p) => p.id)]))
+      saveReadNoteIds(currentAvatarId, merged)
+      return merged
+    })
+  }, [currentAvatarId, displayProactive])
+
+  const handleCloseNoteBox = useCallback(() => {
+    markAllVisibleNotesRead()
+    setNoteBoxOpen(false)
+    setActiveNoteId(null)
+    setNoteFlipped(false)
+    setNoteReplyDraft('')
+  }, [markAllVisibleNotesRead])
+
+  useEffect(() => {
+    if (!noteBoxOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeNoteId !== null) {
+          setActiveNoteId(null)
+          setNoteFlipped(false)
+        } else {
+          handleCloseNoteBox()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [noteBoxOpen, activeNoteId, handleCloseNoteBox])
+
+  const handleOpenNoteCard = useCallback((noteId: number, startFlipped = false) => {
+    setActiveNoteId(noteId)
+    setNoteFlipped(startFlipped)
+    setNoteReplyDraft('')
+    if (startFlipped) {
+      requestAnimationFrame(() => {
+        noteReplyInputRef.current?.focus()
+      })
+    }
+  }, [])
+
+  const handleSubmitNoteReply = useCallback(async () => {
+    if (!activeNote || noteReplyBusy) return
+    const text = noteReplyDraft.trim()
+    if (!text) return
+    setNoteReplyBusy(true)
+    try {
+      const res = await api.replyTwinProactive(activeNote.id, {
+        content: text,
+        avatar_id: currentAvatarId,
+        call_name: activeCallName,
+        companion_name: activeChar.name,
+        companion_style: activeCustomOc?.style || `${activeChar.roleTitle}；${activeChar.archetype}`,
+        sync_to_chat: noteReplySyncChat,
+      })
+      setProactive((prev) =>
+        prev.map((item) => (item.id === res.note.id ? { ...item, replies: res.note.replies || [] } : item))
+      )
+      setReadNoteIds((prev) => {
+        const merged = Array.from(new Set([...prev, res.note.id]))
+        saveReadNoteIds(currentAvatarId, merged)
+        return merged
+      })
+      setNoteReplyDraft('')
+      if (res.intimacy_delta > 0) {
+        onToast(`${activeChar.name} 给你写好了回笺，羁绊 +${res.intimacy_delta}`, 'success')
+        void api.getTwinProfile().then(setProfile).catch(() => undefined)
+      } else {
+        onToast(`${activeChar.name} 在纸条背面写好了新回笺`, 'success')
+      }
+      if (res.synced_to_chat) {
+        void api
+          .getTwinMessages(undefined, 30, currentAvatarId)
+          .then((msgRes) => {
+            setMessages([...(msgRes.items || [])].reverse())
+            setNextBeforeId(msgRes.next_before_id)
+          })
+          .catch(() => undefined)
+      }
+      requestAnimationFrame(() => {
+        noteRepliesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      })
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '写回信失败，请稍后重试', 'error')
+    } finally {
+      setNoteReplyBusy(false)
+    }
+  }, [
+    activeCallName,
+    activeChar.archetype,
+    activeChar.name,
+    activeChar.roleTitle,
+    activeCustomOc?.style,
+    activeNote,
+    currentAvatarId,
+    noteReplyBusy,
+    noteReplyDraft,
+    noteReplySyncChat,
+    onToast,
+  ])
 
   const loadStudySnapshot = useCallback(async () => {
     const [statsRes, cardRes, wrongRes] = await Promise.all([
@@ -1250,57 +1418,53 @@ export function TwinPage({
             </div>
           </div>
 
-          {/* 主动关怀小纸条（规则触发 + 有 Key 时 AI 结合近况与记忆亲笔撰写） */}
-          {displayProactive.length > 0 && (
-            <div className="card" style={{ padding: 12, flexShrink: 0, background: 'var(--gold-soft)', borderColor: 'var(--border-strong)' }}>
-              <div className="between" style={{ marginBottom: 6, gap: 6 }}>
-                <div className="row" style={{ color: 'var(--accent)', fontWeight: 600, fontSize: 12.5, gap: 5 }}>
-                  <Bell size={13} /> {activeChar.name} 的小纸条
-                  <span className="muted" style={{ fontSize: 11, fontWeight: 500 }}>({displayProactive.length})</span>
-                </div>
-                {displayProactive.some((p) => p.aiGenerated) && (
+          {/* 双态实体「小纸条铁盒」入口：无新信合盖，有新信微微掀盖露出折纸与星芒 */}
+          <button
+            type="button"
+            className={`card twin-notebox-entry ${hasUnreadNotes ? 'has-unread' : ''}`}
+            onClick={() => setNoteBoxOpen(true)}
+            title={
+              hasUnreadNotes
+                ? `${activeChar.name} 悄悄塞了 ${unreadProactive.length} 张新纸条，点击开盒拆信`
+                : `点击打开 ${activeChar.name} 的小纸条盒`
+            }
+          >
+            <span className="twin-notebox-sprite-wrap" aria-hidden="true">
+              {hasUnreadNotes && <span className="twin-notebox-glow" />}
+              <img
+                src={hasUnreadNotes ? noteBoxOpenImg : noteBoxClosedImg}
+                alt=""
+                className={`twin-notebox-sprite ${hasUnreadNotes ? 'is-open' : 'is-closed'}`}
+              />
+              {hasUnreadNotes && (
+                <span className="twin-notebox-badge">{unreadProactive.length}</span>
+              )}
+            </span>
+
+            <span className="twin-notebox-meta">
+              <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13 }}>{activeChar.name} 的小纸条盒</strong>
+                {hasUnreadNotes ? (
                   <span className="badge badge-gold" style={{ fontSize: 10, padding: '1px 6px' }}>
-                    <Sparkles size={9} /> AI 亲笔
+                    <Sparkles size={9} /> {unreadProactive.length} 张新信
                   </span>
-                )}
-              </div>
-              <div className="col" style={{ gap: 6, maxHeight: 176, overflowY: 'auto' }}>
-                {displayProactive.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="twin-proactive-note"
-                    title="点击回信并增加羁绊"
-                    onClick={() => {
-                      setInput((prev) => (prev.trim() ? prev : `收到你的小纸条「${p.title}」啦，`))
-                      if (!clickedProactiveIdsRef.current.has(p.id)) {
-                        clickedProactiveIdsRef.current.add(p.id)
-                        void api
-                          .reportIntimacy('proactive_click', currentAvatarId)
-                          .then((res) => {
-                            if (res && (res.delta ?? 0) > 0) {
-                              onToast(`收到 ${activeChar.name} 的小纸条，羁绊 +${res.delta}`, 'success')
-                              void api.getTwinProfile().then(setProfile).catch(() => undefined)
-                            }
-                          })
-                          .catch(() => undefined)
-                      }
-                    }}
-                  >
-                    <div className="row" style={{ gap: 5, alignItems: 'center', marginBottom: 2 }}>
-                      <strong style={{ fontSize: 12 }}>{p.title}</strong>
-                      {p.aiGenerated && (
-                        <Sparkles size={10} color="var(--accent)" aria-label="AI 亲笔" />
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11.8, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-                      {p.content}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+                ) : displayProactive.length > 0 ? (
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    共 {displayProactive.length} 张
+                  </span>
+                ) : null}
+              </span>
+              <span className="twin-notebox-preview">
+                {hasUnreadNotes
+                  ? `最新：「${unreadProactive[0].title}」· 点击拆信`
+                  : displayProactive.length > 0
+                    ? `最近：「${displayProactive[0].title}」· 点击翻看`
+                    : '专注或聊天后，TA 会悄悄往铁盒里塞纸条'}
+              </span>
+            </span>
+
+            <ArrowRight size={14} className="twin-notebox-arrow" aria-hidden="true" />
+          </button>
 
           {/* 长期记忆抽屉 */}
           <div className="card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: 12 }}>
@@ -1629,6 +1793,7 @@ export function TwinPage({
 
             <div className="composer-box">
               <textarea
+                ref={chatInputRef}
                 placeholder={`对 ${activeChar.name} 说点什么…（Enter 发送，Shift+Enter 换行）`}
                 maxLength={500}
                 value={input}
@@ -1678,6 +1843,379 @@ export function TwinPage({
         onSwitchAvatar={handleSwitchAvatar}
         onToast={onToast}
       />
+      <AnimatePresence>
+        {noteBoxOpen && (
+          <motion.div
+            className="twin-notebox-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={handleCloseNoteBox}
+          >
+            <motion.div
+              className="twin-notebox-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${activeChar.name} 的小纸条盒`}
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="twin-notebox-modal-head">
+                <div className="row" style={{ gap: 12 }}>
+                  {activeNote ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setActiveNoteId(null)
+                        setNoteFlipped(false)
+                      }}
+                    >
+                      <ArrowLeft size={13} /> 返回铁盒
+                    </button>
+                  ) : (
+                    <img
+                      src={displayProactive.length > 0 ? noteBoxOpenImg : noteBoxClosedImg}
+                      alt=""
+                      className="twin-notebox-modal-sprite"
+                    />
+                  )}
+                  <div>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <img
+                        src={activeAvatarUrl}
+                        alt={activeChar.name}
+                        className="twin-notebox-avatar"
+                      />
+                      <strong style={{ fontSize: 16 }}>
+                        {activeNote ? `「${activeNote.title}」` : `${activeChar.name} 的私密小纸条盒`}
+                      </strong>
+                      {!activeNote && displayProactive.some((p) => p.aiGenerated) && (
+                        <span className="badge badge-gold" style={{ fontSize: 10.5 }}>
+                          <Sparkles size={10} /> 含 AI 亲笔
+                        </span>
+                      )}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                      {activeNote
+                        ? noteFlipped
+                          ? `纸条背面 · 与 ${activeChar.name} 的往来回笺永久珍藏在铁盒里`
+                          : '点击右上角翻面按钮，在纸条背面直接写下回信'
+                        : displayProactive.length > 0
+                          ? `盒中珍藏 ${displayProactive.length} 张纸条 · 点击拆开并翻到背面写回信`
+                          : '盒子暂时空空的，完成专注或聊几句后回来看看吧'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="row" style={{ gap: 8 }}>
+                  {activeNote ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        const next = !noteFlipped
+                        setNoteFlipped(next)
+                        if (next) {
+                          requestAnimationFrame(() => noteReplyInputRef.current?.focus())
+                        }
+                      }}
+                    >
+                      <RotateCw size={13} />
+                      {noteFlipped ? '翻回正面' : '翻到背面回信'}
+                    </button>
+                  ) : hasUnreadNotes ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={markAllVisibleNotesRead}
+                      title="把当前所有纸条标记为已读并合上盒盖"
+                    >
+                      <Check size={13} /> 全部已读
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="wr-close-btn"
+                    onClick={handleCloseNoteBox}
+                    aria-label="合上小纸条盒"
+                    title="合上盒子"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="twin-notebox-modal-body">
+                {displayProactive.length === 0 ? (
+                  <div className="twin-notebox-empty">
+                    <img
+                      src={noteBoxClosedImg}
+                      alt=""
+                      style={{
+                        width: 156,
+                        height: 142,
+                        objectFit: 'contain',
+                        opacity: 0.96,
+                        filter: 'drop-shadow(0 8px 18px rgba(0, 0, 0, 0.22))',
+                      }}
+                    />
+                    <div style={{ fontWeight: 600, fontSize: 14, marginTop: 8 }}>
+                      铁盒安静地合着呢
+                    </div>
+                    <div className="muted" style={{ fontSize: 12.5, maxWidth: 320, textAlign: 'center', lineHeight: 1.65 }}>
+                      完成一轮番茄钟、复习闪卡或和 {activeChar.name} 聊聊天后，TA 会悄悄把写给你的私密小纸条塞进盒子里。
+                    </div>
+                  </div>
+                ) : activeNote ? (
+                  <div className="twin-flip-stage">
+                    <motion.div
+                      className="twin-flip-inner"
+                      animate={{ rotateY: noteFlipped ? 180 : 0 }}
+                      transition={SPRING_FLIP}
+                    >
+                      {/* 纸条正面：学伴写给你的原信 */}
+                      <div className={`twin-flip-face twin-flip-front tint-${activeNoteIndex % 4}`}>
+                        <span className="twin-folded-tape" aria-hidden="true" />
+                        <div className="between" style={{ gap: 10 }}>
+                          <div className="row" style={{ gap: 10 }}>
+                            <img
+                              src={activeAvatarUrl}
+                              alt={activeChar.name}
+                              className="twin-flip-front-avatar"
+                            />
+                            <div>
+                              <div className="row" style={{ gap: 6 }}>
+                                <strong style={{ fontSize: 15 }}>{activeChar.name}</strong>
+                                {activeNote.aiGenerated && (
+                                  <span className="badge badge-gold" style={{ fontSize: 10 }}>
+                                    <Sparkles size={9} /> AI 亲笔
+                                  </span>
+                                )}
+                              </div>
+                              <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                                {activeNote.createdAt
+                                  ? new Date(activeNote.createdAt).toLocaleString([], {
+                                      month: 'numeric',
+                                      day: 'numeric',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : '刚刚塞进铁盒'}
+                              </div>
+                            </div>
+                          </div>
+                          {activeNote.replies.length > 0 && (
+                            <span className="badge badge-success" style={{ fontSize: 11 }}>
+                              背面已珍藏 {activeNote.replies.length} 条往来
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="twin-flip-front-title">{activeNote.title}</div>
+                        <div className="twin-flip-front-body">{activeNote.content}</div>
+
+                        <div className="between twin-flip-front-foot">
+                          <span className="muted" style={{ fontSize: 12 }}>
+                            {activeNote.replies.length > 0
+                              ? '翻到背面可以重温或继续写回信'
+                              : '首次翻面回信可获得 +5 羁绊'}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm btn-shimmer"
+                            onClick={() => {
+                              setNoteFlipped(true)
+                              requestAnimationFrame(() => noteReplyInputRef.current?.focus())
+                            }}
+                          >
+                            <MailOpen size={13} />
+                            {activeNote.replies.length > 0 ? '翻看背面往来' : '翻到背面写回信'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 纸条背面：手写横线信笺 + 双向往来 + 直接写回信 */}
+                      <div className={`twin-flip-face twin-flip-back tint-${activeNoteIndex % 4}`}>
+                        <span className="twin-folded-tape" aria-hidden="true" />
+                        <div className="between" style={{ gap: 8, paddingBottom: 10, borderBottom: '1px dashed var(--border)' }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <MailOpen size={14} color="var(--accent)" />
+                            <strong style={{ fontSize: 13.5 }}>纸条背面 · 往来信笺</strong>
+                            <span className="muted" style={{ fontSize: 11.5 }}>
+                              ({activeNote.replies.length} 条)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setNoteFlipped(false)}
+                          >
+                            <RotateCw size={12} /> 看原纸条
+                          </button>
+                        </div>
+
+                        <div className="twin-flip-thread">
+                          {activeNote.replies.length === 0 ? (
+                            <div className="twin-flip-thread-empty">
+                              <div style={{ fontWeight: 600, fontSize: 13 }}>背面还是空白信纸</div>
+                              <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                                在下方写一句话回应「{activeNote.title}」，{activeChar.name} 会顺着原纸条给你写回笺，并一起珍藏在铁盒里。
+                              </div>
+                            </div>
+                          ) : (
+                            activeNote.replies.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className={`twin-note-exchange ${rep.role === 'user' ? 'is-user' : 'is-assistant'}`}
+                              >
+                                <div className="between" style={{ gap: 8, marginBottom: 4 }}>
+                                  <span className="row" style={{ gap: 6, fontSize: 11.5, fontWeight: 600 }}>
+                                    {rep.role === 'assistant' && (
+                                      <img
+                                        src={activeAvatarUrl}
+                                        alt={activeChar.name}
+                                        className="twin-notebox-avatar"
+                                        style={{ width: 18, height: 18 }}
+                                      />
+                                    )}
+                                    <span>{rep.role === 'user' ? '我的回信' : `${activeChar.name} 的回笺`}</span>
+                                    {rep.ai_generated && (
+                                      <span className="badge badge-gold" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                                        <Sparkles size={8} /> AI 亲笔
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="muted" style={{ fontSize: 10.5 }}>
+                                    {new Date(rep.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                </div>
+                                <div className="twin-note-exchange-body">{rep.content}</div>
+                              </div>
+                            ))
+                          )}
+                          <div ref={noteRepliesEndRef} />
+                        </div>
+
+                        <div className="twin-flip-composer">
+                          <textarea
+                            ref={noteReplyInputRef}
+                            className="twin-flip-textarea"
+                            rows={2}
+                            maxLength={300}
+                            disabled={noteReplyBusy}
+                            value={noteReplyDraft}
+                            onChange={(e) => setNoteReplyDraft(e.target.value)}
+                            placeholder={`在纸条背面写句回信给 ${activeChar.name}…（Enter 寄出）`}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault()
+                                void handleSubmitNoteReply()
+                              }
+                            }}
+                          />
+                          <div className="between" style={{ gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+                            <label className="row muted" style={{ gap: 5, fontSize: 11.5, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={noteReplySyncChat}
+                                onChange={(e) => setNoteReplySyncChat(e.target.checked)}
+                              />
+                              同步到右侧聊天流
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={noteReplyBusy || !noteReplyDraft.trim()}
+                              onClick={() => void handleSubmitNoteReply()}
+                            >
+                              {noteReplyBusy ? (
+                                <>
+                                  <Loader2 size={12} className="spin" /> 正在等 TA 回笺…
+                                </>
+                              ) : (
+                                <>
+                                  <Send size={12} /> 写好并塞回铁盒
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  </div>
+                ) : (
+                  <div className="twin-notebox-grid">
+                    {displayProactive.map((p, idx) => {
+                      const isUnread = !readNoteIdSet.has(p.id)
+                      const tintClass = `tint-${idx % 4}`
+                      const replyCount = p.replies.length
+                      return (
+                        <div
+                          key={p.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`twin-folded-note ${tintClass} ${isUnread ? 'is-unread' : ''}`}
+                          onClick={() => handleOpenNoteCard(p.id, false)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              handleOpenNoteCard(p.id, false)
+                            }
+                          }}
+                        >
+                          <span className="twin-folded-tape" aria-hidden="true" />
+                          <div className="between" style={{ gap: 8, width: '100%' }}>
+                            <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                              <strong className="twin-folded-title">{p.title}</strong>
+                              {p.aiGenerated && (
+                                <span className="badge badge-gold" style={{ fontSize: 9.5, padding: '1px 5px', flexShrink: 0 }}>
+                                  <Sparkles size={9} /> AI 亲笔
+                                </span>
+                              )}
+                            </div>
+                            <div className="row" style={{ gap: 5, flexShrink: 0 }}>
+                              {replyCount > 0 && (
+                                <span className="twin-folded-replied-pill">
+                                  已回信 {Math.ceil(replyCount / 2)}
+                                </span>
+                              )}
+                              {isUnread && <span className="twin-folded-new">NEW</span>}
+                            </div>
+                          </div>
+                          <div className="twin-folded-content">{p.content}</div>
+                          <div className="between twin-folded-foot">
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              {p.createdAt
+                                ? new Date(p.createdAt).toLocaleDateString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                                : '刚刚塞进盒子'}
+                            </span>
+                            <button
+                              type="button"
+                              className="twin-folded-reply-btn"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleOpenNoteCard(p.id, true)
+                              }}
+                            >
+                              <MailOpen size={11} />
+                              {replyCount > 0 ? '翻看往来' : '翻面回信'}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {renderPokePortal()}
     </div>
   )

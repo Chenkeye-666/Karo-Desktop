@@ -48,6 +48,7 @@ ENDPOINTS = [
     ("twin", "GET", "/api/v1/twin/memories", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
     ("twin", "DELETE", "/api/v1/twin/memories/<int:memory_id>", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
     ("twin", "GET", "/api/v1/twin/proactive", "TWN-06", "B", "V0.3", "§3 TWN-06", False, "done"),
+    ("twin", "POST", "/api/v1/twin/proactive/<int:note_id>/reply", "TWN-09", "B", "V0.3", "§3 TWN-09", False, "done"),
     ("twin", "POST", "/api/v1/twin/intimacy", "TWN-07", "B", "W3", "§3 TWN-07", False, "done"),
     ("twin", "GET", "/api/v1/twin/mood", "TWN-05", "B", "W7", "§3 TWN-05", False, "done"),
     ("twin", "POST", "/api/v1/twin/mood/reset", "TWN-05", "B", "W7", "§3 TWN-05", False, "done"),
@@ -124,7 +125,7 @@ MYSQL_WIPE_TABLES = (
     "los_signal_feedback", "los_signal", "los_event", "los_profile",
     "palace_shelf_book", "palace_item", "palace_room", "palace_skin",
     "solve_session", "timer_checkin", "timer_session",
-    "notification_log", "twin_memory", "twin_message", "twin_bond", "twin_profile",
+    "twin_proactive_reply", "notification_log", "twin_memory", "twin_message", "twin_bond", "twin_profile",
     "user_oauth", "user_device", "user_profile", "user_account", "wrong_question",
 )
 

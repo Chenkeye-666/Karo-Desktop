@@ -30,7 +30,7 @@ def test_contract_endpoints_registered(app):
                 continue
             registered.add((rule.rule, method))
     expected = {(e[2], e[1]) for e in ENDPOINTS}
-    assert len(expected) == 81
+    assert len(expected) == 82
     assert registered == expected
 
 
@@ -51,7 +51,7 @@ def test_contract_markdown_matches_flask_routes_exactly(app):
                 continue
             flask_endpoints.add((method, _normalize_flask_rule(rule.rule)))
 
-    assert len(md_endpoints) == 81
+    assert len(md_endpoints) == 82
     assert md_endpoints == flask_endpoints
 
 
@@ -65,7 +65,7 @@ def test_contract_done_and_todo_statuses_match_api_md():
             key = (m.group(1), _normalize_contract_path(m.group(2)))
             md_is_future[key] = "Sprint 后续" in stripped
 
-    assert len(md_is_future) == 81
+    assert len(md_is_future) == 82
     for _, method, rule, _, _, sprint, _, _, status in ENDPOINTS:
         key = (method, _normalize_flask_rule(rule))
         expected_status = "todo" if md_is_future[key] else "done"
@@ -89,7 +89,7 @@ def test_all_patch_routes_covered_by_wechat_override(app):
 
 def test_route_count_and_seven_blueprints(app):
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/v1/")]
-    assert len(rules) == 81
+    assert len(rules) == 82
     assert set(app.blueprints) == {"account", "timer", "twin", "brain", "solve", "palace", "los"}
 
 

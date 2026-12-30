@@ -1161,5 +1161,87 @@ def test_twin_multistep_agent_tool_calling_end_to_end_and_guardrails(app, client
     assert any(e.get("type") == "done" and "普通模式" in e["data"]["message"]["content"] for e in e_deg)
 
 
+def test_proactive_note_flip_reply_and_sync(app, client, monkeypatch):
+    """TWN-09：铁盒小纸条背面翻面回信、持久化往来、防刷羁绊、同步聊天流与越权隔离。"""
+    from app.common import ai_client
+    from app.extensions import db
+    from app.modules.twin.models import NotificationLog
+
+    d_u1 = _login_user(client, "13800139911")
+    d_u2 = _login_user(client, "13800139912")
+    tok1, uid1 = d_u1["access_token"], d_u1["user"]["id"]
+    tok2 = d_u2["access_token"]
+
+    with app.app_context():
+        note = NotificationLog(
+            user_id=uid1,
+            scene="welcome",
+            title="藏在铁盒里的第一张纸条",
+            content="今天也别太紧张，先挑一道最顺手的题热热身吧！",
+            local_date="2026-12-30",
+            status="delivered",
+        )
+        db.session.add(note)
+        db.session.commit()
+        note_id = note.id
+
+    # 1. 无真实 Key 时走角色人设兜底回笺，首次回信赠送 +5 羁绊并同步至聊天流
+    r1 = client.post(
+        f"/api/v1/twin/proactive/{note_id}/reply",
+        json={"content": "收到啦，我这就去写两道高数题！", "avatar_id": "a3", "sync_to_chat": True},
+        headers=auth(tok1),
+    )
+    assert r1.status_code == 200
+    d1 = r1.get_json()["data"]
+    assert d1["user_reply"]["role"] == "user"
+    assert d1["assistant_reply"]["role"] == "assistant"
+    assert d1["assistant_reply"]["ai_generated"] is False
+    assert len(d1["note"]["replies"]) == 2
+    assert d1["intimacy_delta"] == 5
+    assert d1["synced_to_chat"] is True
+
+    # 校验聊天记录同步落地
+    r_msgs = client.get("/api/v1/twin/messages?avatar_id=a3", headers=auth(tok1))
+    assert r_msgs.status_code == 200
+    msg_texts = [m["content"] for m in r_msgs.get_json()["data"]["items"]]
+    assert any("【小纸条回信 · 藏在铁盒里的第一张纸条】收到啦" in t for t in msg_texts)
+
+    # 2. 配置真实 Key 后二次追回信：由 AI 顺着原纸条与历史往来手写回笺，且不重复刷羁绊
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-test-real")
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda messages, **kwargs: "哼，高数两道题写完记得给我检查，我把你的承诺记在纸条背面啦。",
+    )
+    r2 = client.post(
+        f"/api/v1/twin/proactive/{note_id}/reply",
+        json={"content": "写完就来向大小姐汇报！", "avatar_id": "a3", "sync_to_chat": False},
+        headers=auth(tok1),
+    )
+    assert r2.status_code == 200
+    d2 = r2.get_json()["data"]
+    assert d2["assistant_reply"]["ai_generated"] is True
+    assert "纸条背面" in d2["assistant_reply"]["content"]
+    assert d2["intimacy_delta"] == 0
+    assert len(d2["note"]["replies"]) == 4
+
+    # 3. 再次拉取 GET /twin/proactive（含静默/冷却分支）均须完整返回已保存的背面往来
+    r_list = client.get("/api/v1/twin/proactive", headers=auth(tok1))
+    assert r_list.status_code == 200
+    matched = [it for it in r_list.get_json()["data"]["items"] if it["id"] == note_id]
+    assert len(matched) == 1
+    assert len(matched[0]["replies"]) == 4
+
+    # 4. 越权保护：他人尝试回复该纸条返回 404 NOT_FOUND
+    r_other = client.post(
+        f"/api/v1/twin/proactive/{note_id}/reply",
+        json={"content": "冒充回信"},
+        headers=auth(tok2),
+    )
+    assert r_other.status_code == 404
+    assert r_other.get_json()["error"]["code"] == "NOT_FOUND"
+
+
+
 
 
