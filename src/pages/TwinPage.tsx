@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from '@floating-ui/react'
 import {
   AlertCircle,
@@ -222,7 +222,18 @@ export function TwinPage({
   const [liveToolRuns, setLiveToolRuns] = useState<TwinToolRunItem[]>([])
   const [msgToolRuns, setMsgToolRuns] = useState<Record<number, TwinToolRunItem[]>>({})
   const abortRef = useRef<AbortController | null>(null)
-  const streamEndRef = useRef<HTMLDivElement | null>(null)
+  const chatStreamRef = useRef<HTMLDivElement | null>(null)
+  const theaterLogRef = useRef<HTMLDivElement | null>(null)
+  const noteThreadRef = useRef<HTMLDivElement | null>(null)
+  const stickToBottomRef = useRef(true)
+  const scrollIntentRef = useRef<'instant' | 'smooth' | 'preserve' | 'follow'>('instant')
+  const prependAnchorRef = useRef<{
+    target: 'chat' | 'theater'
+    prevScrollHeight: number
+    prevScrollTop: number
+  } | null>(null)
+  const chatScrollRafRef = useRef<number | null>(null)
+  const theaterScrollRafRef = useRef<number | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const switchSeqRef = useRef(0)
   const [noteBoxOpen, setNoteBoxOpen] = useState(false)
@@ -233,7 +244,6 @@ export function TwinPage({
   const [noteReplySyncChat, setNoteReplySyncChat] = useState(true)
   const [noteReplyBusy, setNoteReplyBusy] = useState(false)
   const noteReplyInputRef = useRef<HTMLTextAreaElement | null>(null)
-  const noteRepliesEndRef = useRef<HTMLDivElement | null>(null)
 
   const [memTab, setMemTab] = useState<'list' | 'search'>('list')
   const [memories, setMemories] = useState<TwinMemoryItem[]>([])
@@ -401,6 +411,8 @@ export function TwinPage({
         void api
           .getTwinMessages(undefined, 30, currentAvatarId)
           .then((msgRes) => {
+            scrollIntentRef.current = 'instant'
+            stickToBottomRef.current = true
             setMessages([...(msgRes.items || [])].reverse())
             setNextBeforeId(msgRes.next_before_id)
           })
@@ -410,7 +422,13 @@ export function TwinPage({
       void api.listTwinMemories(undefined, 1, 30).then((memRes) => setMemories(memRes.items || [])).catch(() => undefined)
       scheduleDelayedMemoryRefresh()
       requestAnimationFrame(() => {
-        noteRepliesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+        const el = noteThreadRef.current
+        if (!el) return
+        if (typeof el.scrollTo === 'function') {
+          el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+        } else {
+          el.scrollTop = el.scrollHeight
+        }
       })
     } catch (err) {
       onToast(err instanceof Error ? err.message : '写回信失败，请稍后重试', 'error')
@@ -485,6 +503,8 @@ export function TwinPage({
       ])
       setProfile(prof)
       setMood(moodRes)
+      scrollIntentRef.current = 'instant'
+      stickToBottomRef.current = true
       setMessages([...(msgRes.items || [])].reverse())
       setNextBeforeId(msgRes.next_before_id)
       setMemories(memRes.items || [])
@@ -527,9 +547,126 @@ export function TwinPage({
     }
   }, [isActive, loadStudySnapshot, fetchProactiveNotes, profile?.avatar_id])
 
-  useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length, streamDraft])
+  const scrollChatToBottom = useCallback((behavior: 'instant' | 'smooth' = 'instant') => {
+    const el = chatStreamRef.current
+    if (!el) return
+    if (chatScrollRafRef.current !== null) {
+      cancelAnimationFrame(chatScrollRafRef.current)
+      chatScrollRafRef.current = null
+    }
+    if (behavior === 'smooth' && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    } else {
+      el.scrollTop = el.scrollHeight
+      // 双帧补齐，覆盖 display:none -> flex 恢复显示或 Markdown/字体初次撑高带来的高度差
+      chatScrollRafRef.current = requestAnimationFrame(() => {
+        const latestEl = chatStreamRef.current
+        if (latestEl && stickToBottomRef.current) {
+          latestEl.scrollTop = latestEl.scrollHeight
+        }
+        chatScrollRafRef.current = requestAnimationFrame(() => {
+          chatScrollRafRef.current = null
+          const settledEl = chatStreamRef.current
+          if (settledEl && stickToBottomRef.current) {
+            settledEl.scrollTop = settledEl.scrollHeight
+          }
+        })
+      })
+    }
+  }, [])
+
+  const handleChatStreamScroll = useCallback(() => {
+    const el = chatStreamRef.current
+    if (!el) return
+    const distToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    stickToBottomRef.current = distToBottom <= 120
+  }, [])
+
+  // 每次进入「AI 学伴」或切回日常对话模式时，在绘制前直接停在最新一条消息处
+  useLayoutEffect(() => {
+    if (!isActive || viewMode !== 'standard') return
+    stickToBottomRef.current = true
+    scrollChatToBottom('instant')
+  }, [isActive, viewMode, scrollChatToBottom])
+
+  // 消息变更（首次加载 / 切换学伴 / 发送 / 加载更早历史）时按语义决定定位策略
+  useLayoutEffect(() => {
+    if (!isActive || viewMode !== 'standard') return
+    const el = chatStreamRef.current
+    if (!el) return
+    const intent = scrollIntentRef.current
+    scrollIntentRef.current = 'follow'
+
+    if (intent === 'preserve') {
+      const anchor = prependAnchorRef.current
+      if (anchor?.target === 'chat') {
+        prependAnchorRef.current = null
+        const delta = el.scrollHeight - anchor.prevScrollHeight
+        el.scrollTop = anchor.prevScrollTop + Math.max(0, delta)
+      }
+      return
+    }
+
+    if (intent === 'instant') {
+      stickToBottomRef.current = true
+      scrollChatToBottom('instant')
+      return
+    }
+
+    if (intent === 'smooth') {
+      stickToBottomRef.current = true
+      scrollChatToBottom('smooth')
+      return
+    }
+
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [messages, isActive, viewMode, scrollChatToBottom])
+
+  // 流式输出文字与自主工具步骤展开时，若用户停在底部则平滑紧贴最新内容；主动上翻则不抢滚动条
+  useLayoutEffect(() => {
+    if (!isActive || viewMode !== 'standard') return
+    if (!streaming && !streamDraft && liveToolRuns.length === 0) return
+    if (!stickToBottomRef.current) return
+    const el = chatStreamRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [streaming, streamDraft, liveToolRuns.length, isActive, viewMode])
+
+  // 剧场模式「对话回顾」抽屉：打开直接看最新，点「加载更早对话」保持当前视线位置
+  useLayoutEffect(() => {
+    if (!isActive || viewMode !== 'theater' || theaterDrawer !== 'log') return
+    const el = theaterLogRef.current
+    if (!el) return
+    const anchor = prependAnchorRef.current
+    if (anchor?.target === 'theater') {
+      prependAnchorRef.current = null
+      const delta = el.scrollHeight - anchor.prevScrollHeight
+      el.scrollTop = anchor.prevScrollTop + Math.max(0, delta)
+      return
+    }
+    el.scrollTop = el.scrollHeight
+    if (theaterScrollRafRef.current !== null) {
+      cancelAnimationFrame(theaterScrollRafRef.current)
+    }
+    theaterScrollRafRef.current = requestAnimationFrame(() => {
+      theaterScrollRafRef.current = null
+      if (theaterLogRef.current) {
+        theaterLogRef.current.scrollTop = theaterLogRef.current.scrollHeight
+      }
+    })
+  }, [isActive, viewMode, theaterDrawer, messages])
+
+  // 小纸条背面往来信笺：翻到背面时自动滚到最新一条回笺
+  useLayoutEffect(() => {
+    if (!noteBoxOpen || !noteFlipped || activeNoteId === null) return
+    const el = noteThreadRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [noteBoxOpen, noteFlipped, activeNoteId, activeNote?.replies.length])
 
   useEffect(() => {
     return () => {
@@ -539,6 +676,8 @@ export function TwinPage({
       for (const tid of memoryRefreshTimersRef.current) clearTimeout(tid)
       memoryRefreshTimersRef.current = []
       if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+      if (chatScrollRafRef.current !== null) cancelAnimationFrame(chatScrollRafRef.current)
+      if (theaterScrollRafRef.current !== null) cancelAnimationFrame(theaterScrollRafRef.current)
     }
   }, [])
 
@@ -567,6 +706,8 @@ export function TwinPage({
       ])
       if (switchSeqRef.current !== seq) return
       setProfile(updated)
+      scrollIntentRef.current = 'instant'
+      stickToBottomRef.current = true
       setMessages([...(msgRes.items || [])].reverse())
       setNextBeforeId(msgRes.next_before_id)
       setPokeBubble(null)
@@ -687,6 +828,15 @@ export function TwinPage({
     const targetAvatarId = currentAvatarId
     try {
       const older = await api.getTwinMessages(nextBeforeId, 30, targetAvatarId)
+      const activeContainer = viewMode === 'theater' ? theaterLogRef.current : chatStreamRef.current
+      if (activeContainer) {
+        prependAnchorRef.current = {
+          target: viewMode === 'theater' ? 'theater' : 'chat',
+          prevScrollHeight: activeContainer.scrollHeight,
+          prevScrollTop: activeContainer.scrollTop,
+        }
+      }
+      scrollIntentRef.current = 'preserve'
       setMessages((prev) => [...[...(older.items || [])].reverse(), ...prev])
       setNextBeforeId(older.next_before_id)
     } catch (err) {
@@ -713,6 +863,8 @@ export function TwinPage({
       content,
       created_at: new Date().toISOString(),
     }
+    scrollIntentRef.current = 'smooth'
+    stickToBottomRef.current = true
     setMessages((prev) => [...prev, optimisticUser])
 
     try {
@@ -762,6 +914,7 @@ export function TwinPage({
             : {}),
         }
       )
+      scrollIntentRef.current = stickToBottomRef.current ? 'instant' : 'preserve'
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== optimisticUser.id),
         done.user_message,
@@ -1203,7 +1356,7 @@ export function TwinPage({
               </div>
 
               {theaterDrawer === 'log' ? (
-                <div className="studio-drawer-scroll col" style={{ gap: 10 }}>
+                <div ref={theaterLogRef} className="studio-drawer-scroll col" style={{ gap: 10 }}>
                   {nextBeforeId && (
                     <button className="btn btn-sm btn-ghost" onClick={() => void handleLoadMore()}>
                       加载更早对话
@@ -1639,7 +1792,11 @@ export function TwinPage({
             </div>
           )}
 
-          <div className="chat-stream">
+          <div
+            ref={chatStreamRef}
+            className="chat-stream"
+            onScroll={handleChatStreamScroll}
+          >
             <div className="chat-column">
               {nextBeforeId && (
                 <div style={{ textAlign: 'center' }}>
@@ -1793,7 +1950,6 @@ export function TwinPage({
                   </div>
                 </motion.div>
               )}
-              <div ref={streamEndRef} />
             </div>
           </div>
 
@@ -2084,7 +2240,7 @@ export function TwinPage({
                           </button>
                         </div>
 
-                        <div className="twin-flip-thread">
+                        <div ref={noteThreadRef} className="twin-flip-thread">
                           {activeNote.replies.length === 0 ? (
                             <div className="twin-flip-thread-empty">
                               <div style={{ fontWeight: 600, fontSize: 13 }}>背面还是空白信纸</div>
@@ -2123,7 +2279,6 @@ export function TwinPage({
                               </div>
                             ))
                           )}
-                          <div ref={noteRepliesEndRef} />
                         </div>
 
                         <div className="twin-flip-composer">
