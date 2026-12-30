@@ -28,11 +28,15 @@ export function computeNextVersion(currentVersion, bumpOrExplicit) {
 }
 
 function run(cmd, args, cwd) {
-  execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' })
+  execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' && cmd === 'pnpm' })
 }
 
 function capture(cmd, args, cwd) {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' }).trim()
+  return execFileSync(cmd, args, {
+    cwd,
+    encoding: 'utf8',
+    shell: process.platform === 'win32' && cmd === 'pnpm',
+  }).trim()
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
