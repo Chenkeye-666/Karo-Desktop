@@ -70,7 +70,8 @@ interface BrainPageProps {
 type BrainTab = 'notes' | 'files' | 'rag' | 'flashcards' | 'starmap' | 'diaries'
 type EditorView = 'split' | 'edit' | 'preview'
 
-const ALLOWED_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt']
+const ALLOWED_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'doc', 'docx', 'txt', 'md', 'markdown']
+const ALLOWED_FILE_ACCEPT = ALLOWED_EXTS.map((ext) => `.${ext}`).join(',')
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 interface SelectionPopover {
@@ -419,7 +420,8 @@ export function BrainPage({
     setUploading(true)
     try {
       for (const file of Array.from(fileList)) {
-        const ext = file.name.split('.').pop()?.toLowerCase() || ''
+        const dotIdx = file.name.lastIndexOf('.')
+        const ext = dotIdx > 0 ? file.name.slice(dotIdx + 1).toLowerCase() : ''
         if (!ALLOWED_EXTS.includes(ext)) {
           onToast(`不支持的文件格式：${file.name}`, 'error')
           continue
@@ -1124,7 +1126,7 @@ export function BrainPage({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.doc,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg"
+                accept={ALLOWED_FILE_ACCEPT}
                 style={{ display: 'none' }}
                 onChange={(e) => void handleUploadFiles(e.target.files)}
               />

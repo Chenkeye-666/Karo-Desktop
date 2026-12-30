@@ -10,6 +10,7 @@ const mockApi = vi.hoisted(() => ({
   updateBrainNote: vi.fn(),
   deleteBrainNote: vi.fn(),
   listBrainFiles: vi.fn(),
+  uploadBrainFile: vi.fn(),
   listBrainFlashcards: vi.fn(),
   listBrainDiaries: vi.fn(),
   listWrongs: vi.fn(),
@@ -149,5 +150,40 @@ describe('BrainPage core Markdown note save & optimistic lock flow', () => {
     })
     // 发生版本冲突时用户草稿必须完整保留，不能被清空
     expect(editor.value).toBe('本地刚写的重要推导')
+  })
+
+  it('allows uploading .md Markdown files through the files tab without rejecting extension', async () => {
+    const onToast = vi.fn()
+    mockApi.uploadBrainFile.mockResolvedValue({
+      id: 99,
+      title: '大学物理电磁学.md',
+      file_type: 'txt',
+      subject_tag: '大学物理',
+      parse_status: 'ok',
+      summary: '麦克斯韦方程组',
+      created_at: '2026-12-30T10:00:00Z',
+    })
+
+    const { container } = render(
+      <BrainPage
+        onToast={onToast}
+        isActive
+        userSubjects={['大学物理']}
+        onAddSubject={vi.fn().mockReturnValue(null)}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /资料库/ }))
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    expect(fileInput).toBeTruthy()
+    expect(fileInput.accept).toContain('.md')
+
+    const mdFile = new File(['# 麦克斯韦方程组\n高斯定律'], '大学物理电磁学.md', { type: 'text/markdown' })
+    fireEvent.change(fileInput, { target: { files: [mdFile] } })
+
+    await waitFor(() => {
+      expect(mockApi.uploadBrainFile).toHaveBeenCalledWith(mdFile, '大学物理')
+    })
+    expect(onToast).not.toHaveBeenCalledWith(expect.stringContaining('不支持'), 'error')
   })
 })
