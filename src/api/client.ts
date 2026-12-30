@@ -41,6 +41,8 @@ import type {
   TwinProactiveReplyResponse,
   TwinProfile,
   TwinQuickScene,
+  TwinStudySession,
+  TwinStudyStepStatus,
   TwinToolRunItem,
   CustomPersonaPayload,
   UserAccount,
@@ -531,11 +533,13 @@ class KaroApiClient {
       message: TwinMessage
       tool_runs?: TwinToolRunItem[]
       client_actions?: TwinAgentClientAction[]
+      study_session?: TwinStudySession | null
     }>,
     options?: {
       avatar_id?: TwinAvatarId
       user_call_name?: string
       quick_scene?: TwinQuickScene
+      study_session_id?: number | null
       custom_persona?: CustomPersonaPayload
     }
   ) {
@@ -544,6 +548,7 @@ class KaroApiClient {
       message: TwinMessage
       tool_runs?: TwinToolRunItem[]
       client_actions?: TwinAgentClientAction[]
+      study_session?: TwinStudySession | null
     }>(
       '/twin/messages',
       {
@@ -551,9 +556,48 @@ class KaroApiClient {
         ...(options?.avatar_id ? { avatar_id: options.avatar_id } : {}),
         ...(options?.user_call_name ? { user_call_name: options.user_call_name } : {}),
         ...(options?.quick_scene ? { quick_scene: options.quick_scene } : {}),
+        ...(options?.study_session_id ? { study_session_id: options.study_session_id } : {}),
         ...(options?.custom_persona ? { custom_persona: options.custom_persona } : {}),
       },
       handlers
+    )
+  }
+  listTwinStudySessions() {
+    return this.requestRaw<{ active: TwinStudySession | null; items: TwinStudySession[] }>(
+      'GET',
+      '/twin/study-sessions'
+    )
+  }
+  createTwinStudySession(payload: {
+    title?: string
+    subject_tag?: string
+    avatar_id?: TwinAvatarId
+    source_file_id?: number | null
+    steps?: Array<string | { title: string; chunk_start?: number; chunk_end?: number }>
+  }) {
+    return this.requestRaw<TwinStudySession>('POST', '/twin/study-sessions', { body: payload })
+  }
+  updateTwinStudySession(
+    sessionId: number,
+    payload: {
+      title?: string
+      subject_tag?: string
+      current_step_index?: number
+      next_chunk_offset?: number
+      status?: 'active' | 'completed' | 'archived'
+      step_index?: number
+      step_status?: TwinStudyStepStatus
+      step_note?: string
+    }
+  ) {
+    return this.requestRaw<TwinStudySession>('PATCH', `/twin/study-sessions/${sessionId}`, {
+      body: payload,
+    })
+  }
+  deleteTwinStudySession(sessionId: number) {
+    return this.requestRaw<{ deleted: boolean; id: number }>(
+      'DELETE',
+      `/twin/study-sessions/${sessionId}`
     )
   }
   reportIntimacy(eventType: 'chat' | 'proactive_click' | 'daily_login' | 'focus_complete', avatarId?: TwinAvatarId) {
@@ -568,6 +612,7 @@ class KaroApiClient {
     })
   }
   getTwinProactive(options?: {
+    avatar_id?: TwinAvatarId
     call_name?: string
     companion_name?: string
     companion_style?: string
@@ -578,6 +623,7 @@ class KaroApiClient {
       suppressed_reason: string | null
     }>('GET', '/twin/proactive', {
       query: {
+        avatar_id: options?.avatar_id,
         call_name: options?.call_name,
         companion_name: options?.companion_name,
         companion_style: options?.companion_style,

@@ -6578,6 +6578,10 @@ input[type='range'] {
   color: var(--user-bubble-text);
 }
 
+.twin-note-exchange.is-user .muted {
+  color: rgba(255, 255, 255, 0.74);
+}
+
 .twin-note-exchange.is-assistant {
   align-self: flex-start;
   max-width: 92%;
@@ -6995,4 +6999,240 @@ input[type='range'] {
   .settings-tile-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ==========================================================================
+   Twin Guided Study Tutor Bar & Launcher Modal
+   ========================================================================== */
+
+.twin-tutor-bar {
+  margin-top: 10px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.twin-tutor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 13px 9px;
+  flex-wrap: wrap;
+}
+
+.twin-tutor-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.twin-tutor-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.twin-tutor-titles {
+  min-width: 0;
+  flex: 1;
+}
+
+.twin-tutor-title {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.twin-tutor-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.twin-tutor-progress-track {
+  height: 3px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.twin-tutor-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--teal));
+  transition: width 0.3s ease;
+}
+
+.twin-tutor-drawer {
+  padding: 10px 13px 11px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.twin-tutor-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.twin-tutor-step-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.twin-tutor-step-row.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.twin-tutor-step-row.is-done {
+  opacity: 0.84;
+}
+
+.twin-tutor-check-btn {
+  border: none;
+  background: transparent;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.twin-tutor-step-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.twin-tutor-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.twin-tutor-step-row.is-done .twin-tutor-step-title {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.twin-tutor-status-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.twin-tutor-status-pill.is-in_progress {
+  background: var(--accent);
+  color: #fff;
+}
+
+.twin-tutor-status-pill.is-done {
+  background: rgba(66, 168, 131, 0.16);
+  color: var(--teal);
+}
+
+.twin-tutor-status-pill.is-review {
+  background: rgba(230, 168, 70, 0.18);
+  color: var(--warning);
+}
+
+.twin-tutor-drawer-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.twin-tutor-modal {
+  width: min(560px, 92vw);
+  max-height: 84vh;
+  overflow-y: auto;
+  border-radius: 20px;
+  padding: 20px 22px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.35));
+}
+
+.twin-tutor-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.twin-tutor-file-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.twin-tutor-file-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-card-hover);
+}
+
+.twin-tutor-file-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.twin-tutor-file-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-theme='rose'] .twin-tutor-bar {
+  border-color: rgba(240, 155, 176, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 243, 0.12);
+}
+
+[data-theme='rose'] .twin-tutor-status-pill.is-in_progress {
+  color: #14101b;
+}
+
+[data-theme='cuphead'] .twin-tutor-bar,
+[data-theme='cuphead'] .twin-tutor-modal {
+  border: 1.4px solid rgba(61, 40, 27, 0.4);
+  box-shadow: 2.5px 2.5px 0 rgba(61, 40, 27, 0.12);
 }

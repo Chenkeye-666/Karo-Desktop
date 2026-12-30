@@ -16,6 +16,8 @@ from app.modules.twin.schemas import (
     MoodResetSchema,
     ProactiveQuerySchema,
     ProactiveReplySchema,
+    StudySessionCreateSchema,
+    StudySessionUpdateSchema,
     TwinConfigSchema,
     TwinMessageSchema,
 )
@@ -73,6 +75,7 @@ def list_proactive():
         service.list_proactive(
             g.user_id,
             client_tz=g.client_tz,
+            avatar_id=params.get("avatar_id"),
             call_name=params.get("call_name"),
             companion_name=params.get("companion_name"),
             companion_style=params.get("companion_style"),
@@ -118,3 +121,29 @@ def list_memories():
 @auth_required
 def delete_memory(memory_id):
     return success(service.delete_memory(g.user_id, memory_id))
+
+
+@bp.get("/study-sessions")
+@auth_required
+def list_study_sessions():
+    return success(service.list_study_sessions(g.user_id))
+
+
+@bp.post("/study-sessions")
+@auth_required
+def create_study_session():
+    payload = StudySessionCreateSchema().load(get_json_object())
+    return success(service.create_study_session(g.user_id, payload), 201)
+
+
+@bp.patch("/study-sessions/<int:session_id>")
+@auth_required
+def update_study_session(session_id):
+    payload = StudySessionUpdateSchema().load(get_json_object())
+    return success(service.update_study_session(g.user_id, session_id, payload))
+
+
+@bp.delete("/study-sessions/<int:session_id>")
+@auth_required
+def delete_study_session(session_id):
+    return success(service.delete_study_session(g.user_id, session_id))

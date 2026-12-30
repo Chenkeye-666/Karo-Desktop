@@ -1,6 +1,6 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 81 端点 · V0.3 本地开发）
+# Karo API 契约（/api/v1 · 唯一真源 · 86 端点 · V0.3 本地开发）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（12 已实现）、`brain`（17 已实现）、`solve`（10 已实现）、`palace`（12 已实现）与 `los`（7 已实现）共 **81** 个契约端点（81 已实现）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（17 已实现）、`brain`（17 已实现）、`solve`（10 已实现）、`palace`（12 已实现）与 `los`（7 已实现）共 **86** 个契约端点（86 已实现）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
@@ -40,7 +40,7 @@
 - TMR-05 POST /timer/sessions/{id}/interrupt — 中断上报（Sprint W2 / 规格书 §2 TMR-05）
 - TMR-08 GET /timer/stats/month — 月度统计（Sprint W2 / 规格书 §2 TMR-08）
 
-## twin 数字孪生（学伴）（13 · B · W3-W4 / V0.3）
+## twin 数字孪生（学伴）（17 · B · W3-W4 / V0.3）
 - ★ TWN-02 POST /twin/config — 形象选择（Sprint W3 / 规格书 §3 TWN-02）
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
@@ -54,6 +54,10 @@
 - TWN-07 POST /twin/intimacy — 亲密度事件上报（Sprint W3 / 规格书 §3 TWN-07）
 - TWN-05 GET /twin/mood — 当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
 - TWN-05 POST /twin/mood/reset — 重置当前情绪状态（Sprint W7 / 规格书 §3 TWN-05）
+- TWN-10 GET /twin/study-sessions — 获取当前活跃与近期交互式带学复习计划（Sprint V0.3 / 规格书 §3 TWN-10）
+- TWN-10 POST /twin/study-sessions — 创建交互式带学计划（支持按资料库文件自动拆章）（Sprint V0.3 / 规格书 §3 TWN-10）
+- TWN-10 PATCH /twin/study-sessions/{id} — 更新带学节点进度、资料断点与归档/重启（Sprint V0.3 / 规格书 §3 TWN-10）
+- TWN-10 DELETE /twin/study-sessions/{id} — 删除指定带学复习计划（Sprint V0.3 / 规格书 §3 TWN-10）
 
 ## brain 智脑（学习大脑）（17 · B · W4 / V0.2 / V0.3）
 - ★ BRN-01 POST /brain/files — 上传并解析文件（Sprint W4 / 规格书 §4 BRN-01）
@@ -167,6 +171,7 @@
 
 ## V0.3 契约约定（`v0.3-dev` 隔离分支，待 V0.2 封板后合入）
 - **学伴长期记忆管理（`TWN-04`）**：`GET /twin/memories` 按 `created_at DESC, id DESC` 分页返回本人长期记忆 `{items, total, page, personalized_enabled}`（支持 `memory_type` 筛选，关闭 `personalized_rec` 后仍允许用户查看与清理旧记忆）；`DELETE /twin/memories/{id}` 删除本人单条记忆并固定返回 `200 {"data": {}, "meta": {...}}`。
+- **学伴交互式带学导师与复习闭环（`TWN-10`）**：`GET/POST/PATCH/DELETE /twin/study-sessions` 维护持久化带学计划（含知识点清单、当前焦点与资料精读断点 `next_chunk_offset`，传 `source_file_id` 自动提取全书章节目录），跨天跨 20 轮对话自动注入 Prompt 实现断点续讲；`POST /twin/messages` 支持 `quick_scene="tutor"` 与 `study_session_id`，并在 ReAct 工具集中提供 16 项全站闭环工具（含 `get_file_outline` 全书拆章、`manage_study_session` 进度推进、`review_flashcard` SM-2 打分、`update_wrong_status` 错题标掌握与 `record_wrong_question` 新盲区入错题本）。
 - **智脑 SM-2 复习闪卡（`BRN-08`）**：`POST /brain/flashcards`（`201`）创建手动或关联 `file`/`note` 闪卡（强校验本人归属与未软删状态，科目复用 9 科字典）；`GET /brain/flashcards` 支持 `due_only`/`subject_tag` 分页查询并返回 `{items, total, due_count, page}`；`POST /brain/flashcards/{id}/review` 提交 `quality(0..5)` 严格整数评分更新 SM-2 `ease_factor`（1.30–3.00）、`interval_days`（封顶 365 天）与 `due_at`；`DELETE /brain/flashcards/{id}` 软删并固定返回 `200 {}`。
 - **个人数据导出与 7 天冷静期注销（`ACC-08`）**：`POST /account/data-export`（`201`）生成只读可携带 JSON 导出快照 `{request, export_data}`（脱敏不暴露第三方 `openid`/`unionid`，DB `result_summary` 仅存聚合统计元信息，不触发跨模块写副作用）；`GET /account/data-requests` 分页查看本人申请记录 `{items, total, page}`；`POST /account/delete-request`（`201`）要求显式输入 `confirm_text="确认注销"` 进入 7 天冷静期（重复申请返回 `409 ACCOUNT_REQUEST_CONFLICT`，冷静期内仍允许导出与撤回）；`POST /account/delete-request/cancel`（`200`）撤回生效中的注销申请（无生效申请返回 `409 ACCOUNT_REQUEST_CONFLICT`）。
 - **记忆宫殿多房间与多皮肤扩展（`PLS-01/02/05/06/07/08`）**：

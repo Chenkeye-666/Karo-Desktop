@@ -121,7 +121,7 @@ export interface TimerMonthStats {
 // Twin
 export type TwinPresetAvatarId = 'a1' | 'a2' | 'a3' | 'a4'
 export type TwinAvatarId = TwinPresetAvatarId | 'custom' | `oc_${string}`
-export type TwinQuickScene = 'scold' | 'comfort' | 'plan' | 'quiz' | 'chat'
+export type TwinQuickScene = 'scold' | 'comfort' | 'plan' | 'quiz' | 'chat' | 'tutor'
 
 export interface CustomPersonaPayload {
   name: string
@@ -206,6 +206,7 @@ export interface TwinProactiveReplyItem {
 
 export interface TwinProactiveItem {
   id: number
+  avatar_id?: string
   scene: string
   title: string
   content: string
@@ -225,6 +226,37 @@ export interface TwinProactiveReplyResponse {
   level: number
   level_title: string
   synced_to_chat: boolean
+}
+
+export type TwinStudyStepStatus = 'pending' | 'in_progress' | 'done' | 'review'
+
+export interface TwinStudyStep {
+  id: string
+  title: string
+  status: TwinStudyStepStatus
+  chunk_start?: number
+  chunk_end?: number
+  note?: string
+}
+
+export interface TwinStudySession {
+  id: number
+  avatar_id: TwinAvatarId
+  title: string
+  subject_tag: string
+  source_file_id: number | null
+  source_file_title: string
+  next_chunk_offset: number
+  steps: TwinStudyStep[]
+  current_step_index: number
+  current_step: TwinStudyStep | null
+  total_steps: number
+  done_steps: number
+  review_steps: number
+  progress_pct: number
+  status: 'active' | 'completed' | 'archived'
+  created_at: string
+  updated_at: string
 }
 
 // Brain

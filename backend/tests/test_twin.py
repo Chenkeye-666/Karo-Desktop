@@ -990,7 +990,7 @@ def test_twin_multistep_agent_tool_calling_end_to_end_and_guardrails(app, client
         round_counter["n"] += 1
         step = round_counter["n"]
         if step == 1:
-            assert tools and len(tools) == 11
+            assert tools and len(tools) == 16
             yield {
                 "type": "tool_calls",
                 "tool_calls": [

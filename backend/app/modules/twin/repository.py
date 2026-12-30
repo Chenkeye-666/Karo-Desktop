@@ -13,6 +13,7 @@ from app.modules.twin.models import (
     TwinMessage,
     TwinProactiveReply,
     TwinProfile,
+    TwinStudySession,
     utcnow_naive,
 )
 
@@ -447,51 +448,57 @@ def update_twin_memory(
     return target
 
 
-def count_notifications_for_day(user_id, local_date):
-    """统计用户在指定客户端自然日已发主动消息数。（TWN-06）"""
-    return int(
-        db.session.execute(
-            db.select(func.count(NotificationLog.id)).where(
-                NotificationLog.user_id == user_id,
-                NotificationLog.local_date == local_date,
-            )
-        ).scalar()
-        or 0
+def count_notifications_for_day(user_id, local_date, *, avatar_id=None):
+    """统计用户在指定客户端自然日已发主动消息数（按角色隔离）。（TWN-06）"""
+    stmt = db.select(func.count(NotificationLog.id)).where(
+        NotificationLog.user_id == user_id,
+        NotificationLog.local_date == local_date,
     )
+    if avatar_id is not None:
+        stmt = stmt.where(NotificationLog.avatar_id == avatar_id)
+    return int(db.session.execute(stmt).scalar() or 0)
 
 
-def count_notifications_since(user_id, since_utc):
-    """统计用户在滚动时间窗口内已发主动消息数（防跨时区切换绕过日上限）。（TWN-06）"""
-    return int(
-        db.session.execute(
-            db.select(func.count(NotificationLog.id)).where(
-                NotificationLog.user_id == user_id,
-                NotificationLog.created_at >= since_utc,
-            )
-        ).scalar()
-        or 0
+def count_notifications_since(user_id, since_utc, *, avatar_id=None):
+    """统计用户在滚动时间窗口内已发主动消息数（防跨时区切换绕过日上限，按角色隔离）。（TWN-06）"""
+    stmt = db.select(func.count(NotificationLog.id)).where(
+        NotificationLog.user_id == user_id,
+        NotificationLog.created_at >= since_utc,
     )
+    if avatar_id is not None:
+        stmt = stmt.where(NotificationLog.avatar_id == avatar_id)
+    return int(db.session.execute(stmt).scalar() or 0)
 
 
-def has_recent_notification_for_scene(user_id, scene, since_utc):
-    """检查同类主动消息是否仍在冷却期内。（TWN-06）"""
-    row = db.session.execute(
-        db.select(NotificationLog.id)
-        .where(
-            NotificationLog.user_id == user_id,
-            NotificationLog.scene == scene,
-            NotificationLog.created_at >= since_utc,
-        )
-        .limit(1)
-    ).scalar_one_or_none()
+def has_recent_notification_for_scene(user_id, scene, since_utc, *, avatar_id=None):
+    """检查指定角色的同类主动消息是否仍在冷却期内。（TWN-06）"""
+    stmt = db.select(NotificationLog.id).where(
+        NotificationLog.user_id == user_id,
+        NotificationLog.scene == scene,
+        NotificationLog.created_at >= since_utc,
+    )
+    if avatar_id is not None:
+        stmt = stmt.where(NotificationLog.avatar_id == avatar_id)
+    row = db.session.execute(stmt.limit(1)).scalar_one_or_none()
     return row is not None
 
 
-def create_notification_log(user_id, *, scene, title, content, local_date, status="delivered", now=None):
-    """写入主动消息发送日志并 flush（不 commit）。（TWN-06）"""
+def create_notification_log(
+    user_id,
+    *,
+    scene,
+    title,
+    content,
+    local_date,
+    avatar_id="a1",
+    status="delivered",
+    now=None,
+):
+    """写入主动消息发送日志并 flush（按 avatar_id 隔离，不 commit）。（TWN-06）"""
     ts = now or utcnow_naive()
     rec = NotificationLog(
         user_id=user_id,
+        avatar_id=avatar_id or "a1",
         scene=scene,
         title=title,
         content=content,
@@ -504,14 +511,14 @@ def create_notification_log(user_id, *, scene, title, content, local_date, statu
     return rec
 
 
-def list_proactive_messages(user_id, *, limit=20):
-    """按 id 倒序查询本人最近主动消息列表（必须带 user_id）。（TWN-06）"""
+def list_proactive_messages(user_id, *, avatar_id=None, limit=20):
+    """按 id 倒序查询本人（可选按 avatar_id 隔离）最近主动消息列表。（TWN-06）"""
+    stmt = db.select(NotificationLog).where(NotificationLog.user_id == user_id)
+    if avatar_id is not None:
+        stmt = stmt.where(NotificationLog.avatar_id == avatar_id)
     return (
         db.session.execute(
-            db.select(NotificationLog)
-            .where(NotificationLog.user_id == user_id)
-            .order_by(NotificationLog.id.desc())
-            .limit(limit)
+            stmt.order_by(NotificationLog.id.desc()).limit(limit)
         )
         .scalars()
         .all()
@@ -586,3 +593,104 @@ def create_proactive_reply(user_id, *, notification_id, avatar_id, role, content
 def get_twin_mood(user_id):
     """查 twin_profile.emotion/mood_today；必须带 user_id。（TWN-05）"""
     return get_twin_profile(user_id)
+
+
+def get_active_study_session(user_id):
+    """获取当前用户正在进行中的带学复习计划（最多 1 个活跃焦点）。"""
+    return db.session.execute(
+        db.select(TwinStudySession)
+        .where(
+            TwinStudySession.user_id == user_id,
+            TwinStudySession.status == "active",
+        )
+        .order_by(TwinStudySession.updated_at.desc(), TwinStudySession.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def get_study_session_by_id(user_id, session_id):
+    """按 (user_id, session_id) 查单条带学计划（防越权）。"""
+    return db.session.execute(
+        db.select(TwinStudySession).where(
+            TwinStudySession.user_id == user_id,
+            TwinStudySession.id == session_id,
+        )
+    ).scalar_one_or_none()
+
+
+def list_study_sessions(user_id, *, limit=12):
+    """按活跃优先、最近更新倒序返回用户的带学计划列表。"""
+    status_order = case((TwinStudySession.status == "active", 0), else_=1)
+    return (
+        db.session.execute(
+            db.select(TwinStudySession)
+            .where(TwinStudySession.user_id == user_id)
+            .order_by(status_order.asc(), TwinStudySession.updated_at.desc(), TwinStudySession.id.desc())
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def archive_active_study_sessions(user_id, *, exclude_id=None, now=None):
+    """将用户其他进行中的带学计划归档为 archived，确保单焦点清晰（不 commit）。"""
+    ts = now or utcnow_naive()
+    stmt = db.select(TwinStudySession).where(
+        TwinStudySession.user_id == user_id,
+        TwinStudySession.status == "active",
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(TwinStudySession.id != exclude_id)
+    rows = db.session.execute(stmt).scalars().all()
+    for row in rows:
+        row.status = "archived"
+        row.updated_at = ts
+    if rows:
+        db.session.flush()
+    return len(rows)
+
+
+def create_study_session(
+    user_id,
+    *,
+    avatar_id,
+    title,
+    subject_tag,
+    source_file_id=None,
+    source_file_title="",
+    next_chunk_offset=0,
+    steps=None,
+    current_step_index=0,
+    now=None,
+):
+    """创建新的交互式带学计划并 flush（不 commit）。"""
+    ts = now or utcnow_naive()
+    rec = TwinStudySession(
+        user_id=user_id,
+        avatar_id=avatar_id,
+        title=title,
+        subject_tag=subject_tag,
+        source_file_id=source_file_id,
+        source_file_title=source_file_title or "",
+        next_chunk_offset=max(0, int(next_chunk_offset or 0)),
+        steps_json=list(steps or []),
+        current_step_index=max(0, int(current_step_index or 0)),
+        status="active",
+        created_at=ts,
+        updated_at=ts,
+    )
+    db.session.add(rec)
+    db.session.flush()
+    return rec
+
+
+def delete_study_session(user_id, session_id):
+    """按 (user_id, session_id) 删除带学计划（不 commit）。"""
+    res = db.session.execute(
+        db.delete(TwinStudySession).where(
+            TwinStudySession.user_id == user_id,
+            TwinStudySession.id == session_id,
+        )
+    )
+    return int(res.rowcount or 0)

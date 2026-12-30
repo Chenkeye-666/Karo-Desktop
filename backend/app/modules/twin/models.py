@@ -109,10 +109,12 @@ class NotificationLog(db.Model):
     __table_args__ = (
         db.Index("idx_notif_user_date", "user_id", "local_date"),
         db.Index("idx_notif_user_scene_time", "user_id", "scene", "created_at"),
+        db.Index("idx_notif_user_avatar_id", "user_id", "avatar_id", "id"),
     )
 
     id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
     user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
     scene = db.Column(db.String(32), nullable=False)
     title = db.Column(db.String(64), nullable=False, default="")
     content = db.Column(db.String(500), nullable=False)
@@ -123,8 +125,10 @@ class NotificationLog(db.Model):
     def to_dict(self, *, replies=None):
         raw_status = str(self.status or "delivered")
         is_ai = raw_status.startswith("ai:")
+        owner_avatar = (self.avatar_id or "").strip() or (raw_status[3:] if is_ai else "a1")
         return {
             "id": self.id,
+            "avatar_id": owner_avatar,
             "scene": self.scene,
             "title": self.title,
             "content": self.content,
@@ -160,4 +164,52 @@ class TwinProactiveReply(db.Model):
             "content": self.content,
             "ai_generated": bool(self.ai_generated),
             "created_at": iso_utc(self.created_at),
+        }
+
+
+class TwinStudySession(db.Model):
+    """持久化交互式带学复习计划：保存知识点清单、当前焦点与资料精读断点（跨天跨 20 轮不丢进度）。"""
+
+    __tablename__ = "twin_study_session"
+    __table_args__ = (
+        db.Index("idx_study_sess_user_status_time", "user_id", "status", "updated_at"),
+    )
+
+    id = db.Column(BIGINT_ID, primary_key=True, autoincrement=True)
+    user_id = db.Column(BIGINT_ID, db.ForeignKey("user_account.id"), nullable=False)
+    avatar_id = db.Column(db.String(32), nullable=False, default="a1")
+    title = db.Column(db.String(120), nullable=False)
+    subject_tag = db.Column(db.String(32), nullable=False, default="未分类")
+    source_file_id = db.Column(BIGINT_ID, nullable=True)
+    source_file_title = db.Column(db.String(160), nullable=False, default="")
+    next_chunk_offset = db.Column(db.Integer, nullable=False, default=0)
+    steps_json = db.Column(db.JSON, nullable=False, default=list)
+    current_step_index = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(16), nullable=False, default="active")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow_naive, onupdate=utcnow_naive)
+
+    def to_dict(self):
+        from app.modules.twin.tutor import compute_session_progress, normalize_study_steps
+
+        steps = normalize_study_steps(self.steps_json if isinstance(self.steps_json, list) else [])
+        prog = compute_session_progress(steps, int(self.current_step_index or 0))
+        return {
+            "id": self.id,
+            "avatar_id": self.avatar_id,
+            "title": self.title,
+            "subject_tag": self.subject_tag,
+            "source_file_id": self.source_file_id,
+            "source_file_title": self.source_file_title or "",
+            "next_chunk_offset": int(self.next_chunk_offset or 0),
+            "steps": steps,
+            "current_step_index": prog["current_step_index"],
+            "current_step": prog["current_step"],
+            "total_steps": prog["total_steps"],
+            "done_steps": prog["done_steps"],
+            "review_steps": prog["review_steps"],
+            "progress_pct": prog["progress_pct"],
+            "status": self.status,
+            "created_at": iso_utc(self.created_at),
+            "updated_at": iso_utc(self.updated_at),
         }

@@ -10,6 +10,7 @@ import {
   Clock,
   Film,
   Flame,
+  GraduationCap,
   Heart,
   History,
   Layers,
@@ -34,6 +35,7 @@ import { api } from '../api/client'
 import { AmbientParticles } from '../components/AmbientParticles'
 import { CompanionMediaStage } from '../components/CompanionMediaStage'
 import { CompanionStudioModal } from '../components/CompanionStudioModal'
+import { TwinTutorBar, TwinTutorLauncherModal } from '../components/TwinTutorPanel'
 import { type CompanionBrief, LosModuleBanner } from '../components/LosDispatchUI'
 import { NumberTicker } from '../components/MagicEffects'
 import { MarkdownView } from '../components/MarkdownView'
@@ -69,6 +71,8 @@ import type {
   TwinProactiveItem,
   TwinProfile,
   TwinQuickScene,
+  TwinStudySession,
+  TwinStudyStepStatus,
   TwinToolRunItem,
 } from '../types/api'
 import {
@@ -97,7 +101,7 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
   fact: '喜好/日常',
 }
 
-const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
+const QUICK_SCENE_ORDER: TwinQuickScene[] = ['tutor', 'scold', 'comfort', 'plan', 'quiz', 'chat']
 
 function noteBoxReadKey(avatarId: string): string {
   return `xingye_twin_read_notes_v1:${avatarId}`
@@ -250,6 +254,9 @@ export function TwinPage({
   const [memQuery, setMemQuery] = useState('')
   const [searchResults, setSearchResults] = useState<TwinMemoryItem[]>([])
   const [personalizedEnabled, setPersonalizedEnabled] = useState(true)
+  const [activeStudySession, setActiveStudySession] = useState<TwinStudySession | null>(null)
+  const [studySessions, setStudySessions] = useState<TwinStudySession[]>([])
+  const [tutorLauncherOpen, setTutorLauncherOpen] = useState(false)
 
   useEffect(() => {
     const onTourStep = (e: Event) => {
@@ -471,25 +478,40 @@ export function TwinPage({
   }, [])
 
   const clickedProactiveIdsRef = useRef<Set<number>>(new Set())
+  const proactiveSeqRef = useRef(0)
   const callNamesRef = useRef(callNames)
   callNamesRef.current = callNames
   const customOcsRef = useRef(customOcs)
   customOcsRef.current = customOcs
 
   const fetchProactiveNotes = useCallback(async (avatarId: TwinAvatarId) => {
+    const seq = ++proactiveSeqRef.current
     const ocs = customOcsRef.current
     const char = resolveCompanion(avatarId, ocs)
     const callName = (callNamesRef.current[avatarId] || char.defaultCallName || '').trim()
     const customOc = isCustomAvatarId(avatarId) ? ocs.find((c) => c.id === avatarId) : undefined
     try {
       const proRes = await api.getTwinProactive({
+        avatar_id: avatarId,
         call_name: callName || undefined,
         companion_name: customOc?.name?.trim() || undefined,
         companion_style: customOc?.style?.trim() || undefined,
       })
+      if (proactiveSeqRef.current !== seq) return
       setProactive(filterCleanProactive(proRes.items || []))
     } catch {
       // 小纸条为后台增强提醒，拉取失败不阻断学伴主页面
+    }
+  }, [])
+
+  const loadStudySessions = useCallback(async () => {
+    if (typeof api.listTwinStudySessions !== 'function') return
+    try {
+      const res = await api.listTwinStudySessions()
+      setActiveStudySession(res.active || null)
+      setStudySessions(res.items || [])
+    } catch {
+      // 带学计划为增强功能，静默失败不阻断学伴主界面
     }
   }, [])
 
@@ -510,8 +532,9 @@ export function TwinPage({
       setMemories(memRes.items || [])
       setPersonalizedEnabled(memRes.personalized_enabled)
 
-      // 异步拉取混合机制小纸条（不阻塞首屏渲染，同时带上当前称呼与自定义人设）
+      // 异步拉取混合机制小纸条与持久化带学计划（不阻塞首屏渲染）
       void fetchProactiveNotes(prof.avatar_id)
+      void loadStudySessions()
 
       // 为当前激活学伴登记今日首次问候羁绊（每角色每日幂等一次），若有加分立即刷新展示
       const loginRes = await api.reportIntimacy('daily_login', prof.avatar_id).catch(() => null)
@@ -522,7 +545,7 @@ export function TwinPage({
     } catch (err) {
       onToast(err instanceof Error ? err.message : '加载学伴数据失败', 'error')
     }
-  }, [fetchProactiveNotes, onToast])
+  }, [fetchProactiveNotes, loadStudySessions, onToast])
 
   useEffect(() => {
     void loadAll()
@@ -715,6 +738,7 @@ export function TwinPage({
       setHappyPulseActive(false)
       setPreviewStateOverride(null)
       setConfirmClearChat(false)
+      setProactive([])
       const nextChar = resolveCompanion(id, customOcs)
       notifyCompanionChanged(id)
       onToast(`已切换学伴：${nextChar.name}`, 'success')
@@ -909,6 +933,7 @@ export function TwinPage({
           avatar_id: targetAvatarId,
           user_call_name: activeCallName,
           quick_scene: quickScene,
+          study_session_id: activeStudySession?.id ?? null,
           ...(activeCustomOc
             ? { custom_persona: buildCustomPersonaPayload(activeCustomOc) }
             : {}),
@@ -920,6 +945,12 @@ export function TwinPage({
         done.user_message,
         done.message,
       ])
+      if (done.study_session !== undefined) {
+        setActiveStudySession(done.study_session || null)
+        if (done.tool_runs?.some((r) => r.name === 'manage_study_session')) {
+          void loadStudySessions()
+        }
+      }
       if (done.tool_runs && done.tool_runs.length > 0) {
         const finalizedRuns: TwinToolRunItem[] = done.tool_runs.map((r) => ({
           ...r,
@@ -970,6 +1001,84 @@ export function TwinPage({
     } finally {
       abortRef.current = null
       setStreaming(false)
+    }
+  }
+
+  async function handleContinueStudyStep(stepIndex?: number) {
+    if (!activeStudySession || streaming) return
+    let targetSession = activeStudySession
+    if (stepIndex !== undefined && stepIndex !== activeStudySession.current_step_index) {
+      try {
+        targetSession = await api.updateTwinStudySession(activeStudySession.id, {
+          current_step_index: stepIndex,
+        })
+        setActiveStudySession(targetSession)
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : '切换复习节点失败', 'error')
+        return
+      }
+    }
+    const step = targetSession.steps[targetSession.current_step_index] || targetSession.current_step
+    const stepLabel = step ? `第 ${targetSession.current_step_index + 1} 节「${step.title}」` : '当前进度'
+    const fileHint = targetSession.source_file_id
+      ? `（关联资料 file_id=${targetSession.source_file_id}，从第 ${targetSession.next_chunk_offset} 段继续精读）`
+      : ''
+    void handleSend(
+      `请接着带我复习「${targetSession.title}」的${stepLabel}${fileHint}：把这一小节核心直觉与易错点讲透，然后出 1 道小测考我。`,
+      'tutor'
+    )
+  }
+
+  async function handleToggleStudyStepStatus(stepIndex: number, nextStatus: TwinStudyStepStatus) {
+    if (!activeStudySession) return
+    try {
+      const updated = await api.updateTwinStudySession(activeStudySession.id, {
+        step_index: stepIndex,
+        step_status: nextStatus,
+      })
+      if (updated.status === 'completed') {
+        setActiveStudySession(null)
+        onToast(`恭喜通关全部 ${updated.total_steps} 节「${updated.title}」！`, 'success')
+      } else {
+        setActiveStudySession(updated)
+      }
+      void loadStudySessions()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '更新带学进度失败', 'error')
+    }
+  }
+
+  async function handleArchiveStudySession() {
+    if (!activeStudySession) return
+    try {
+      await api.updateTwinStudySession(activeStudySession.id, { status: 'archived' })
+      setActiveStudySession(null)
+      onToast('已归档本轮带学计划，随时可在「带学计划」里恢复续讲', 'info')
+      void loadStudySessions()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '归档带学计划失败', 'error')
+    }
+  }
+
+  async function handleResumeStudySession(sessionId: number) {
+    try {
+      const resumed = await api.updateTwinStudySession(sessionId, { status: 'active' })
+      setActiveStudySession(resumed)
+      onToast(`已恢复带学计划「${resumed.title}」断点进度`, 'success')
+      void loadStudySessions()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '恢复带学计划失败', 'error')
+    }
+  }
+
+  async function handleDeleteStudySession(sessionId: number) {
+    try {
+      await api.deleteTwinStudySession(sessionId)
+      if (activeStudySession?.id === sessionId) setActiveStudySession(null)
+      setStudySessions((prev) => prev.filter((s) => s.id !== sessionId))
+      onToast('已删除带学记录', 'info')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '删除失败', 'error')
     }
   }
 
@@ -1240,7 +1349,23 @@ export function TwinPage({
             <div className="vn-portrait-hint">戳一戳互动</div>
           </div>
         </div>
-        {renderPokePortal()}
+        <TwinTutorLauncherModal
+        open={tutorLauncherOpen}
+        companionName={activeChar.name}
+        avatarId={currentAvatarId}
+        sessions={studySessions}
+        onClose={() => setTutorLauncherOpen(false)}
+        onStartSession={(created, autoPrompt) => {
+          setActiveStudySession(created)
+          void loadStudySessions()
+          onToast(`已建好「${created.title}」（共 ${created.total_steps} 节），正在开讲第 1 节`, 'success')
+          void handleSend(autoPrompt, 'tutor')
+        }}
+        onResumeSession={handleResumeStudySession}
+        onDeleteSession={handleDeleteStudySession}
+        onToast={onToast}
+      />
+      {renderPokePortal()}
 
         {/* 底部经典 Galgame 对话框 */}
         <div className="vn-dialogue-shell">
@@ -1769,6 +1894,16 @@ export function TwinPage({
                   <Trash2 size={13} /> {confirmClearChat ? '确认清空？' : '清空对话'}
                 </button>
               )}
+              <button
+                className={`btn btn-sm ${activeStudySession ? 'btn-teal' : ''}`}
+                title="按资料库拆章或自定义主题开启逐节精讲带学"
+                onClick={() => setTutorLauncherOpen(true)}
+              >
+                <GraduationCap size={13} color={activeStudySession ? undefined : 'var(--accent)'} />
+                {activeStudySession
+                  ? `带学 ${activeStudySession.done_steps}/${activeStudySession.total_steps}`
+                  : '带学计划'}
+              </button>
               <button className="btn btn-sm" onClick={openMotionModal}>
                 <Film size={13} color="var(--teal)" /> 动态立绘
               </button>
@@ -1790,6 +1925,18 @@ export function TwinPage({
                 onFeedback={onFeedbackLosSignal}
               />
             </div>
+          )}
+
+          {activeStudySession && (
+            <TwinTutorBar
+              session={activeStudySession}
+              companionName={activeChar.name}
+              streaming={streaming}
+              onContinueStep={(idx) => void handleContinueStudyStep(idx)}
+              onToggleStepStatus={handleToggleStudyStepStatus}
+              onArchiveSession={handleArchiveStudySession}
+              onOpenLauncher={() => setTutorLauncherOpen(true)}
+            />
           )}
 
           <div
@@ -2396,6 +2543,22 @@ export function TwinPage({
           </motion.div>
         )}
       </AnimatePresence>
+      <TwinTutorLauncherModal
+        open={tutorLauncherOpen}
+        companionName={activeChar.name}
+        avatarId={currentAvatarId}
+        sessions={studySessions}
+        onClose={() => setTutorLauncherOpen(false)}
+        onStartSession={(created, autoPrompt) => {
+          setActiveStudySession(created)
+          void loadStudySessions()
+          onToast(`已建好「${created.title}」（共 ${created.total_steps} 节），正在开讲第 1 节`, 'success')
+          void handleSend(autoPrompt, 'tutor')
+        }}
+        onResumeSession={handleResumeStudySession}
+        onDeleteSession={handleDeleteStudySession}
+        onToast={onToast}
+      />
       {renderPokePortal()}
     </div>
   )

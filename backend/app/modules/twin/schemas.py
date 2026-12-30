@@ -56,7 +56,12 @@ class TwinMessageSchema(BaseSchema):
     quick_scene = fields.String(
         load_default=None,
         allow_none=True,
-        validate=validate.OneOf(["scold", "comfort", "plan", "quiz", "chat"]),
+        validate=validate.OneOf(["scold", "comfort", "plan", "quiz", "chat", "tutor"]),
+    )
+    study_session_id = fields.Integer(
+        load_default=None,
+        allow_none=True,
+        validate=validate.Range(min=1, max=MAX_INT64),
     )
     custom_persona = fields.Nested(CustomPersonaSchema, load_default=None, allow_none=True)
 
@@ -87,8 +92,9 @@ class MemorySearchSchema(BaseSchema):
 
 
 class ProactiveQuerySchema(BaseSchema):
-    """GET /twin/proactive（TWN-06）：可选传入当前称呼与自定义角色人设，供混合 AI 亲笔小纸条使用。"""
+    """GET /twin/proactive（TWN-06）：按角色隔离查询小纸条，可选传入称呼与自定义人设。"""
 
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
     call_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
     companion_name = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
     companion_style = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=240))
@@ -101,7 +107,7 @@ class ProactiveQuerySchema(BaseSchema):
             data = dict(data)
         else:
             return data
-        for key in ("call_name", "companion_name", "companion_style"):
+        for key in ("avatar_id", "call_name", "companion_name", "companion_style"):
             raw = data.get(key)
             if isinstance(raw, str):
                 val = raw.strip()
@@ -180,3 +186,63 @@ class MemoryListQuerySchema(BaseSchema):
             val = raw.strip().lower()
             data["memory_type"] = val or None
         return data
+
+
+class StudySessionStepSchema(BaseSchema):
+    """单个带学复习节点。"""
+
+    id = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=24))
+    title = fields.String(required=True, validate=validate.Length(min=1, max=80))
+    status = fields.String(
+        load_default="pending",
+        validate=validate.OneOf(["pending", "in_progress", "done", "review"]),
+    )
+    chunk_start = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=100_000))
+    chunk_end = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=100_000))
+    note = fields.String(load_default="", allow_none=True, validate=validate.Length(max=160))
+
+
+class StudySessionCreateSchema(BaseSchema):
+    """POST /twin/study-sessions：创建或按资料一键拆章启动交互式带学计划。"""
+
+    title = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=120))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
+    source_file_id = fields.Integer(
+        load_default=None,
+        allow_none=True,
+        validate=validate.Range(min=1, max=MAX_INT64),
+    )
+    steps = fields.List(fields.Raw(), load_default=None, allow_none=True, validate=validate.Length(max=20))
+
+    @pre_load
+    def strip_fields(self, data, **kwargs):
+        if isinstance(data, dict):
+            data = dict(data)
+            for key in ("title", "subject_tag"):
+                if isinstance(data.get(key), str):
+                    val = data[key].strip()
+                    data[key] = val or None
+        return data
+
+
+class StudySessionUpdateSchema(BaseSchema):
+    """PATCH /twin/study-sessions/{id}：更新知识点进度、断点或归档/重启计划。"""
+
+    title = fields.String(load_default=None, allow_none=True, validate=validate.Length(min=1, max=120))
+    subject_tag = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=32))
+    steps = fields.List(fields.Raw(), load_default=None, allow_none=True, validate=validate.Length(max=20))
+    current_step_index = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=20))
+    next_chunk_offset = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=100_000))
+    status = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=validate.OneOf(["active", "completed", "archived"]),
+    )
+    step_index = fields.Integer(load_default=None, allow_none=True, validate=validate.Range(min=0, max=20))
+    step_status = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=validate.OneOf(["pending", "in_progress", "done", "review"]),
+    )
+    step_note = fields.String(load_default=None, allow_none=True, validate=validate.Length(max=160))

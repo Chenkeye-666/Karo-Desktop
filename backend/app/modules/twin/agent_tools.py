@@ -16,18 +16,23 @@ from app.extensions import db
 
 logger = logging.getLogger(__name__)
 
-MAX_AGENT_TOOL_ROUNDS = 4
-MAX_TOTAL_TOOL_CALLS = 8
+MAX_AGENT_TOOL_ROUNDS = 5
+MAX_TOTAL_TOOL_CALLS = 10
 MAX_TOOL_RESULT_CHARS = 3600
 
 TOOL_LABELS: dict[str, str] = {
     "get_study_overview": "查询全站学习全景",
     "search_brain_files": "检索并阅读资料库",
+    "get_file_outline": "提取资料全书章节目录",
     "list_brain_notes": "检索并阅读学习笔记",
     "list_flashcards": "查阅 SM-2 闪卡库",
     "list_brain_diaries": "查阅学习日记",
     "list_recent_wrongs": "查阅错题本",
     "list_palace_contents": "查阅记忆宫殿藏书",
+    "manage_study_session": "更新带学复习进度",
+    "review_flashcard": "登记 SM-2 闪卡评分",
+    "update_wrong_status": "更新错题掌握状态",
+    "record_wrong_question": "记录抽查盲区进错题本",
     "create_flashcards": "批量制作 SM-2 闪卡",
     "create_study_note": "撰写 Markdown 笔记",
     "shelve_to_palace": "收入记忆宫殿书架",
@@ -299,6 +304,160 @@ AGENT_TOOL_SCHEMAS: list[dict] = [
                     },
                 },
                 "required": ["link_type", "link_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_file_outline",
+            "description": "提取资料库中某份长文件（PDF/Word/MD/TXT）的完整章节目录与每章对应的段落范围（chunk_start ~ chunk_end）。带用户逐章复习一份长资料时，应先调用此工具看全貌，再按章节的 chunk_start 调用 search_brain_files 逐节精读。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_id": {
+                        "type": "integer",
+                        "description": "资料库文件 ID（可先通过 search_brain_files 获取）。",
+                    },
+                    "max_sections": {
+                        "type": "integer",
+                        "description": "拆分的章节数量上限（3-16，默认 10）。",
+                    },
+                },
+                "required": ["file_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_study_session",
+            "description": "创建或更新用户的持久化带学复习进度清单（跨天、跨轮次自动保留断点）。开始带用户系统复习时调用 action='start'；每通关一节或需要标记待二刷时调用 action='advance' 推进进度与资料精读断点；全部完成或结束时调用 action='complete'。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start", "advance", "complete"],
+                        "description": "start=新建带学计划（自动归档旧计划），advance=更新当前/指定节点状态并推进断点，complete=结束并完成计划。",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "action='start' 时的复习计划标题，如「大学物理·电磁学冲刺」。",
+                    },
+                    "subject_tag": {
+                        "type": "string",
+                        "description": "科目名称，如「大学物理」「数字逻辑」。",
+                    },
+                    "source_file_id": {
+                        "type": "integer",
+                        "description": "可选关联资料库文件 ID；传入后若未传 steps，系统会自动按该资料全书目录生成复习清单。",
+                    },
+                    "steps": {
+                        "type": "array",
+                        "description": "可选自定义知识点清单（2-16 项），每项可为字符串或含 title/chunk_start/chunk_end 的对象。",
+                        "items": {"type": "string"},
+                    },
+                    "step_index": {
+                        "type": "integer",
+                        "description": "action='advance' 时要更新的节点序号（从 0 开始，不传则默认更新当前节点）。",
+                    },
+                    "step_status": {
+                        "type": "string",
+                        "enum": ["done", "review", "in_progress", "pending"],
+                        "description": "action='advance' 时写入该节点的状态（默认 done=已通关，review=卡壳需二刷）。",
+                    },
+                    "next_chunk_offset": {
+                        "type": "integer",
+                        "description": "可选：同步记录关联资料下一段精读断点序号。",
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "可选：记录本节掌握情况或易错备注（不超过 120 字）。",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "review_flashcard",
+            "description": "在对话抽查闪卡后，直接代用户提交 SM-2 间隔重复评分（0-5），更新该闪卡的下次复习时间。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "card_id": {
+                        "type": "integer",
+                        "description": "闪卡 ID（来自 list_flashcards）。",
+                    },
+                    "quality": {
+                        "type": "integer",
+                        "description": "回忆质量评分（0-5 整数）：0=完全忘记，1-2=答错或严重卡壳，3=勉强想起，4=准确答出，5=秒答精通。",
+                    },
+                },
+                "required": ["card_id", "quality"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_wrong_status",
+            "description": "在对话抽查或讲解已有错题后，更新该错题的复习状态（reviewed=已复盘，mastered=已掌握）并可选补充错因。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "wrong_id": {
+                        "type": "integer",
+                        "description": "错题 ID（来自 list_recent_wrongs）。",
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": ["reviewed", "mastered"],
+                        "description": "reviewed=已复盘但仍需巩固，mastered=已彻底掌握。",
+                    },
+                    "wrong_reason": {
+                        "type": "string",
+                        "description": "可选：补充或修正错因总结。",
+                    },
+                },
+                "required": ["wrong_id", "review_status"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "record_wrong_question",
+            "description": "在对话小测或抽查中发现用户答错/卡壳的新题或核心盲区时，直接收入 AI 解题室错题本供后续二刷。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question_text": {
+                        "type": "string",
+                        "description": "错题题干或抽查问题（4-600 字）。",
+                    },
+                    "answer": {
+                        "type": "string",
+                        "description": "标准答案与核心解析（2-800 字）。",
+                    },
+                    "subject_tag": {
+                        "type": "string",
+                        "description": "所属科目，如「大学物理」「数字逻辑」。",
+                    },
+                    "wrong_reason": {
+                        "type": "string",
+                        "description": "用户的卡壳点或易错原因（可选）。",
+                    },
+                    "knowledge_tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "1-4 个知识点标签（可选）。",
+                    },
+                },
+                "required": ["question_text", "answer"],
             },
         },
     },
@@ -1243,14 +1402,375 @@ def _tool_start_focus_timer(user_id: int, args: dict, *, client_tz=None) -> dict
     }
 
 
+def _tool_get_file_outline(user_id: int, args: dict, *, client_tz=None, avatar_id=None) -> dict:
+    del client_tz, avatar_id
+    from app.modules.brain.models import BrainChunk, BrainFile
+    from app.modules.twin import tutor as tutor_engine
+
+    try:
+        file_id = int(args.get("file_id") or 0)
+    except (ValueError, TypeError):
+        file_id = 0
+    if file_id < 1:
+        return {
+            "ok": False,
+            "summary": "缺少有效的 file_id，请先调用 search_brain_files 查看文件编号",
+            "data": {"error": "invalid_file_id"},
+            "client_action": None,
+        }
+
+    try:
+        max_sections = max(3, min(16, int(args.get("max_sections") or 10)))
+    except (ValueError, TypeError):
+        max_sections = 10
+
+    f = db.session.execute(
+        db.select(BrainFile).where(
+            BrainFile.user_id == user_id,
+            BrainFile.id == file_id,
+            BrainFile.deleted_at.is_(None),
+        )
+    ).scalar_one_or_none()
+    if f is None:
+        return {
+            "ok": False,
+            "summary": f"未找到编号 #{file_id} 的资料文件",
+            "data": {"error": "file_not_found"},
+            "client_action": None,
+        }
+
+    chunks = (
+        db.session.execute(
+            db.select(BrainChunk)
+            .where(
+                BrainChunk.user_id == user_id,
+                BrainChunk.source_type == "file",
+                BrainChunk.source_id == f.id,
+            )
+            .order_by(BrainChunk.seq.asc())
+        )
+        .scalars()
+        .all()
+    )
+    if not chunks:
+        return {
+            "ok": True,
+            "summary": f"资料《{f.title}》暂无可拆分正文切片（状态：{f.parse_status}）",
+            "data": {
+                "file": {"id": f.id, "title": f.title, "subject_tag": f.subject_tag, "parse_status": f.parse_status},
+                "total_chunks": 0,
+                "sections": [],
+            },
+            "client_action": {
+                "target_module": "brain",
+                "label": f"打开资料《{f.title[:10]}》",
+                "payload": {"tab": "files", "file_id": f.id},
+            },
+        }
+
+    sections = tutor_engine.extract_file_outline(
+        [{"seq": int(c.seq), "content": c.content or ""} for c in chunks],
+        max_sections=max_sections,
+    )
+    return {
+        "ok": True,
+        "summary": f"已为《{f.title}》拆出 {len(sections)} 个复习章节（共 {len(chunks)} 段正文）",
+        "data": {
+            "file": {"id": f.id, "title": f.title, "subject_tag": f.subject_tag},
+            "total_chunks": len(chunks),
+            "sections": sections,
+        },
+        "client_action": {
+            "target_module": "brain",
+            "label": f"打开资料《{f.title[:10]}》",
+            "payload": {"tab": "files", "file_id": f.id},
+        },
+    }
+
+
+def _tool_manage_study_session(user_id: int, args: dict, *, client_tz=None, avatar_id=None) -> dict:
+    del client_tz
+    from app.modules.twin import repository as twin_repo
+    from app.modules.twin import service as twin_service
+
+    action = str(args.get("action") or "").strip().lower()
+    if action not in ("start", "advance", "complete"):
+        return {
+            "ok": False,
+            "summary": "manage_study_session 的 action 必须为 start / advance / complete",
+            "data": {"error": "invalid_action"},
+            "client_action": None,
+        }
+
+    if action == "start":
+        raw_fid = args.get("source_file_id")
+        source_file_id = None
+        if raw_fid is not None:
+            try:
+                fid = int(raw_fid)
+                if fid > 0:
+                    source_file_id = fid
+            except (ValueError, TypeError):
+                source_file_id = None
+        payload = {
+            "title": str(args.get("title") or "").strip()[:120] or None,
+            "subject_tag": str(args.get("subject_tag") or "").strip()[:32] or None,
+            "avatar_id": avatar_id or None,
+            "source_file_id": source_file_id,
+            "steps": args.get("steps") if isinstance(args.get("steps"), list) else None,
+        }
+        sess = twin_service.create_study_session(user_id, payload)
+        total = sess.get("total_steps", 0)
+        cur = sess.get("current_step") or {}
+        cur_hint = f"，当前第 1 节「{cur.get('title')}」" if cur.get("title") else ""
+        return {
+            "ok": True,
+            "summary": f"已建立带学计划「{sess['title']}」（共 {total} 节{cur_hint}）",
+            "data": {"session": sess},
+            "client_action": None,
+        }
+
+    active = twin_repo.get_active_study_session(user_id)
+    if active is None:
+        return {
+            "ok": False,
+            "summary": "当前还没有进行中的复习计划，请先调用 manage_study_session(action='start') 建立清单",
+            "data": {"error": "no_active_session"},
+            "client_action": None,
+        }
+
+    if action == "complete":
+        sess = twin_service.update_study_session(user_id, active.id, {"status": "completed"})
+        return {
+            "ok": True,
+            "summary": f"已圆满完成带学计划「{sess['title']}」（{sess['done_steps']}/{sess['total_steps']} 节）",
+            "data": {"session": sess},
+            "client_action": None,
+        }
+
+    # action == "advance"
+    raw_idx = args.get("step_index")
+    step_index = active.current_step_index
+    if raw_idx is not None:
+        try:
+            step_index = max(0, int(raw_idx))
+        except (ValueError, TypeError):
+            step_index = active.current_step_index
+
+    step_status = str(args.get("step_status") or "done").strip().lower()
+    if step_status not in ("done", "review", "in_progress", "pending"):
+        step_status = "done"
+
+    update_payload: dict = {
+        "step_index": step_index,
+        "step_status": step_status,
+    }
+    if args.get("next_chunk_offset") is not None:
+        try:
+            update_payload["next_chunk_offset"] = max(0, int(args["next_chunk_offset"]))
+        except (ValueError, TypeError):
+            pass
+    if args.get("note"):
+        update_payload["step_note"] = str(args.get("note") or "").strip()[:160]
+
+    sess = twin_service.update_study_session(user_id, active.id, update_payload)
+    status_cn = {"done": "已通关", "review": "记为待二刷", "in_progress": "学习中", "pending": "待学"}.get(step_status, "已更新")
+    next_cur = sess.get("current_step") or {}
+    if sess.get("status") == "completed":
+        summary = f"「{sess['title']}」全部 {sess['total_steps']} 节已通关完成！"
+    elif next_cur.get("title"):
+        summary = f"进度已更新（{sess['done_steps']}/{sess['total_steps']}，该节{status_cn}），下一节：「{next_cur['title']}」"
+    else:
+        summary = f"带学进度已更新（{sess['done_steps']}/{sess['total_steps']}，该节{status_cn}）"
+    return {
+        "ok": True,
+        "summary": summary,
+        "data": {"session": sess},
+        "client_action": None,
+    }
+
+
+def _tool_review_flashcard(user_id: int, args: dict, *, client_tz=None, avatar_id=None) -> dict:
+    del client_tz, avatar_id
+    from app.modules.brain import service as brain_service
+
+    raw_card_id = args.get("card_id")
+    raw_quality = args.get("quality")
+    if isinstance(raw_card_id, bool) or isinstance(raw_quality, bool):
+        return {
+            "ok": False,
+            "summary": "闪卡编号或评分参数格式无效",
+            "data": {"error": "invalid_params"},
+            "client_action": None,
+        }
+    try:
+        card_id = int(raw_card_id)
+        quality = int(raw_quality)
+    except (ValueError, TypeError):
+        return {
+            "ok": False,
+            "summary": "需要有效的整数 card_id 与 quality（0-5）",
+            "data": {"error": "invalid_params"},
+            "client_action": None,
+        }
+    if card_id < 1 or not (0 <= quality <= 5):
+        return {
+            "ok": False,
+            "summary": "quality 必须为 0 到 5 之间的整数",
+            "data": {"error": "invalid_quality"},
+            "client_action": None,
+        }
+
+    reviewed = brain_service.review_flashcard(user_id, card_id, {"quality": quality})
+    interval_days = int(reviewed.get("interval_days") or 1)
+    front_preview = str(reviewed.get("front") or "")[:24]
+    return {
+        "ok": True,
+        "summary": f"闪卡「{front_preview}」已按 {quality}/5 分登记 SM-2，下次复习间隔 {interval_days} 天",
+        "data": {
+            "card_id": card_id,
+            "quality": quality,
+            "interval_days": interval_days,
+            "repetitions": reviewed.get("repetitions"),
+            "due_at": reviewed.get("due_at"),
+        },
+        "client_action": {
+            "target_module": "brain",
+            "label": "去闪卡库查看",
+            "payload": {"tab": "flashcards"},
+        },
+    }
+
+
+def _tool_update_wrong_status(user_id: int, args: dict, *, client_tz=None, avatar_id=None) -> dict:
+    del client_tz, avatar_id
+    from app.modules.solve import service as solve_service
+
+    raw_wid = args.get("wrong_id")
+    if isinstance(raw_wid, bool):
+        raw_wid = 0
+    try:
+        wrong_id = int(raw_wid or 0)
+    except (ValueError, TypeError):
+        wrong_id = 0
+    review_status = str(args.get("review_status") or "").strip().lower()
+    if wrong_id < 1 or review_status not in ("reviewed", "mastered"):
+        return {
+            "ok": False,
+            "summary": "需要有效的 wrong_id 与 review_status（reviewed 或 mastered）",
+            "data": {"error": "invalid_params"},
+            "client_action": None,
+        }
+
+    payload: dict = {"review_status": review_status}
+    if isinstance(args.get("wrong_reason"), str) and args["wrong_reason"].strip():
+        payload["wrong_reason"] = args["wrong_reason"].strip()[:500]
+
+    updated = solve_service.update_wrong(user_id, wrong_id, payload)
+    label_cn = "已掌握" if review_status == "mastered" else "已复盘"
+    return {
+        "ok": True,
+        "summary": f"错题 #{wrong_id} 已标记为「{label_cn}」",
+        "data": {
+            "wrong_id": wrong_id,
+            "review_status": updated.get("review_status"),
+            "subject_tag": updated.get("subject_tag"),
+        },
+        "client_action": {
+            "target_module": "solve",
+            "label": "查看错题本",
+            "payload": {"tab": "wrongs", "subject_tag": updated.get("subject_tag") or ""},
+        },
+    }
+
+
+def _tool_record_wrong_question(user_id: int, args: dict, *, client_tz=None, avatar_id=None) -> dict:
+    del client_tz, avatar_id
+    from app.common.subjects import normalize_subject_tag
+    from app.modules.solve import repository as solve_repo
+    from app.modules.solve.models import REVIEW_STATUS_NEW
+    from app.modules.solve.service import question_hash
+
+    question_text = str(args.get("question_text") or "").strip()[:1200]
+    answer = str(args.get("answer") or "").strip()[:1500]
+    if len(question_text) < 4 or len(answer) < 1:
+        return {
+            "ok": False,
+            "summary": "记入错题本需要完整的题目内容（question_text）和标准答案（answer）",
+            "data": {"error": "invalid_wrong_question"},
+            "client_action": None,
+        }
+
+    subject_tag = normalize_subject_tag(str(args.get("subject_tag") or "").strip() or None)
+    wrong_reason = str(args.get("wrong_reason") or "").strip()[:500]
+    raw_tags = args.get("knowledge_tags")
+    knowledge_tags = (
+        [str(t).strip()[:24] for t in raw_tags if isinstance(t, str) and t.strip()][:4]
+        if isinstance(raw_tags, list)
+        else []
+    )
+
+    q_hash = question_hash(question_text)
+    existing = solve_repo.get_wrong_by_hash(user_id, q_hash)
+    if existing is not None:
+        if wrong_reason and wrong_reason != (existing.wrong_reason or ""):
+            existing.wrong_reason = wrong_reason
+            db.session.commit()
+        return {
+            "ok": True,
+            "summary": f"该题已在「{existing.subject_tag}」错题本中（#{existing.id}）",
+            "data": {"wrong_id": existing.id, "duplicate": True, "subject_tag": existing.subject_tag},
+            "client_action": {
+                "target_module": "solve",
+                "label": f"查看{existing.subject_tag}错题本",
+                "payload": {"tab": "wrongs", "subject_tag": existing.subject_tag},
+            },
+        }
+
+    rec = solve_repo.create_wrong_question(
+        user_id,
+        {
+            "session_id": None,
+            "question_text": question_text,
+            "question_hash": q_hash,
+            "subject_tag": subject_tag,
+            "answer": answer,
+            "knowledge_tags": knowledge_tags,
+            "wrong_reason": wrong_reason,
+            "review_status": REVIEW_STATUS_NEW,
+        },
+    )
+    db.session.commit()
+    return {
+        "ok": True,
+        "summary": f"已将这道「{subject_tag}」盲区题收入错题本（#{rec.id}）",
+        "data": {
+            "wrong_id": rec.id,
+            "duplicate": False,
+            "subject_tag": subject_tag,
+            "question_preview": question_text[:60],
+        },
+        "client_action": {
+            "target_module": "solve",
+            "label": f"去错题本查看（{subject_tag}）",
+            "payload": {"tab": "wrongs", "subject_tag": subject_tag},
+        },
+    }
+
+
 _TOOL_HANDLERS = {
     "get_study_overview": _tool_get_study_overview,
     "search_brain_files": _tool_search_brain_files,
+    "get_file_outline": _tool_get_file_outline,
     "list_brain_notes": _tool_list_brain_notes,
     "list_flashcards": _tool_list_flashcards,
     "list_brain_diaries": _tool_list_brain_diaries,
     "list_recent_wrongs": _tool_list_recent_wrongs,
     "list_palace_contents": _tool_list_palace_contents,
+    "manage_study_session": _tool_manage_study_session,
+    "review_flashcard": _tool_review_flashcard,
+    "update_wrong_status": _tool_update_wrong_status,
+    "record_wrong_question": _tool_record_wrong_question,
     "create_flashcards": _tool_create_flashcards,
     "create_study_note": _tool_create_study_note,
     "shelve_to_palace": _tool_shelve_to_palace,
@@ -1258,7 +1778,7 @@ _TOOL_HANDLERS = {
 }
 
 
-def execute_agent_tool(user_id: int, name: str, raw_arguments, *, client_tz=None) -> dict:
+def execute_agent_tool(user_id: int, name: str, raw_arguments, *, client_tz=None, avatar_id=None) -> dict:
     """安全调度执行单个 Agent 工具并保证永不抛出未捕获异常。"""
     tool_name = str(name or "").strip()
     handler = _TOOL_HANDLERS.get(tool_name)
@@ -1272,8 +1792,15 @@ def execute_agent_tool(user_id: int, name: str, raw_arguments, *, client_tz=None
 
     args = _parse_tool_args(raw_arguments)
     try:
-        res = handler(user_id, args, client_tz=client_tz)
-        return res
+        if tool_name in (
+            "get_file_outline",
+            "manage_study_session",
+            "review_flashcard",
+            "update_wrong_status",
+            "record_wrong_question",
+        ):
+            return handler(user_id, args, client_tz=client_tz, avatar_id=avatar_id)
+        return handler(user_id, args, client_tz=client_tz)
     except ApiError as err:
         db.session.rollback()
         return {

@@ -19,6 +19,7 @@ from app.modules.account import service as account_service
 from app.modules.twin import agent_tools
 from app.modules.twin import memory as memory_engine
 from app.modules.twin import repository
+from app.modules.twin import tutor as tutor_engine
 from app.modules.twin.models import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -66,15 +67,11 @@ PROACTIVE_CRUSHED_FORBIDDEN = (
     "打卡",
     "刷题",
     "刷错题",
-    "抓紧",
-    "赶紧",
-    "必须",
-    "拖延",
-    "偷懒",
     "快学",
     "冲刺",
     "欠账",
-    "硬扛",
+    "背完",
+    "做题",
     "别歇",
 )
 PROACTIVE_META_LEAK_WORDS = (
@@ -174,6 +171,12 @@ _QUICK_SCENE_GUIDANCE = {
     "comfort": "【情景：学不动了求哄】对方现在有些累、提不起劲或自我怀疑，请用你的角色方式好好哄一哄、给予情绪价值，绝不催促说教，给一个极温柔的小台阶。",
     "plan": "【情景：拆解今晚任务】请结合对方当前学习情况，用清晰简洁的 3 步帮他拆好接下来 1–2 小时的复习节奏。",
     "quiz": "【情景：抽查记忆】请按你的角色口吻，围绕对方近期薄弱科目或刚提到的知识点，出一道简短精准的快问快答来考考他（先出题，等他回答）。",
+    "tutor": (
+        "【情景：交互式精讲带学】你现在是对方的一对一互动复习导师。"
+        "若对方提到具体资料，请先用 get_file_outline 拆出全书章节目录，再用 manage_study_session(action='start') 建立持久化复习清单，"
+        "然后按当前章节的 chunk_start 调用 search_brain_files(file_id=..., chunk_offset=...) 精读正文。"
+        "每次只聚焦 1 个小节讲透核心直觉、公式推导与易错点，讲完后出 1 道精准小测或费曼提问并停下来等对方作答，绝不一口气灌完所有章节。"
+    ),
     "chat": "【情景：轻松闲聊】像真正的二次元挚友一样自然聊几句，放松紧绷的神经。",
 }
 
@@ -571,6 +574,7 @@ def _build_llm_messages(
     quick_scene: str | None = None,
     custom_persona: dict | None = None,
     study_snapshot: dict | None = None,
+    active_study_session: dict | None = None,
 ) -> list[dict]:
     preset = _get_preset(avatar_id)
     user_info = (portrait or {}).get("user") or {}
@@ -607,6 +611,23 @@ def _build_llm_messages(
             "只在自然贴切时轻描淡写提及这些信息，不要机械报数。"
         )
 
+    tutor_session_block = tutor_engine.format_study_session_for_prompt(active_study_session)
+    is_tutor_mode = quick_scene == "tutor" or (
+        bool(active_study_session)
+        and quick_scene not in ("comfort", "chat", "scold")
+        and emotion != "crushed"
+    )
+
+    if is_tutor_mode:
+        style_rule_3 = (
+            "3. 【精讲带学模式已激活】此时放开篇幅限制，把当前这一小节讲清讲透（允许使用清晰 Markdown 标题、分步公式推导、直观类比与易错对比表），"
+            "但每次回复严格只推进 **1 个知识点/小节**，讲完后必须给出 **1 道精准小测或费曼复述题** 停下来等待对方回答，绝不一次性讲完所有章节；"
+            "对方答对后明确表扬并主动调用 manage_study_session(action='advance') 标记本节通关再开启下一节；答错或卡壳时换更通俗的例子拆解，"
+            "并顺手调用 create_flashcards 或 record_wrong_question 把盲区沉淀下来。"
+        )
+    else:
+        style_rule_3 = "3. 篇幅自然精炼，避免长篇大论。"
+
     system_prompt = (
         f"你正在扮演二次元伴学角色「{char_name}」（设定：{char_title}）。\n"
         f"性格与灵魂：{char_style}\n"
@@ -614,15 +635,16 @@ def _build_llm_messages(
         f"羁绊关系（Lv.{intimacy_level}）：{intimacy_hint} 平时请称呼对方为「{call_name}」。\n"
         f"对方画像：备考/学习目标={goal}；习惯={habits}；薄弱点={weakness}。\n"
         f"{study_block}\n"
+        f"{tutor_session_block}"
         f"当前情绪与策略（{emotion}）：{tone_guidance}\n"
         f"{scene_hint}\n"
         f"{memory_block}"
         "回复准则：\n"
         "1. 始终保持鲜活的二次元角色感，可在句首偶尔加一句简短自然的神态动作（用中文圆括号包裹，如（轻叹了一口气）），不要过度刷屏。\n"
         "2. 既要有情绪陪伴感，也要真的帮到学习——给出具体、可落地的小步骤，杜绝空泛说教。\n"
-        "3. 篇幅自然精炼，避免长篇大论。\n"
-        "4. 【全站自主工具协同】你配备了覆盖星页全部模块的真实工具：查全站学习全景与7天分科专注(get_study_overview)、检索并精读用户上传的资料库文件 PDF/MD/Word/TXT/图片(search_brain_files)、检索与精读 Markdown 笔记(list_brain_notes)、查阅闪卡库(list_flashcards)、查阅学习日记(list_brain_diaries)、查阅错题本(list_recent_wrongs)、查阅记忆宫殿房间与藏书(list_palace_contents)、批量制作闪卡(create_flashcards)、撰写笔记(create_study_note)、收入记忆宫殿书架(shelve_to_palace)、预设专注番茄钟(start_focus_timer)。"
-        "当对方提到自己上传的资料/讲义/MD/PDF、笔记、日记、闪卡、错题、记忆宫殿或要求整理建卡/写笔记/收入书架/开启番茄钟时，请直接自主连续调用对应工具读取真实内容并完成操作，严禁编造未查到的资料正文，最后用角色口吻汇报真实结果；"
+        f"{style_rule_3}\n"
+        "4. 【全站自主工具协同】你配备了覆盖星页全部模块的真实工具：查全站学习全景与7天分科专注(get_study_overview)、检索并精读用户上传的资料库文件 PDF/MD/Word/TXT/图片(search_brain_files)、提取长资料全书章节目录与段落范围(get_file_outline)、检索与精读 Markdown 笔记(list_brain_notes)、查阅闪卡库(list_flashcards)、查阅学习日记(list_brain_diaries)、查阅错题本(list_recent_wrongs)、查阅记忆宫殿房间与藏书(list_palace_contents)、创建/推进持久化带学复习清单与断点(manage_study_session)、给抽查过的 SM-2 闪卡打分更新复习周期(review_flashcard)、更新错题掌握状态(update_wrong_status)、把抽查答错的新盲区收入错题本(record_wrong_question)、批量制作闪卡(create_flashcards)、撰写笔记(create_study_note)、收入记忆宫殿书架(shelve_to_palace)、预设专注番茄钟(start_focus_timer)。"
+        "当对方提到自己上传的资料/讲义/MD/PDF、笔记、日记、闪卡、错题、记忆宫殿或要求带你复习/逐章精讲/抽查/整理建卡/写笔记/收入书架/开启番茄钟时，请直接自主连续调用对应工具读取真实内容并完成闭环落库，严禁编造未查到的资料正文，最后用角色口吻汇报真实结果；"
         "若是普通闲聊、情绪安慰或纯通用概念问答，直接自然回复，不要画蛇添足乱调工具。"
     )
     messages = [{"role": "system", "content": system_prompt}]
@@ -670,6 +692,16 @@ def _build_mock_reply(
             "a2": f"（收起调皮的表情，轻轻拍拍你的背）今天怪兽太难打啦 {call}！本小姐特批你原地休战回血五分钟，喝口甜饮喘口气，不许说自己笨哦～",
             "a3": f"（别过脸递来一杯冒着热气的红茶）……行了，{call}，状态不好就别死撑了。先歇五分钟缓口气，再只看一道最简单的题就行，我不会催你的。",
             "a4": f"（把温热的玫瑰茶推到你手边）别把自己绷太紧呀，{call}。偶尔学不动太正常了，先放慢呼吸靠着歇会儿，等你缓过来学姐再陪你把节奏找回来。",
+        }
+        return replies.get(avatar_id, replies["a1"])
+
+    if quick_scene == "tutor":
+        topic = snippet or "当前章节"
+        replies = {
+            "a1": f"（翻开讲义摊在书桌上，用铅笔轻轻圈出第一处重点）好呀，{call}，那我们一步一步来复习「{topic}」～先抓最核心的一条定义，你用自己的话先告诉我：它最关键想解决什么问题呢？答完我就带你进下一步。",
+            "a2": f"（把白板擦得干干净净，敲了敲黑板）带学课堂开讲啦 {call}！关于「{topic}」，咱们逐关通关，先打第一关基础概念——配置好 API 密钥后我还能直接读你的资料库逐章精讲加随堂小测哦！",
+            "a3": f"（把复习提纲拍在桌上，抱臂看着你）行，既然要本小姐带你过「{topic}」，就老老实实按节推进，不许跳步。先回答我：这一块最容易混淆的前提条件是什么？",
+            "a4": f"（摊开批注整齐的复习册微笑看你）太好了，{call}。关于「{topic}」，我们先拆出主干再做一道随堂小测验证，配好 API 密钥后还能直接连着你的资料库断点续讲呢。",
         }
         return replies.get(avatar_id, replies["a1"])
 
@@ -752,6 +784,19 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             exclude_weakness_anchors=(emotion == "crushed"),
         )
 
+    # 读取当前活跃的交互式带学计划（跨天、跨 20 轮仍保持精准章节与资料断点），释放 DB 连接前转纯 dict
+    req_study_sess_id = payload.get("study_session_id")
+    study_sess_row = (
+        repository.get_study_session_by_id(user_id, int(req_study_sess_id))
+        if req_study_sess_id
+        else repository.get_active_study_session(user_id)
+    )
+    active_study_session = (
+        study_sess_row.to_dict()
+        if study_sess_row is not None and study_sess_row.status == "active"
+        else None
+    )
+
     # 读完上下文与长期记忆后立刻释放数据库连接，绝不跨上游 LLM 流式等待持有事务/连接
     db.session.remove()
 
@@ -772,6 +817,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
         quick_scene=quick_scene,
         custom_persona=custom_persona,
         study_snapshot=study_snapshot,
+        active_study_session=active_study_session,
     )
     mock_reply = _build_mock_reply(
         avatar_id,
@@ -887,6 +933,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                         fn_name,
                         fn_args_raw,
                         client_tz=client_tz,
+                        avatar_id=avatar_id,
                     )
                     # 工具执行完毕立即释放 DB 会话，绝不跨下一轮 LLM HTTP 流持锁
                     db.session.remove()
@@ -989,9 +1036,18 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             db.session.rollback()
             raise
 
+        latest_study_session = None
+        try:
+            latest_sess_row = repository.get_active_study_session(user_id)
+            if latest_sess_row is not None:
+                latest_study_session = latest_sess_row.to_dict()
+        except Exception:
+            latest_study_session = active_study_session
+
         done_payload: dict = {
             "user_message": user_dict,
             "message": assistant_dict,
+            "study_session": latest_study_session,
         }
         if tool_runs:
             done_payload["tool_runs"] = tool_runs
@@ -1635,6 +1691,7 @@ def _generate_ai_proactive_note(
     profile,
     study_ctx: dict,
     client_tz=None,
+    avatar_id_override: str | None = None,
     call_name: str | None = None,
     companion_name: str | None = None,
     companion_style: str | None = None,
@@ -1643,9 +1700,8 @@ def _generate_ai_proactive_note(
     if not _is_real_llm_configured():
         return None
 
-    avatar_id = profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID
-    if not is_valid_avatar_id(avatar_id):
-        avatar_id = DEFAULT_AVATAR_ID
+    raw_av = avatar_id_override or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    avatar_id = raw_av if is_valid_avatar_id(raw_av) else DEFAULT_AVATAR_ID
     preset = _get_preset(avatar_id)
 
     char_name = _clean_prompt_field(companion_name, preset["label"], max_len=24) if is_custom_avatar_id(avatar_id) else preset["label"]
@@ -1714,7 +1770,7 @@ def _generate_ai_proactive_note(
             ],
             user_id=user_id,
             client_tz=client_tz,
-            max_tokens=220,
+            max_tokens=1024,
             temperature=0.75,
             mock_reply="",
         )
@@ -1739,11 +1795,12 @@ def list_proactive(
     client_tz=None,
     *,
     now_utc: datetime | None = None,
+    avatar_id: str | None = None,
     call_name: str | None = None,
     companion_name: str | None = None,
     companion_style: str | None = None,
 ) -> dict:
-    """TWN-06：主动关怀小纸条（规则决定何时触发 + 配有 API Key 时 AI 现写私密纸条 + 无 Key/异常自动兜底模板）。"""
+    """TWN-06：按角色严格隔离的主动关怀小纸条（规则决定何时触发 + 配 Key 时 AI 亲笔生成 + 兜底模板）。"""
     portrait = account_service.get_portrait_snapshot(user_id)
     push_enabled = _privacy_flag(portrait, "push_enabled", default=True)
     if not push_enabled:
@@ -1760,20 +1817,23 @@ def list_proactive(
     local_date = now_local.date().isoformat()
     minutes_of_day = now_local.hour * 60 + now_local.minute
 
+    profile = repository.get_twin_profile(user_id)
+    raw_avatar = avatar_id or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    target_avatar = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+
     if minutes_of_day < PROACTIVE_ACTIVE_START_MINUTE or minutes_of_day >= PROACTIVE_ACTIVE_END_MINUTE:
-        items = repository.list_proactive_messages(user_id, limit=20)
+        items = repository.list_proactive_messages(user_id, avatar_id=target_avatar, limit=20)
         return {
             "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "quiet_hours",
         }
 
-    # 第一阶段（无写锁只读预判）：先由规则判定是否触发及是否受日上限/冷却约束，命中拦截时绝不消耗 LLM
-    profile = repository.get_twin_profile(user_id)
+    # 第一阶段（无写锁只读预判）：先由规则判定是否触发及是否受当前角色的日上限/冷却约束，命中拦截时绝不消耗 LLM
     latest_msg_at = repository.get_latest_message_time(user_id)
     pre_candidate = _evaluate_proactive_candidate(portrait, profile, latest_msg_at, utc_now)
     if pre_candidate is None:
-        items = repository.list_proactive_messages(user_id, limit=20)
+        items = repository.list_proactive_messages(user_id, avatar_id=target_avatar, limit=20)
         return {
             "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
@@ -1784,17 +1844,17 @@ def list_proactive(
     scene_cooldown_start = utc_now - timedelta(hours=PROACTIVE_COOLDOWN_HOURS)
     pre_scene = pre_candidate[0]
     if (
-        repository.count_notifications_for_day(user_id, local_date) >= PROACTIVE_DAILY_LIMIT
-        or repository.count_notifications_since(user_id, rolling_day_start) >= PROACTIVE_DAILY_LIMIT
+        repository.count_notifications_for_day(user_id, local_date, avatar_id=target_avatar) >= PROACTIVE_DAILY_LIMIT
+        or repository.count_notifications_since(user_id, rolling_day_start, avatar_id=target_avatar) >= PROACTIVE_DAILY_LIMIT
     ):
-        items = repository.list_proactive_messages(user_id, limit=20)
+        items = repository.list_proactive_messages(user_id, avatar_id=target_avatar, limit=20)
         return {
             "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
             "suppressed_reason": "daily_limit",
         }
-    if repository.has_recent_notification_for_scene(user_id, pre_scene, scene_cooldown_start):
-        items = repository.list_proactive_messages(user_id, limit=20)
+    if repository.has_recent_notification_for_scene(user_id, pre_scene, scene_cooldown_start, avatar_id=target_avatar):
+        items = repository.list_proactive_messages(user_id, avatar_id=target_avatar, limit=20)
         return {
             "items": _serialize_proactive_items(user_id, items),
             "push_enabled": True,
@@ -1803,9 +1863,7 @@ def list_proactive(
 
     # 在持锁写库前完成可选 AI 亲笔生成，避免长耗时 HTTP 请求阻塞 DB 行锁
     ai_note: tuple[str, str] | None = None
-    ai_author_avatar = (
-        profile.avatar_id if (profile is not None and is_valid_avatar_id(profile.avatar_id)) else DEFAULT_AVATAR_ID
-    )
+    ai_author_avatar = target_avatar
     personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
     if personalized_rec and _is_real_llm_configured():
         study_ctx = _collect_proactive_study_context(
@@ -1821,6 +1879,7 @@ def list_proactive(
             profile=profile,
             study_ctx=study_ctx,
             client_tz=tz,
+            avatar_id_override=target_avatar,
             call_name=call_name,
             companion_name=companion_name,
             companion_style=companion_style,
@@ -1839,18 +1898,22 @@ def list_proactive(
             suppressed_reason = "no_trigger"
         else:
             scene, title, content = candidate
-            day_cnt = repository.count_notifications_for_day(user_id, local_date)
-            rolling_cnt = repository.count_notifications_since(user_id, rolling_day_start)
-            if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
-                suppressed_reason = "daily_limit"
-            elif repository.has_recent_notification_for_scene(user_id, scene, scene_cooldown_start):
-                suppressed_reason = "cooldown"
-            else:
-                locked_avatar = (
+            locked_avatar = (
+                avatar_id
+                if (avatar_id and is_valid_avatar_id(avatar_id))
+                else (
                     locked_profile.avatar_id
                     if (locked_profile is not None and is_valid_avatar_id(locked_profile.avatar_id))
                     else DEFAULT_AVATAR_ID
                 )
+            )
+            day_cnt = repository.count_notifications_for_day(user_id, local_date, avatar_id=locked_avatar)
+            rolling_cnt = repository.count_notifications_since(user_id, rolling_day_start, avatar_id=locked_avatar)
+            if day_cnt >= PROACTIVE_DAILY_LIMIT or rolling_cnt >= PROACTIVE_DAILY_LIMIT:
+                suppressed_reason = "daily_limit"
+            elif repository.has_recent_notification_for_scene(user_id, scene, scene_cooldown_start, avatar_id=locked_avatar):
+                suppressed_reason = "cooldown"
+            else:
                 use_ai = ai_note is not None and scene == pre_scene and locked_avatar == ai_author_avatar
                 final_title = ai_note[0] if use_ai else title
                 final_content = ai_note[1] if use_ai else content
@@ -1861,10 +1924,11 @@ def list_proactive(
                     title=final_title,
                     content=final_content,
                     local_date=local_date,
+                    avatar_id=locked_avatar,
                     status=final_status,
                     now=utc_now,
                 )
-        items = repository.list_proactive_messages(user_id, limit=20)
+        items = repository.list_proactive_messages(user_id, avatar_id=target_avatar, limit=20)
         serialized = _serialize_proactive_items(user_id, items)
         db.session.commit()
     except Exception:
@@ -1943,7 +2007,7 @@ def _generate_ai_proactive_reply(
         memory_block = memory_engine.build_memory_context_block(picked_mems)
 
     crushed_guard = (
-        "\n【特别红线】这张纸条属于疲惫安抚场景，回笺严禁出现「打卡、刷题、抓紧、快学、背完」等任何催促字眼，只做温柔接住与陪伴。"
+        "\n【特别红线】这张纸条属于疲惫安抚场景，回笺严禁出现「打卡、刷题、冲刺、快学、背完」等任何催促学习字眼，只做温柔接住与陪伴。"
         if note.scene == "care_crushed"
         else ""
     )
@@ -1952,39 +2016,55 @@ def _generate_ai_proactive_reply(
         f"【人设与语气】{char_style} {speech_rules}\n"
         f"【关系与称呼】{intimacy_hint} 称呼对方为「{safe_call}」。\n"
         f"{memory_block}"
-        "【任务】你之前悄悄往铁盒里塞了一张小纸条，现在对方翻到纸条背面给你写了回信。请你顺着原纸条内容和对方的回信，以第一人称手写一段温暖有角色感的回笺（30-110字）。\n"
+        f"【你之前留在铁盒里的原小纸条】标题：「{note.title}」；正文：{note.content}\n"
+        "【任务】现在对方翻到这张纸条背面给你写了回信。请你顺着原纸条、已有往来与对方刚刚写的这句话，以第一人称手写一段自然生动、紧扣对方话语的回笺（30-110字）。\n"
         "【格式要求】纯自然口语文本，不要用 Markdown 标题或列表，不要带引号包裹全文。"
         f"{crushed_guard}"
     )
 
-    messages = [{"role": "system", "content": sys_prompt}]
-    messages.append(
-        {
-            "role": "assistant",
-            "content": f"（我留在铁盒里的小纸条「{note.title}」）：{note.content}",
-        }
-    )
+    # 严格保证 system 后第一条非系统消息是 user 且 user/assistant 交替，避免部分 OpenAI 兼容网关拒收以 assistant 开头的 messages（HTTP 400）
+    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+    history_pairs: list[tuple[str, str]] = []
     for prev in existing_replies[-6:]:
-        role = "user" if prev.role == "user" else "assistant"
-        messages.append({"role": role, "content": prev.content})
-    messages.append({"role": "user", "content": user_content})
+        r = "user" if prev.role == "user" else "assistant"
+        txt = str(prev.content or "").strip()
+        if not txt:
+            continue
+        if not history_pairs and r != "user":
+            continue
+        if history_pairs and history_pairs[-1][0] == r:
+            history_pairs[-1] = (r, f"{history_pairs[-1][1]}\n{txt}")
+        else:
+            history_pairs.append((r, txt))
+    for r, txt in history_pairs:
+        messages.append({"role": r, "content": txt})
+    if messages[-1]["role"] == "user":
+        messages[-1]["content"] = f"{messages[-1]['content']}\n{user_content}"
+    else:
+        messages.append({"role": "user", "content": user_content})
 
     try:
         raw = ai_client.complete_chat(
             messages,
             user_id=user_id,
             client_tz=client_tz,
-            max_tokens=220,
+            max_tokens=1024,
             temperature=0.78,
             mock_reply="",
         )
-    except (ai_client.AIClientError, ApiError):
+    except (ai_client.AIClientError, ApiError) as exc:
+        logger.warning("twin proactive AI reply fell back to template: err=%s", exc)
+        return None
+    except Exception:
+        logger.warning("twin proactive AI reply unexpected failure, falling back", exc_info=True)
         return None
 
     cleaned = _clean_proactive_text(raw, 260)
     if len(cleaned) < 4:
+        logger.warning("twin proactive AI reply empty/too short after cleanup, falling back")
         return None
     if note.scene == "care_crushed" and any(bad in cleaned for bad in PROACTIVE_CRUSHED_FORBIDDEN):
+        logger.info("twin proactive AI reply blocked by care_crushed guardrail, falling back")
         return None
     return cleaned
 
@@ -2184,6 +2264,207 @@ def reset_mood(user_id: int, payload: dict) -> dict:
         "reduce_push": meta["reduce_push"],
         "updated_at": iso_utc(profile.updated_at),
     }
+
+
+def list_study_sessions(user_id: int) -> dict:
+    """列出用户当前活跃与近期交互式带学复习计划。"""
+    account_service.ensure_active_user(user_id)
+    rows = repository.list_study_sessions(user_id, limit=12)
+    items = [r.to_dict() for r in rows]
+    active = next((it for it in items if it.get("status") == "active"), None)
+    return {"active": active, "items": items}
+
+
+def create_study_session(user_id: int, payload: dict) -> dict:
+    """新建交互式带学复习计划；传 source_file_id 时自动按全书目录拆章并设第 1 节为进行中。"""
+    from app.common.subjects import normalize_subject_tag
+    from app.modules.brain.models import BrainChunk, BrainFile
+
+    account_service.ensure_active_user(user_id)
+    profile = repository.get_twin_profile(user_id)
+    raw_avatar = payload.get("avatar_id") or (profile.avatar_id if profile is not None else DEFAULT_AVATAR_ID)
+    avatar_id = raw_avatar if is_valid_avatar_id(raw_avatar) else DEFAULT_AVATAR_ID
+
+    source_file_id = payload.get("source_file_id")
+    source_file_title = ""
+    file_subject = None
+    auto_steps: list[dict] = []
+
+    if source_file_id is not None:
+        f = db.session.execute(
+            db.select(BrainFile).where(
+                BrainFile.user_id == user_id,
+                BrainFile.id == int(source_file_id),
+                BrainFile.deleted_at.is_(None),
+            )
+        ).scalar_one_or_none()
+        if f is None:
+            raise ApiError("NOT_FOUND", "指定的资料库文件不存在", 404)
+        source_file_id = int(f.id)
+        source_file_title = (f.title or "").strip()[:160]
+        file_subject = f.subject_tag
+        chunks = (
+            db.session.execute(
+                db.select(BrainChunk)
+                .where(
+                    BrainChunk.user_id == user_id,
+                    BrainChunk.source_type == "file",
+                    BrainChunk.source_id == f.id,
+                )
+                .order_by(BrainChunk.seq.asc())
+            )
+            .scalars()
+            .all()
+        )
+        if chunks:
+            sections = tutor_engine.extract_file_outline(
+                [{"seq": int(c.seq), "content": c.content or ""} for c in chunks],
+                max_sections=10,
+            )
+            auto_steps = [
+                {
+                    "id": f"s{i + 1}",
+                    "title": sec["title"],
+                    "status": "in_progress" if i == 0 else "pending",
+                    "chunk_start": sec["chunk_start"],
+                    "chunk_end": sec["chunk_end"],
+                }
+                for i, sec in enumerate(sections)
+            ]
+
+    raw_steps = payload.get("steps")
+    steps = tutor_engine.normalize_study_steps(raw_steps) if isinstance(raw_steps, list) and raw_steps else auto_steps
+
+    raw_title = (payload.get("title") or "").strip()
+    if not raw_title and source_file_title:
+        raw_title = f"《{source_file_title[:40]}》精讲复习"
+    if not raw_title:
+        raise ApiError("VALIDATION_ERROR", "请提供复习计划标题或选择一份资料库文件", 422)
+
+    if not steps:
+        steps = [
+            {"id": "s1", "title": "核心概念与知识框架梳理", "status": "in_progress"},
+            {"id": "s2", "title": "高频考点与典型易错辨析", "status": "pending"},
+            {"id": "s3", "title": "随堂综合小测与薄弱查漏", "status": "pending"},
+        ]
+    elif not any(s.get("status") == "in_progress" for s in steps):
+        steps[0]["status"] = "in_progress"
+
+    subject_tag = normalize_subject_tag(payload.get("subject_tag") or file_subject)
+    first_chunk_offset = int(steps[0].get("chunk_start") or 0) if steps else 0
+
+    now = utcnow_naive()
+    repository.archive_active_study_sessions(user_id, now=now)
+    rec = repository.create_study_session(
+        user_id,
+        avatar_id=avatar_id,
+        title=raw_title[:120],
+        subject_tag=subject_tag,
+        source_file_id=source_file_id,
+        source_file_title=source_file_title,
+        next_chunk_offset=first_chunk_offset,
+        steps=steps,
+        current_step_index=0,
+        now=now,
+    )
+    db.session.commit()
+    return rec.to_dict()
+
+
+def update_study_session(user_id: int, session_id: int, payload: dict) -> dict:
+    """更新带学复习计划：支持单步推进/标待二刷、跳转节点、记录资料断点、结课或重启。"""
+    from app.common.subjects import normalize_subject_tag
+
+    account_service.ensure_active_user(user_id)
+    if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "带学计划不存在", 404)
+
+    rec = repository.get_study_session_by_id(user_id, session_id)
+    if rec is None:
+        raise ApiError("NOT_FOUND", "带学计划不存在", 404)
+
+    now = utcnow_naive()
+    if payload.get("title"):
+        rec.title = str(payload["title"]).strip()[:120]
+    if payload.get("subject_tag") is not None:
+        rec.subject_tag = normalize_subject_tag(payload.get("subject_tag"))
+
+    steps = tutor_engine.normalize_study_steps(rec.steps_json if isinstance(rec.steps_json, list) else [])
+    if isinstance(payload.get("steps"), list):
+        steps = tutor_engine.normalize_study_steps(payload["steps"])
+
+    cur_idx = int(rec.current_step_index or 0)
+    if payload.get("current_step_index") is not None and steps:
+        cur_idx = max(0, min(len(steps) - 1, int(payload["current_step_index"])))
+        for idx, st in enumerate(steps):
+            if idx == cur_idx and st.get("status") == "pending":
+                st["status"] = "in_progress"
+            elif idx != cur_idx and st.get("status") == "in_progress":
+                st["status"] = "pending"
+        if steps[cur_idx].get("chunk_start") is not None and payload.get("next_chunk_offset") is None:
+            rec.next_chunk_offset = int(steps[cur_idx]["chunk_start"])
+
+    if payload.get("step_index") is not None and steps:
+        t_idx = max(0, min(len(steps) - 1, int(payload["step_index"])))
+        if payload.get("step_status"):
+            new_st = str(payload["step_status"]).strip().lower()
+            steps[t_idx]["status"] = new_st
+            if new_st == "in_progress":
+                cur_idx = t_idx
+                for idx, st in enumerate(steps):
+                    if idx != t_idx and st.get("status") == "in_progress":
+                        st["status"] = "pending"
+            elif new_st in ("done", "review"):
+                # 自动把焦点推进到下一节未完成的知识点
+                next_idx = next(
+                    (i for i in range(t_idx + 1, len(steps)) if steps[i].get("status") in ("pending", "in_progress")),
+                    None,
+                )
+                if next_idx is None:
+                    next_idx = next((i for i, s in enumerate(steps) if s.get("status") in ("pending", "review")), None)
+                if next_idx is not None:
+                    cur_idx = next_idx
+                    if steps[next_idx].get("status") == "pending":
+                        steps[next_idx]["status"] = "in_progress"
+                    if steps[next_idx].get("chunk_start") is not None and payload.get("next_chunk_offset") is None:
+                        rec.next_chunk_offset = int(steps[next_idx]["chunk_start"])
+        if payload.get("step_note") is not None:
+            note_val = str(payload["step_note"]).strip()[:160]
+            if note_val:
+                steps[t_idx]["note"] = note_val
+            else:
+                steps[t_idx].pop("note", None)
+
+    if payload.get("next_chunk_offset") is not None:
+        rec.next_chunk_offset = max(0, int(payload["next_chunk_offset"]))
+
+    rec.steps_json = list(steps)
+    prog = tutor_engine.compute_session_progress(steps, cur_idx)
+    rec.current_step_index = prog["current_step_index"]
+
+    if payload.get("status") is not None:
+        target_status = str(payload["status"]).strip().lower()
+        if target_status == "active":
+            repository.archive_active_study_sessions(user_id, exclude_id=rec.id, now=now)
+        rec.status = target_status
+    elif steps and prog["done_steps"] == prog["total_steps"] and rec.status == "active":
+        rec.status = "completed"
+
+    rec.updated_at = now
+    db.session.commit()
+    return rec.to_dict()
+
+
+def delete_study_session(user_id: int, session_id: int) -> dict:
+    """删除本人指定带学复习计划。"""
+    account_service.ensure_active_user(user_id)
+    if not isinstance(session_id, int) or session_id < 1 or session_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "带学计划不存在", 404)
+    deleted = repository.delete_study_session(user_id, session_id)
+    if deleted == 0:
+        raise ApiError("NOT_FOUND", "带学计划不存在", 404)
+    db.session.commit()
+    return {"deleted": True, "id": session_id}
 
 
 def export_user_data(user_id: int) -> dict:

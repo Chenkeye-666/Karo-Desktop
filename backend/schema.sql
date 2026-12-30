@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS twin_memory (
 CREATE TABLE IF NOT EXISTS notification_log (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id     BIGINT UNSIGNED NOT NULL,
+  avatar_id   VARCHAR(32) NOT NULL DEFAULT 'a1' COMMENT '所属学伴角色 ID（按角色隔离小纸条盒）',
   scene       VARCHAR(32) NOT NULL COMMENT 'care_crushed/encourage_anxious/celebrate_happy/check_in/welcome',
   title       VARCHAR(64) NOT NULL DEFAULT '',
   content     VARCHAR(500) NOT NULL,
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS notification_log (
   PRIMARY KEY (id),
   KEY idx_notif_user_date (user_id, local_date),
   KEY idx_notif_user_scene_time (user_id, scene, created_at),
+  KEY idx_notif_user_avatar_id (user_id, avatar_id, id),
   CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES user_account (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学伴主动消息与频控日志';
 

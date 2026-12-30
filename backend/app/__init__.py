@@ -20,6 +20,7 @@ _WECHAT_PATCH_PATHS = re.compile(
     r"|palace/items/[1-9][0-9]*"
     r"|palace/room"
     r"|brain/notes/[1-9][0-9]*"
+    r"|twin/study-sessions/[1-9][0-9]*"
     r")$"
 )
 
@@ -286,5 +287,48 @@ def _ensure_sqlite_twin_upgrades():
                     "SELECT user_id, id, link_type, link_id, 0, '#2b6cb0', COALESCE(NULLIF(name, ''), '记忆藏书'), created_at "
                     "FROM palace_item "
                     "WHERE link_type IN ('file', 'note', 'wrong') AND link_id IS NOT NULL"
+                )
+            )
+        # 为旧版 notification_log 无损补加 avatar_id 列并按「AI作者 -> 回信作者 -> 当前激活学伴 -> a1」智能归属，杜绝角色纸条串台
+        notif_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(notification_log)")).fetchall()}
+        if notif_cols and "avatar_id" not in notif_cols:
+            conn.execute(text("ALTER TABLE notification_log ADD COLUMN avatar_id VARCHAR(32) NOT NULL DEFAULT ''"))
+            conn.execute(
+                text(
+                    "UPDATE notification_log "
+                    "SET avatar_id = substr(status, 4) "
+                    "WHERE avatar_id = '' AND status LIKE 'ai:%' AND length(status) > 3"
+                )
+            )
+            reply_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(twin_proactive_reply)")).fetchall()}
+            if reply_cols:
+                conn.execute(
+                    text(
+                        "UPDATE notification_log "
+                        "SET avatar_id = COALESCE(("
+                        "  SELECT r.avatar_id FROM twin_proactive_reply r "
+                        "  WHERE r.notification_id = notification_log.id AND r.avatar_id != '' "
+                        "  ORDER BY r.id ASC LIMIT 1"
+                        "), '') "
+                        "WHERE avatar_id = ''"
+                    )
+                )
+            if prof_cols:
+                conn.execute(
+                    text(
+                        "UPDATE notification_log "
+                        "SET avatar_id = COALESCE(("
+                        "  SELECT p.avatar_id FROM twin_profile p "
+                        "  WHERE p.user_id = notification_log.user_id AND p.avatar_id != '' LIMIT 1"
+                        "), 'a1') "
+                        "WHERE avatar_id = ''"
+                    )
+                )
+            conn.execute(text("UPDATE notification_log SET avatar_id = 'a1' WHERE avatar_id = ''"))
+        if notif_cols:
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS idx_notif_user_avatar_id "
+                    "ON notification_log (user_id, avatar_id, id)"
                 )
             )
