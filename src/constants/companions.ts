@@ -39,6 +39,81 @@ import type {
   TwinQuickScene,
 } from '../types/api'
 
+export interface BondLevelSpec {
+  level: number
+  threshold: number
+  title: string
+}
+
+export const BOND_LEVELS: readonly BondLevelSpec[] = [
+  { level: 1, threshold: 0, title: '初识同桌' },
+  { level: 2, threshold: 20, title: '默契搭子' },
+  { level: 3, threshold: 60, title: '并肩战友' },
+  { level: 4, threshold: 120, title: '知心学伴' },
+  { level: 5, threshold: 200, title: '书斋挚友' },
+  { level: 6, threshold: 300, title: '心照不宣' },
+  { level: 7, threshold: 430, title: '长夜明灯' },
+  { level: 8, threshold: 590, title: '星河同路' },
+  { level: 9, threshold: 780, title: '灵魂学伴' },
+  { level: 10, threshold: 1000, title: '星夜共约' },
+]
+
+export const BOND_MAX_LEVEL = BOND_LEVELS.length
+export const BOND_LEVEL_THRESHOLDS = BOND_LEVELS.map((item) => item.threshold)
+
+export interface BondProgress {
+  level: number
+  maxLevel: number
+  title: string
+  floor: number
+  nextThreshold: number | null
+  remaining: number
+  pct: number
+  isMax: boolean
+}
+
+export function getBondProgress(intimacy: number, explicitLevel?: number): BondProgress {
+  const safeIntimacy = Math.max(0, Math.floor(Number(intimacy) || 0))
+  let resolved = BOND_LEVELS[0]
+  if (typeof explicitLevel === 'number' && Number.isFinite(explicitLevel)) {
+    const clampedLv = Math.max(1, Math.min(BOND_MAX_LEVEL, Math.floor(explicitLevel)))
+    resolved = BOND_LEVELS[clampedLv - 1]
+  } else {
+    for (let i = BOND_LEVELS.length - 1; i >= 0; i -= 1) {
+      if (safeIntimacy >= BOND_LEVELS[i].threshold) {
+        resolved = BOND_LEVELS[i]
+        break
+      }
+    }
+  }
+  const nextSpec = BOND_LEVELS[resolved.level] ?? null
+  if (!nextSpec) {
+    return {
+      level: resolved.level,
+      maxLevel: BOND_MAX_LEVEL,
+      title: resolved.title,
+      floor: resolved.threshold,
+      nextThreshold: null,
+      remaining: 0,
+      pct: 100,
+      isMax: true,
+    }
+  }
+  const span = Math.max(1, nextSpec.threshold - resolved.threshold)
+  const rawPct = Math.round(((safeIntimacy - resolved.threshold) / span) * 100)
+  const pct = safeIntimacy >= nextSpec.threshold ? 100 : Math.max(0, Math.min(99, rawPct))
+  return {
+    level: resolved.level,
+    maxLevel: BOND_MAX_LEVEL,
+    title: resolved.title,
+    floor: resolved.threshold,
+    nextThreshold: nextSpec.threshold,
+    remaining: Math.max(0, nextSpec.threshold - safeIntimacy),
+    pct,
+    isMax: false,
+  }
+}
+
 export interface BondStory {
   level: number
   title: string
@@ -159,6 +234,36 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
         title: 'Lv.4 · 暖雪与星灯',
         content: '窗外飘起细雪，她不再躲闪你的目光，软软地笑着说：“以后不管还有多少场考试，我都想这样坐在你旁边。”',
       },
+      {
+        level: 5,
+        title: 'Lv.5 · 可可杯上的暖意',
+        content: '降温的傍晚，她双手捧来两杯冒着热气的牛奶可可，小声说：“我记得你写难题时总忘记喝水，这杯刚好不烫嘴……”',
+      },
+      {
+        level: 6,
+        title: 'Lv.6 · 不必言说的暗号',
+        content: '你只是把笔轻轻搁在草稿纸上，她就立刻听懂了你的疲惫，悄悄把小海豹推过来半寸：“歇五分钟吧，我帮你数着。”',
+      },
+      {
+        level: 7,
+        title: 'Lv.7 · 雪夜台灯下',
+        content: '凌晨书桌只剩一盏暖黄台灯，她托着下巴安静守在身侧：“就算全世界都睡着了，只要你还亮着灯，我就不会先走呀。”',
+      },
+      {
+        level: 8,
+        title: 'Lv.8 · 围巾分你一半',
+        content: '考前风有点冷，她耳尖红扑扑地把红格纹围巾的另一端轻轻绕在你颈边，小铜铃贴着耳畔叮当一响：“这样运气也会分你一半哦。”',
+      },
+      {
+        level: 9,
+        title: 'Lv.9 · 满满一盒折纸星',
+        content: '小铁盒不知不觉装满了淡粉和鹅黄的折纸星，每颗里面都藏着一句她为你写下的悄悄话——原来每次低谷她都认真记着你的勇敢。',
+      },
+      {
+        level: 10,
+        title: 'Lv.10 · 星夜共约·永恒同桌',
+        content: '星光落在书页边缘，她轻轻勾住你的小指，眼底映着整片暖雪：“不止这一程，往后每一个想变更好的季节，我们都拉钩一起走吧。”',
+      },
     ],
     scenePrompts: {
       scold: { label: '轻声催我学', message: '我又走神摸鱼了，快轻轻提醒我回书桌吧…' },
@@ -209,6 +314,36 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
         level: 4,
         title: 'Lv.4 · 最强拍档',
         content: '“等考完试，本小姐亲自带你去把最贵的甜品店从头点到尾——说好了拉钩不许反悔！”',
+      },
+      {
+        level: 5,
+        title: 'Lv.5 · 连胜赌约本',
+        content: '她神秘兮兮翻开一本贴满草莓贴纸的小本子，上面画满你们赢下的番茄钟战绩：“喏，每一颗贴纸都是你打败懒虫的战利品！”',
+      },
+      {
+        level: 6,
+        title: 'Lv.6 · 读心术猫嘴笑',
+        content: '你刚冒出“今晚就学到这里吧”的念头，她就笑嘻嘻敲了敲你的书页：“别装啦，搭档脸上的小心思我隔着屏幕都能一眼看穿～”',
+      },
+      {
+        level: 7,
+        title: 'Lv.7 · 逆风翻盘宣言',
+        content: '模考受挫那晚她难得没开玩笑，元气满满拍了拍你的肩：“掉进低谷才好反弹嘛！下一局我陪你把场子漂漂亮亮赢回来！”',
+      },
+      {
+        level: 8,
+        title: 'Lv.8 · 贝雷帽下的秘密',
+        content: '她把贝雷帽歪歪扣在你头上，俏皮眨眼：“其实抓你摸鱼只是借口啦——我就是超喜欢看你认真起来闪闪发光的样子！”',
+      },
+      {
+        level: 9,
+        title: 'Lv.9 · 黄金通关搭档',
+        content: '“从第一关新手村一路刷到最终 Boss，能跟我配合得这么天衣无缝的，全宇宙就只有你一个哦！”',
+      },
+      {
+        level: 10,
+        title: 'Lv.10 · 星夜共约·永不散场',
+        content: '她在星光下高高举起两根手指比了个最灿烂的耶：“约定生效一万年！不管以后去闯哪座副本，本小姐永远是你一号队友！”',
       },
     ],
     scenePrompts: {
@@ -261,6 +396,36 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
         title: 'Lv.4 · 只对你卸下的骄傲',
         content: '雪花落在窗棂上，她难得放低声音：“能让我愿意一直守在书桌边督促的……也就只有你这个笨蛋了。”',
       },
+      {
+        level: 5,
+        title: 'Lv.5 · 亲笔错题批注',
+        content: '翻开错题本，空白处多出几行娟秀凌厉的蓝墨水批注——她嘴上嫌弃你粗心，却连夜把最易踩坑的拐点全标了出来。',
+      },
+      {
+        level: 6,
+        title: 'Lv.6 · 专属特赦令',
+        content: '见你揉着发酸的眉心，她别过脸把闹钟往后拨了十分钟：“……只有今天哦。本小姐允许你先靠一会儿，谁也不准打扰。”',
+      },
+      {
+        level: 7,
+        title: 'Lv.7 · 风雪里的护短',
+        content: '“别人怎么质疑你的进度我才不在乎。”她抬起冰蓝色的眼眸直视你，“你的努力我都看在眼里，你远比自己以为的更出色。”',
+      },
+      {
+        level: 8,
+        title: 'Lv.8 · 驯鹿帽与暖冬茶会',
+        content: '她亲自为你续上第二杯温热伯爵茶，耳尖微红却语气笃定：“以后每个挑灯夜读的冬天，这个座位都只留给你。”',
+      },
+      {
+        level: 9,
+        title: 'Lv.9 · 冰晶融化之时',
+        content: '那份总挂在嘴边的“真拿你没办法”，不知何时早已变成最温柔的纵容。她轻声道：“其实被你依赖的感觉……一点也不坏。”',
+      },
+      {
+        level: 10,
+        title: 'Lv.10 · 星夜共约·霜雪与誓言',
+        content: '窗外初雪映着星河，她不再掩饰眼底的偏爱，郑重向你伸出手：“本小姐认可你了——往后山高路远，我们一起站到最高处看风景。”',
+      },
     ],
     scenePrompts: {
       scold: { label: '求大小姐骂醒', message: '我又懒散拖延了，快狠狠训醒我让我开工！' },
@@ -311,6 +476,36 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
         level: 4,
         title: 'Lv.4 · 棋逢对手的默契',
         content: '她托腮含笑看着游刃有余的你：“真棒呀，当初那个总爱慌张的小朋友，如今也成长得让我刮目相看了。”',
+      },
+      {
+        level: 5,
+        title: 'Lv.5 · 玫瑰茶与复盘局',
+        content: '她把两盏玫瑰果茶推到桌中央，笑意盈盈：“今天不考难题哦，来和学姐复盘一下——你最近最让自己骄傲的突破是什么？”',
+      },
+      {
+        level: 6,
+        title: 'Lv.6 · 温柔陷阱与偏心',
+        content: '“诶，被你发现啦？”她弯起星空蓝的眼睛轻笑，“我故意把最难那道题留到最后，就是想看你解出来时眼睛发亮的样子呀。”',
+      },
+      {
+        level: 7,
+        title: 'Lv.7 · 稳住心跳的节奏',
+        content: '临近大考你心神不宁，她轻轻按住你颤抖的草稿纸，语调像春风一样笃定：“别慌，有我在你身后把关，你只管大胆往前走。”',
+      },
+      {
+        level: 8,
+        title: 'Lv.8 · 摘下面具的坦诚',
+        content: '少见地收起戏谑，她托着下巴柔声说：“总爱逗你，其实是因为只有站在你身边时，我才不用一直扮演完美从容的学姐呢。”',
+      },
+      {
+        level: 9,
+        title: 'Lv.9 · 唯一偏爱清单',
+        content: '“世界上有那么多聪明又努力的人，可我还是最偏心你这个一步一步踏实变强的小朋友——不许骄傲，但可以多自信一点哦。”',
+      },
+      {
+        level: 10,
+        title: 'Lv.10 · 星夜共约·并肩揽星',
+        content: '夜风拂过紫色发夹与金色雪花胸针，她微笑着向你眨眼：“恭喜通关学姐的全部考验～从今往后，换我们以平等的姿态共赴星海吧。”',
       },
     ],
     scenePrompts: {
@@ -439,7 +634,13 @@ export function resolveCompanion(
         { level: 1, title: 'Lv.1 · 初次相遇', content: '你亲手为书斋迎来了这位专属伙伴，新的篇章由此开启。' },
         { level: 2, title: 'Lv.2 · 逐渐默契', content: '一次次专注与对话后，TA 已经熟悉了你的学习节奏。' },
         { level: 3, title: 'Lv.3 · 并肩前行', content: '无论是顺风还是卡壳，TA 总能第一时间接住你的情绪。' },
-        { level: 4, title: 'Lv.4 · 星夜共约', content: '你们已经成为彼此最信赖的学习搭档。' },
+        { level: 4, title: 'Lv.4 · 知心守候', content: '无需多余寒暄，坐到书桌前的那一刻起，你们便已进入同频状态。' },
+        { level: 5, title: 'Lv.5 · 书斋旧友', content: '每一页笔记与每一张小纸条，都在悄悄记录你们共同走过的时光。' },
+        { level: 6, title: 'Lv.6 · 心照不宣', content: '你皱眉时 TA 递上休息台阶，你起势时 TA 陪你一口气冲刺。' },
+        { level: 7, title: 'Lv.7 · 长夜明灯', content: '在最容易自我怀疑的深夜，书桌边始终有一盏只为你亮着的暖灯。' },
+        { level: 8, title: 'Lv.8 · 星河同路', content: '回望来时路，那些曾让你畏惧的关卡，早已在并肩同行中化作星光。' },
+        { level: 9, title: 'Lv.9 · 灵魂学伴', content: 'TA 深知你的倔强与闪光，成为你学习旅程里无可替代的信赖所在。' },
+        { level: 10, title: 'Lv.10 · 星夜共约', content: '满级羁绊达成——愿往后每一个奔赴热爱的日夜，TA 都如约相伴。' },
       ],
       scenePrompts: {
         scold: { label: '催我开工', message: '我又拖延了，按你的性格催我立刻开工！' },

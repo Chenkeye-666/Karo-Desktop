@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  AlertCircle,
   Archive,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Compass,
   Download,
+  Eye,
+  EyeOff,
   FolderInput,
   FolderOpen,
   HardDrive,
   History,
   KeyRound,
+  Loader2,
   Palette,
+  PlugZap,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,6 +31,7 @@ import {
   User,
   X,
 } from 'lucide-react'
+import type { AiKeyTestResult } from '../../electron/aiKeyTester'
 import type { BackupListInfo } from '../../electron/backupManager'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import type { StorageLocationInfo } from '../../electron/storageManager'
@@ -190,6 +197,9 @@ export function SettingsPage({
 
   const [form, setForm] = useState<DesktopSettings>(desktopSettings)
   const [savingAi, setSavingAi] = useState(false)
+  const [showApiKey, setShowApiKey] = useState(false)
+  const [testingAi, setTestingAi] = useState(false)
+  const [aiTestResult, setAiTestResult] = useState<AiKeyTestResult | null>(null)
 
   const [me, setMe] = useState<UserAccount | null>(null)
   const [nickname, setNickname] = useState('')
@@ -274,6 +284,42 @@ export function SettingsPage({
       onToast(err instanceof Error ? err.message : '保存失败', 'error')
     } finally {
       setSavingAi(false)
+    }
+  }
+
+  async function handleTestAiKey() {
+    if (testingAi) return
+    if (!window.karoDesktop?.testAiConfig) {
+      onToast('当前环境不支持直连检测，请在桌面端使用', 'info')
+      return
+    }
+    setTestingAi(true)
+    setAiTestResult(null)
+    try {
+      const res = await window.karoDesktop.testAiConfig({
+        llmApiKey: form.llmApiKey,
+        llmBaseUrl: form.llmBaseUrl,
+        llmModel: form.llmModel,
+        visionApiKey: form.visionApiKey,
+        visionBaseUrl: form.visionBaseUrl,
+        visionModel: form.visionModel,
+      })
+      setAiTestResult(res)
+      if (res.ok) {
+        onToast(
+          res.vision
+            ? `密钥检测通过（对话 ${res.llm.latencyMs}ms · 识图 ${res.vision.latencyMs}ms）`
+            : `密钥有效，模型「${res.llm.model}」已连通（${res.llm.latencyMs}ms）`,
+          'success'
+        )
+      } else {
+        const failed = !res.llm.ok ? res.llm : res.vision!
+        onToast(failed.message, 'error')
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '检测失败，请稍后重试', 'error')
+    } finally {
+      setTestingAi(false)
     }
   }
 
@@ -435,17 +481,38 @@ export function SettingsPage({
             <div className="card-title">AI 模型配置</div>
             <label>
               <div className="muted" style={{ marginBottom: 4 }}>API 密钥（仅在本机加密保存）</div>
-              <input
-                type="password"
-                className="input"
-                placeholder="sk-..."
-                value={form.llmApiKey}
-                onChange={(e) => setForm({ ...form, llmApiKey: e.target.value })}
-              />
+              <div className="ai-key-input-wrap">
+                <input
+                  type={showApiKey ? 'text' : 'password'}
+                  className="input"
+                  placeholder="sk-..."
+                  value={form.llmApiKey}
+                  onChange={(e) => {
+                    setForm({ ...form, llmApiKey: e.target.value })
+                    setAiTestResult(null)
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ai-key-eye-btn"
+                  title={showApiKey ? '隐藏密钥' : '显示密钥'}
+                  aria-label={showApiKey ? '隐藏密钥' : '显示密钥'}
+                  onClick={() => setShowApiKey((v) => !v)}
+                >
+                  {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
             </label>
             <label>
               <div className="muted" style={{ marginBottom: 4 }}>接口地址</div>
-              <input className="input" value={form.llmBaseUrl} onChange={(e) => setForm({ ...form, llmBaseUrl: e.target.value })} />
+              <input
+                className="input"
+                value={form.llmBaseUrl}
+                onChange={(e) => {
+                  setForm({ ...form, llmBaseUrl: e.target.value })
+                  setAiTestResult(null)
+                }}
+              />
             </label>
             <label>
               <div className="muted" style={{ marginBottom: 4 }}>对话与解题模型</div>
@@ -453,7 +520,10 @@ export function SettingsPage({
                 className="input"
                 placeholder="例如 deepseek-chat / gpt-4o-mini"
                 value={form.llmModel}
-                onChange={(e) => setForm({ ...form, llmModel: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, llmModel: e.target.value })
+                  setAiTestResult(null)
+                }}
               />
             </label>
             <label>
@@ -462,7 +532,10 @@ export function SettingsPage({
                 className="input"
                 placeholder="例如 qwen-vl-plus"
                 value={form.visionModel}
-                onChange={(e) => setForm({ ...form, visionModel: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, visionModel: e.target.value })
+                  setAiTestResult(null)
+                }}
               />
             </label>
             <div className="grid-2">
@@ -475,9 +548,49 @@ export function SettingsPage({
                 <input type="number" className="input" value={form.ocrDailyQuota} onChange={(e) => setForm({ ...form, ocrDailyQuota: Number(e.target.value) })} />
               </label>
             </div>
-            <button className="btn btn-primary" disabled={savingAi} onClick={() => void handleSaveAi()}>
-              <Save size={14} /> {savingAi ? '正在应用配置…' : '保存并生效'}
-            </button>
+
+            {aiTestResult && (
+              <div className={`ai-key-status ${aiTestResult.ok ? 'is-ok' : 'is-err'}`} role="status">
+                <div className="ai-key-status-row">
+                  {aiTestResult.ok ? (
+                    <CheckCircle2 size={15} className="ai-key-status-ico" />
+                  ) : (
+                    <AlertCircle size={15} className="ai-key-status-ico" />
+                  )}
+                  <div className="ai-key-status-body">
+                    <div className="ai-key-status-title">{aiTestResult.llm.message}</div>
+                    {aiTestResult.llm.detail && !aiTestResult.llm.ok && (
+                      <div className="ai-key-status-detail">服务商返回：{aiTestResult.llm.detail}</div>
+                    )}
+                    {aiTestResult.vision && (
+                      <div className="ai-key-status-vision">
+                        <span>识图模型（{aiTestResult.vision.model}）：</span>
+                        <span>{aiTestResult.vision.message}</span>
+                        {aiTestResult.vision.detail && !aiTestResult.vision.ok && (
+                          <div className="ai-key-status-detail">服务商返回：{aiTestResult.vision.detail}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="row" style={{ gap: 10 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ flex: 1 }}
+                disabled={testingAi || savingAi}
+                onClick={() => void handleTestAiKey()}
+              >
+                {testingAi ? <Loader2 size={14} className="spin" /> : <PlugZap size={14} />}
+                {testingAi ? '正在检测连通性…' : '检测密钥是否有效'}
+              </button>
+              <button className="btn btn-primary" style={{ flex: 1 }} disabled={savingAi || testingAi} onClick={() => void handleSaveAi()}>
+                <Save size={14} /> {savingAi ? '正在应用配置…' : '保存并生效'}
+              </button>
+            </div>
           </div>
 
           <div className="col" style={{ gap: 16 }}>

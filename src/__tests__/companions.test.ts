@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   ANIME_COMPANIONS,
+  BOND_LEVELS,
+  BOND_MAX_LEVEL,
   buildCustomPersonaPayload,
   buildStudyAwareGreeting,
   createCustomOcId,
   DEFAULT_CUSTOM_OC,
   filterCleanProactive,
+  getBondProgress,
   isCustomAvatarId,
   removeCustomOcFromList,
   resolveCompanion,
@@ -160,5 +163,24 @@ describe('Anime companions & proactive notes', () => {
     expect(otherChar.aiGenerated).toBe(false)
     expect(otherChar.title).toBe('冰雪监督令')
     expect(otherChar.content).not.toContain('热乌龙茶')
+  })
+
+  it('defines a complete 10-level bond ladder with matching stories for every companion and custom OC', () => {
+    expect(BOND_MAX_LEVEL).toBe(10)
+    expect(BOND_LEVELS.map((b) => b.threshold)).toEqual([0, 20, 60, 120, 200, 300, 430, 590, 780, 1000])
+
+    for (const comp of ANIME_COMPANIONS) {
+      expect(comp.bondStories.map((s) => s.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    }
+    const custom = resolveCompanion('custom', DEFAULT_CUSTOM_OC)
+    expect(custom.bondStories.map((s) => s.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+
+    expect(getBondProgress(-10)).toMatchObject({ level: 1, nextThreshold: 20, remaining: 20, pct: 0, isMax: false })
+    expect(getBondProgress(19)).toMatchObject({ level: 1, nextThreshold: 20, remaining: 1, pct: 95, isMax: false })
+    expect(getBondProgress(20)).toMatchObject({ level: 2, nextThreshold: 60, remaining: 40, pct: 0, isMax: false })
+    expect(getBondProgress(150)).toMatchObject({ level: 4, nextThreshold: 200, remaining: 50, isMax: false })
+    expect(getBondProgress(999)).toMatchObject({ level: 9, nextThreshold: 1000, remaining: 1, pct: 99, isMax: false })
+    expect(getBondProgress(1000)).toMatchObject({ level: 10, nextThreshold: null, remaining: 0, pct: 100, isMax: true })
+    expect(getBondProgress(1800)).toMatchObject({ level: 10, nextThreshold: null, remaining: 0, pct: 100, isMax: true })
   })
 })

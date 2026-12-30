@@ -556,8 +556,14 @@ class KaroApiClient {
       handlers
     )
   }
-  reportIntimacy(eventType: 'chat' | 'proactive_click' | 'daily_login', avatarId?: TwinAvatarId) {
-    return this.requestRaw<{ avatar_id?: TwinAvatarId; intimacy: number; delta?: number; level?: number }>('POST', '/twin/intimacy', {
+  reportIntimacy(eventType: 'chat' | 'proactive_click' | 'daily_login' | 'focus_complete', avatarId?: TwinAvatarId) {
+    return this.requestRaw<{
+      avatar_id?: TwinAvatarId
+      intimacy: number
+      delta?: number
+      level?: number
+      level_title?: string
+    }>('POST', '/twin/intimacy', {
       body: { event_type: eventType, ...(avatarId ? { avatar_id: avatarId } : {}) },
     })
   }

@@ -136,7 +136,10 @@ class ProactiveReplySchema(BaseSchema):
 class IntimacySchema(BaseSchema):
     """POST /twin/intimacy（TWN-07）：event_type 必填，avatar_id 可选（默认当前选中角色）。"""
 
-    event_type = fields.String(required=True, validate=validate.OneOf(["chat", "proactive_click", "daily_login"]))
+    event_type = fields.String(
+        required=True,
+        validate=validate.OneOf(["chat", "proactive_click", "daily_login", "focus_complete"]),
+    )
     avatar_id = fields.String(load_default=None, allow_none=True, validate=validate.Regexp(AVATAR_ID_REGEX))
 
 

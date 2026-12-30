@@ -44,6 +44,7 @@ import {
   type CompanionStudySnapshot,
   type CustomOcProfile,
   filterCleanProactive,
+  getBondProgress,
   isCustomAvatarId,
   loadCallNames,
   loadCustomOcs,
@@ -93,7 +94,7 @@ const MEMORY_TYPE_LABELS: Record<string, string> = {
   goal: '目标',
   habit: '习惯',
   emotion: '情绪',
-  fact: '背景',
+  fact: '喜好/日常',
 }
 
 const QUICK_SCENE_ORDER: TwinQuickScene[] = ['scold', 'comfort', 'plan', 'quiz', 'chat']
@@ -170,6 +171,19 @@ export function TwinPage({
   const [replayToken, setReplayToken] = useState(0)
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const happyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const memoryRefreshTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
+
+  const scheduleDelayedMemoryRefresh = useCallback(() => {
+    for (const tid of memoryRefreshTimersRef.current) clearTimeout(tid)
+    memoryRefreshTimersRef.current = [2500, 6500].map((delay) =>
+      setTimeout(() => {
+        void api
+          .listTwinMemories(undefined, 1, 30)
+          .then((nextMem) => setMemories(nextMem.items || []))
+          .catch(() => undefined)
+      }, delay)
+    )
+  }, [])
   const [confirmClearChat, setConfirmClearChat] = useState(false)
   const clearConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -392,6 +406,9 @@ export function TwinPage({
           })
           .catch(() => undefined)
       }
+      // 小纸条回信同步触发长期记忆沉淀（立即可见 + 2.5s / 6.5s 两段静默同步后台 AI 巩固结果）
+      void api.listTwinMemories(undefined, 1, 30).then((memRes) => setMemories(memRes.items || [])).catch(() => undefined)
+      scheduleDelayedMemoryRefresh()
       requestAnimationFrame(() => {
         noteRepliesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
       })
@@ -519,6 +536,8 @@ export function TwinPage({
       if (pokeTimerRef.current) clearTimeout(pokeTimerRef.current)
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
       if (happyTimerRef.current) clearTimeout(happyTimerRef.current)
+      for (const tid of memoryRefreshTimersRef.current) clearTimeout(tid)
+      memoryRefreshTimersRef.current = []
       if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
     }
   }, [])
@@ -774,6 +793,8 @@ export function TwinPage({
       setProfile(prof)
       setMood(moodRes)
       setMemories(memRes.items || [])
+      // 2.5s / 6.5s 两段静默刷新，兼容快慢模型将后台 AI 提炼/更新的新长期记忆自动呈现到左侧抽屉
+      scheduleDelayedMemoryRefresh()
       if (moodRes.emotion === 'happy') {
         setHappyPulseActive(true)
         if (happyTimerRef.current) clearTimeout(happyTimerRef.current)
@@ -864,12 +885,9 @@ export function TwinPage({
   const level = profile?.level ?? 1
   const levelTitle = profile?.level_title || '初识同桌'
   const intimacy = profile?.intimacy ?? 0
-  const levelThresholds = [0, 20, 60, 120]
-  const nextGoal = levelThresholds[level] ?? null
-  const floorVal = levelThresholds[level - 1] ?? 0
-  const intimacyPct = nextGoal
-    ? Math.min(100, Math.round(((intimacy - floorVal) / Math.max(1, nextGoal - floorVal)) * 100))
-    : 100
+  const bondProgress = getBondProgress(intimacy, level)
+  const nextGoal = bondProgress.nextThreshold
+  const intimacyPct = bondProgress.pct
 
   const moodKey = mood?.emotion || 'calm'
   const currentMotionState: CompanionMotionState = previewStateOverride
@@ -1524,7 +1542,7 @@ export function TwinPage({
             <div className="col" style={{ flex: 1, overflowY: 'auto', gap: 6 }}>
               {(memTab === 'list' ? memories : searchResults).length === 0 ? (
                 <div className="muted" style={{ textAlign: 'center', padding: '14px 8px', fontSize: 12 }}>
-                  {memTab === 'list' ? '聊过的目标与薄弱点会自动记在这里' : '输入关键词搜索记忆'}
+                  {memTab === 'list' ? '聊过的喜好、日程、目标与薄弱点会自动记住并随成长更新' : '输入关键词或近义词搜索记忆'}
                 </div>
               ) : (
                 (memTab === 'list' ? memories : searchResults).map((mem) => (
@@ -1610,16 +1628,19 @@ export function TwinPage({
             </div>
           </div>
 
+          {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && losSignal && (
+            <div style={{ marginTop: 10, flexShrink: 0 }}>
+              <LosModuleBanner
+                signal={losSignal}
+                companion={losCompanion}
+                onExecute={onExecuteLosSignal}
+                onFeedback={onFeedbackLosSignal}
+              />
+            </div>
+          )}
+
           <div className="chat-stream">
             <div className="chat-column">
-              {losCompanion && onExecuteLosSignal && onFeedbackLosSignal && (
-                <LosModuleBanner
-                  signal={losSignal}
-                  companion={losCompanion}
-                  onExecute={onExecuteLosSignal}
-                  onFeedback={onFeedbackLosSignal}
-                />
-              )}
               {nextBeforeId && (
                 <div style={{ textAlign: 'center' }}>
                   <button className="btn btn-sm btn-ghost" onClick={() => void handleLoadMore()}>
@@ -1628,38 +1649,36 @@ export function TwinPage({
                 </div>
               )}
 
-              {/* 动态时段与学习感知问候卡片 */}
-              <div
-                className="card-subtle row"
-                style={{
-                  gap: 12,
-                  alignItems: 'flex-start',
-                  borderColor: 'var(--border-strong)',
-                  background: 'var(--accent-soft)',
-                  padding: '12px 14px',
-                }}
-              >
-                <div className="chat-avatar" style={{ marginTop: 2 }}>
+              {/* 动态时段与学习感知问候：左侧学伴开场气泡 */}
+              <div className="bubble-row assistant is-greeting">
+                <div className="chat-avatar">
                   <img src={activeAvatarUrl} alt={activeChar.name} />
                 </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="row" style={{ gap: 6, marginBottom: 3 }}>
-                    <strong style={{ fontSize: 13 }}>{activeChar.name}</strong>
-                    <span className="muted" style={{ fontSize: 11.5 }}>· 此刻问候</span>
+                <div className="bubble-body">
+                  <div className="bubble-meta">
+                    <strong>{activeChar.name}</strong>
+                    <span>此刻问候</span>
                   </div>
-                  <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--text-primary)' }}>
-                    {dynamicGreeting}
+                  <div className="bubble bubble-greeting">
+                    <div style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-primary)' }}>
+                      {dynamicGreeting}
+                    </div>
                   </div>
                 </div>
               </div>
 
               {messages.map((m) => {
-                const runs = m.role === 'assistant' ? msgToolRuns[m.id] : undefined
+                const isUser = m.role === 'user'
+                const runs = !isUser ? msgToolRuns[m.id] : undefined
                 const quickActions = runs
                   ? runs
                       .map((r) => r.client_action)
                       .filter((a): a is TwinAgentClientAction => Boolean(a))
                   : []
+                const timeLabel = new Date(m.created_at).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
                 return (
                 <motion.div
                   key={m.id}
@@ -1668,57 +1687,57 @@ export function TwinPage({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  {m.role === 'assistant' && (
+                  {isUser ? (
+                    <div className="chat-avatar is-user" aria-hidden="true">
+                      我
+                    </div>
+                  ) : (
                     <div className="chat-avatar">
                       <img src={activeAvatarUrl} alt={activeChar.name} />
                     </div>
                   )}
-                  <div className="bubble">
-                    {runs && runs.length > 0 && (
-                      <div className="twin-tool-trace">
-                        <div className="twin-tool-trace-head">
-                          <Wrench size={11} color="var(--accent)" />
-                          <span>{activeChar.name} 自主协同执行了 {runs.length} 步工具</span>
-                        </div>
-                        <div className="twin-tool-trace-list">
-                          {runs.map((r) => (
-                            <div key={r.call_id} className="twin-tool-step">
-                              {r.status === 'error' ? (
-                                <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
-                              ) : (
-                                <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
-                              )}
-                              <span className="twin-tool-step-label">{r.label}</span>
-                              {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
-                            </div>
-                          ))}
-                        </div>
-                        {quickActions.length > 0 && onExecuteAgentAction && (
-                          <div className="twin-tool-actions">
-                            {quickActions.map((act, idx) => (
-                              <button
-                                key={`${act.target_module}-${idx}`}
-                                type="button"
-                                className="btn btn-sm twin-tool-action-btn"
-                                onClick={() => onExecuteAgentAction(act)}
-                              >
-                                {act.label} <ArrowRight size={11} />
-                              </button>
+                  <div className="bubble-body">
+                    <div className="bubble-meta">
+                      <strong>{isUser ? '我' : activeChar.name}</strong>
+                      <span>{timeLabel}</span>
+                    </div>
+                    <div className="bubble">
+                      {runs && runs.length > 0 && (
+                        <div className="twin-tool-trace">
+                          <div className="twin-tool-trace-head">
+                            <Wrench size={11} color="var(--accent)" />
+                            <span>{activeChar.name} 自主协同执行了 {runs.length} 步工具</span>
+                          </div>
+                          <div className="twin-tool-trace-list">
+                            {runs.map((r) => (
+                              <div key={r.call_id} className="twin-tool-step">
+                                {r.status === 'error' ? (
+                                  <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
+                                ) : (
+                                  <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
+                                )}
+                                <span className="twin-tool-step-label">{r.label}</span>
+                                {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
+                              </div>
                             ))}
                           </div>
-                        )}
-                      </div>
-                    )}
-                    <MarkdownView content={m.content} />
-                    <div
-                      style={{
-                        fontSize: 11,
-                        opacity: 0.55,
-                        marginTop: 6,
-                        textAlign: m.role === 'user' ? 'right' : 'left',
-                      }}
-                    >
-                      {new Date(m.created_at).toLocaleTimeString()}
+                          {quickActions.length > 0 && onExecuteAgentAction && (
+                            <div className="twin-tool-actions">
+                              {quickActions.map((act, idx) => (
+                                <button
+                                  key={`${act.target_module}-${idx}`}
+                                  type="button"
+                                  className="btn btn-sm twin-tool-action-btn"
+                                  onClick={() => onExecuteAgentAction(act)}
+                                >
+                                  {act.label} <ArrowRight size={11} />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <MarkdownView content={m.content} />
                     </div>
                   </div>
                 </motion.div>
@@ -1735,36 +1754,42 @@ export function TwinPage({
                   <div className="chat-avatar">
                     <img src={activeAvatarUrl} alt={activeChar.name} />
                   </div>
-                  <div className="bubble">
-                    {liveToolRuns.length > 0 && (
-                      <div className="twin-tool-trace is-live">
-                        <div className="twin-tool-trace-head">
-                          <Wrench size={11} color="var(--accent)" />
-                          <span>正在跨模块执行学习工具…</span>
+                  <div className="bubble-body">
+                    <div className="bubble-meta">
+                      <strong>{activeChar.name}</strong>
+                      <span>{liveToolRuns.length > 0 ? '协同执行中…' : '正在输入…'}</span>
+                    </div>
+                    <div className="bubble">
+                      {liveToolRuns.length > 0 && (
+                        <div className="twin-tool-trace is-live">
+                          <div className="twin-tool-trace-head">
+                            <Wrench size={11} color="var(--accent)" />
+                            <span>正在跨模块执行学习工具…</span>
+                          </div>
+                          <div className="twin-tool-trace-list">
+                            {liveToolRuns.map((r) => (
+                              <div key={r.call_id} className="twin-tool-step">
+                                {r.status === 'running' ? (
+                                  <Loader2 size={12} className="spin" color="var(--accent)" style={{ flexShrink: 0 }} />
+                                ) : r.status === 'error' ? (
+                                  <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
+                                ) : (
+                                  <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
+                                )}
+                                <span className="twin-tool-step-label">{r.label}</span>
+                                {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <div className="twin-tool-trace-list">
-                          {liveToolRuns.map((r) => (
-                            <div key={r.call_id} className="twin-tool-step">
-                              {r.status === 'running' ? (
-                                <Loader2 size={12} className="spin" color="var(--accent)" style={{ flexShrink: 0 }} />
-                              ) : r.status === 'error' ? (
-                                <AlertCircle size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
-                              ) : (
-                                <CheckCircle2 size={12} color="var(--teal)" style={{ flexShrink: 0 }} />
-                              )}
-                              <span className="twin-tool-step-label">{r.label}</span>
-                              {r.summary && <span className="twin-tool-step-summary">{r.summary}</span>}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <MarkdownView
-                      content={
-                        streamDraft ||
-                        (liveToolRuns.length > 0 ? '工具执行完毕，正在整理汇报…' : '正在想怎么回复你…')
-                      }
-                    />
+                      )}
+                      <MarkdownView
+                        content={
+                          streamDraft ||
+                          (liveToolRuns.length > 0 ? '工具执行完毕，正在整理汇报…' : '正在想怎么回复你…')
+                        }
+                      />
+                    </div>
                   </div>
                 </motion.div>
               )}
@@ -1772,8 +1797,8 @@ export function TwinPage({
             </div>
           </div>
 
-          {/* 情景快捷按钮 + 输入框 */}
-          <div style={{ maxWidth: 780, width: '100%', margin: '4px auto 0' }}>
+          {/* 情景快捷按钮 + 输入框（与聊天气泡区齐宽，不再悬空居中） */}
+          <div className="chat-composer-bar">
             <div className="chips" style={{ marginBottom: 8, gap: 6 }}>
               {QUICK_SCENE_ORDER.map((sceneKey) => {
                 const sc = activeChar.scenePrompts[sceneKey]

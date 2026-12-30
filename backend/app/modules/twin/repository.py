@@ -400,6 +400,53 @@ def delete_twin_memory(user_id, memory_id):
     return res.rowcount == 1
 
 
+def update_twin_memory(
+    user_id,
+    memory_id,
+    *,
+    memory_type,
+    content,
+    content_hash,
+    source_message_id=None,
+    now=None,
+):
+    """碰撞安全地覆盖更新本人单条长期记忆（若目标指纹已存在于同用户另一条记录，则合并并删去旧冗余行；不 commit）。"""
+    ts = now or utcnow_naive()
+    target = db.session.execute(
+        db.select(TwinMemory).where(
+            TwinMemory.user_id == user_id,
+            TwinMemory.id == memory_id,
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        return None
+
+    duplicate = db.session.execute(
+        db.select(TwinMemory).where(
+            TwinMemory.user_id == user_id,
+            TwinMemory.content_hash == content_hash,
+            TwinMemory.id != memory_id,
+        )
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        duplicate.memory_type = memory_type
+        duplicate.updated_at = ts
+        if source_message_id is not None:
+            duplicate.source_message_id = source_message_id
+        db.session.delete(target)
+        db.session.flush()
+        return duplicate
+
+    target.memory_type = memory_type
+    target.content = content
+    target.content_hash = content_hash
+    target.updated_at = ts
+    if source_message_id is not None:
+        target.source_message_id = source_message_id
+    db.session.flush()
+    return target
+
+
 def count_notifications_for_day(user_id, local_date):
     """统计用户在指定客户端自然日已发主动消息数。（TWN-06）"""
     return int(

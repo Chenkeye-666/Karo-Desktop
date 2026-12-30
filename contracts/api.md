@@ -159,7 +159,7 @@
   - `GET /twin/proactive`（可选查询参数 `call_name`/`companion_name`/`companion_style`）：混合驱动生成学伴私密小纸条并返回 `{items: [{id, scene, title, content, status, ai_generated, author_avatar_id, created_at, replies}], push_enabled, suppressed_reason}`；规则引擎决定何时触发（严格遵守 `user_profile.push_enabled` 开关、客户端本地 `07:30–22:30` 夜间静默、自然日与滚动 24h 双重上限 6 条及同类 6h 冷却），在配置真实 API Key 且开启 `personalized_rec` 时结合近期专注、错题、闪卡与学伴长期记忆由 AI 现写角色专属小纸条（无 Key/异常/触发违禁词时自动无缝降级预置模板），低落情绪（`crushed`）仅安抚不催促；
   - `POST /twin/proactive/{id}/reply`（`{content, avatar_id?, call_name?, companion_name?, companion_style?, sync_to_chat?: true}`）：在本人指定小纸条背面写入回信并生成学伴回笺（有真实 API Key 时顺着原纸条与历史往来由 AI 手写回笺，否则自动按角色人设兜底），首次回信自动赠送 `+5` 羁绊，支持同步写入 `twin_message` 聊天流，返回 `{note, user_reply, assistant_reply, intimacy_delta, intimacy, level, level_title, synced_to_chat}`；
   - `GET /twin/mood`：返回当前情绪与对应语气策略 `{emotion, label, mood_today, tone, tone_guidance, reduce_push, updated_at}`（未对话默认 `emotion="calm"`、`mood_today=""`；`mood_today` 按 `X-Client-Timezone` 自然日实时计算；`crushed` 时 `reduce_push=true`）；
-  - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat` / `proactive_click` 保持每次上报原子累加。
+  - `POST /twin/intimacy`：`event_type="daily_login"` 按客户端自然日单调递增幂等计分（同日重复或切回旧时区回退返回 `delta: 0` 且不重复累加）；`chat`（`+2`）/ `proactive_click`（`+5`）/ `focus_complete`（`+6`）保持每次上报原子累加。羁绊共 10 级（阈值 `0 / 20 / 60 / 120 / 200 / 300 / 430 / 590 / 780 / 1000`，满级 `Lv.10 星夜共约`）。
 - **AI 解题室与记忆宫殿（`SLV-01/06/07` / `PLS-03/06/07`）**：
   - `POST /solve/ocr`（及 `BRN-01` 图片解析）：复用现有 OpenAI 兼容视觉大模型接口，走独立 `scope="ocr"` 日额度桶（`OCR_DAILY_QUOTA_PER_USER`，不挤占聊天/解题 `AI_DAILY_QUOTA_PER_USER`）；
   - `POST /palace/items/{id}/link` 扩展支持显式解绑：入参 `{"link_type": "none", "link_id": null}` 将物品重置为未关联状态；

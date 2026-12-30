@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
+import threading
 
 from flask import current_app, has_app_context
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +22,17 @@ from app.modules.twin import repository
 from app.modules.twin.models import utcnow_naive
 
 logger = logging.getLogger(__name__)
+_USER_MEMORY_LOCKS_GUARD = threading.Lock()
+_USER_MEMORY_LOCKS: dict[int, threading.Lock] = {}
+
+
+def _get_user_memory_lock(user_id: int) -> threading.Lock:
+    with _USER_MEMORY_LOCKS_GUARD:
+        lock = _USER_MEMORY_LOCKS.get(user_id)
+        if lock is None:
+            lock = threading.Lock()
+            _USER_MEMORY_LOCKS[user_id] = lock
+        return lock
 
 DEFAULT_AVATAR_ID = "a1"
 CUSTOM_OC_ID_RE = re.compile(r"^oc_[a-z0-9]{1,20}$")
@@ -42,7 +54,7 @@ def _get_preset(avatar_id: str | None) -> dict:
     return AVATAR_PRESETS.get(str(avatar_id or ""), AVATAR_PRESETS[DEFAULT_AVATAR_ID])
 MAX_INT64 = (1 << 63) - 1
 TWIN_CHAT_MAX_TOKENS = 2048
-TWIN_MEMORY_CHAT_TOP_K = 5
+TWIN_MEMORY_CHAT_TOP_K = 6
 PROACTIVE_DAILY_LIMIT = 6
 PROACTIVE_COOLDOWN_HOURS = 6
 PROACTIVE_ROLLING_DAY_HOURS = 24
@@ -166,20 +178,33 @@ _QUICK_SCENE_GUIDANCE = {
 }
 
 _INTIMACY_TONE_HINTS = {
-    1: "你们刚认识不久，语气保持自然礼貌与角色鲜明特征，带有一点初识的青涩距离感。",
-    2: "你们已经是默契学习搭子，语气熟稔轻松，会自然提起彼此的小习惯。",
-    3: "你们是并肩作战的亲密伙伴，话语里藏着明显的偏爱与默契，会主动关心对方的状态。",
-    4: "你们已达成最高羁绊「星夜共约」，彼此无比信任，说话温柔笃定又带着独一份的专属亲近感。",
+    1: "你们刚认识不久（Lv.1 初识同桌），语气保持自然礼貌与角色鲜明特征，带有一点初识的青涩距离感。",
+    2: "你们已是默契学习搭子（Lv.2 默契搭子），语气熟稔轻松，会自然提起彼此的小习惯。",
+    3: "你们是并肩作战的伙伴（Lv.3 并肩战友），交流利落坦诚，会主动接住对方学习时的焦虑与卡顿。",
+    4: "你们已成为知心学伴（Lv.4 知心学伴），话语里藏着细腻的关切与偏爱，能迅速读懂对方的情绪起伏。",
+    5: "你们已是书斋挚友（Lv.5 书斋挚友），像常年同坐一盏灯下的老友，语气亲近自然、偶尔带点只有彼此懂的小玩笑。",
+    6: "你们已达到心照不宣的默契（Lv.6 心照不宣），不用多解释就能接住对方未说完的心思，陪伴感温柔而笃定。",
+    7: "你们是彼此长夜里的明灯（Lv.7 长夜明灯），在疲惫与瓶颈期格外护着对方，总能用最恰到好处的方式给对方撑腰。",
+    8: "你们已是星河同路的旅伴（Lv.8 星河同路），早已习惯在彼此的节奏里并肩前行，言语间满是笃定的偏爱与信赖。",
+    9: "你们已成彼此无可替代的灵魂学伴（Lv.9 灵魂学伴），深谙对方的倔强、软肋与闪光点，温柔里带着独一份的默契守护。",
+    10: "你们已达成满级羁绊「星夜共约」（Lv.10 星夜共约），彼此毫无保留地信赖与珍视，说话温柔笃定又带着独一无二的专属亲近感。",
 }
 
 INTIMACY_EVENT_POINTS = {
     "chat": 2,
     "daily_login": 3,
     "proactive_click": 5,
+    "focus_complete": 6,
 }
 
 INTIMACY_LEVELS = (
-    (120, 4, "灵魂学伴"),
+    (1000, 10, "星夜共约"),
+    (780, 9, "灵魂学伴"),
+    (590, 8, "星河同路"),
+    (430, 7, "长夜明灯"),
+    (300, 6, "心照不宣"),
+    (200, 5, "书斋挚友"),
+    (120, 4, "知心学伴"),
     (60, 3, "并肩战友"),
     (20, 2, "默契搭子"),
     (0, 1, "初识同桌"),
@@ -714,16 +739,18 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
     history_items = [{"role": row.role, "content": row.content} for row in history_rows]
     study_snapshot = _collect_study_snapshot(user_id, client_tz)
 
-    # TWN-04：仅在 personalized_rec 开启时召回相关长期记忆，并在释放 DB 连接前转成纯 dict
+    # TWN-04：仅在 personalized_rec 开启时执行双层记忆召回（语义概念扩展 BM25+ + 近期核心画像锚点），并在释放 DB 连接前转成纯 dict
     personalized_enabled = _privacy_flag(portrait, "personalized_rec", default=True)
     recalled_memories: list[dict] = []
     if personalized_enabled:
         all_memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
-        hits = memory_engine.rank_memories(content, all_memories, top_k=TWIN_MEMORY_CHAT_TOP_K)
-        recalled_memories = [
-            {"memory_type": mem.memory_type, "content": mem.content}
-            for mem, _ in hits
-        ]
+        recalled_memories = memory_engine.select_chat_memories(
+            content,
+            all_memories,
+            top_k=TWIN_MEMORY_CHAT_TOP_K,
+            anchor_slots=2,
+            exclude_weakness_anchors=(emotion == "crushed"),
+        )
 
     # 读完上下文与长期记忆后立刻释放数据库连接，绝不跨上游 LLM 流式等待持有事务/连接
     db.session.remove()
@@ -919,20 +946,27 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                 user_created_at=user_ts,
                 assistant_created_at=assistant_ts,
             )
+            recent_auto_ids: set[int] = set()
             if personalized_enabled:
-                for mem_type, mem_text in memory_engine.extract_memory_candidates(content, emotion=emotion):
-                    repository.upsert_twin_memory(
-                        user_id,
-                        memory_type=mem_type,
-                        content=mem_text,
-                        content_hash=memory_engine.memory_content_hash(mem_text),
-                        source_message_id=user_msg.id,
-                        max_items=memory_engine.MAX_MEMORIES_PER_USER,
-                        now=assistant_ts,
-                    )
+                recent_auto_ids = _apply_deterministic_memory_updates(
+                    user_id,
+                    content,
+                    emotion=emotion,
+                    source_message_id=user_msg.id,
+                    now=assistant_ts,
+                )
             db.session.commit()
             user_dict = user_msg.to_dict()
             assistant_dict = assistant_msg.to_dict()
+            if personalized_enabled:
+                _schedule_ai_memory_consolidation(
+                    user_id,
+                    content,
+                    full_reply,
+                    source_message_id=user_dict["id"],
+                    source_context="日常对话",
+                    recent_auto_ids=recent_auto_ids,
+                )
             try:
                 from app.modules.los import service as los_service
 
@@ -1036,6 +1070,214 @@ def add_intimacy(user_id: int, payload: dict, client_tz=None) -> dict:
         "level_title": level_title,
         "delta": effective_delta,
     }
+
+
+def _apply_deterministic_memory_updates(
+    user_id: int,
+    content: str,
+    *,
+    emotion: str = "calm",
+    source_message_id: int | None = None,
+    now=None,
+) -> set[int]:
+    """确定性长期记忆写入与掌握度冲突自动覆盖（0ms 延迟，不 commit），返回本轮涉及的记忆 ID 集合。"""
+    ts = now or utcnow_naive()
+    touched_ids: set[int] = set()
+    existing_memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+    superseded = memory_engine.find_superseded_weakness_updates(content, existing_memories)
+    for mem_id, new_type, new_text in superseded:
+        res = repository.update_twin_memory(
+            user_id,
+            mem_id,
+            memory_type=new_type,
+            content=new_text,
+            content_hash=memory_engine.memory_content_hash(new_text),
+            source_message_id=source_message_id,
+            now=ts,
+        )
+        if res is not None and res.id:
+            touched_ids.add(int(res.id))
+
+    # 若本轮已将某薄弱点升级为“已攻克”，跳过再为同一句写入冗余的 happy emotion 记忆
+    for mem_type, mem_text in memory_engine.extract_memory_candidates(
+        content,
+        emotion=emotion,
+        skip_emotion=bool(superseded),
+    ):
+        res = repository.upsert_twin_memory(
+            user_id,
+            memory_type=mem_type,
+            content=mem_text,
+            content_hash=memory_engine.memory_content_hash(mem_text),
+            source_message_id=source_message_id,
+            max_items=memory_engine.MAX_MEMORIES_PER_USER,
+            now=ts,
+        )
+        if res is not None and res.id:
+            touched_ids.add(int(res.id))
+    return touched_ids
+
+
+def _should_run_ai_memory_consolidation() -> tuple[bool, bool]:
+    """返回 (是否运行 AI 记忆巩固, 是否在当前请求内同步执行)。"""
+    if not _is_real_llm_configured() or not has_app_context():
+        return False, False
+    if current_app.config.get("TWIN_AI_MEMORY_ENABLED") is False:
+        return False, False
+    if current_app.config.get("TESTING"):
+        return bool(current_app.config.get("TWIN_AI_MEMORY_SYNC", False)), True
+    return True, bool(current_app.config.get("TWIN_AI_MEMORY_SYNC", False))
+
+
+def _run_ai_memory_consolidation(
+    user_id: int,
+    user_content: str,
+    assistant_reply: str,
+    *,
+    source_message_id: int | None = None,
+    source_context: str = "日常对话",
+    recent_auto_ids: set[int] | None = None,
+) -> dict:
+    """调用大模型静默提炼细粒度偏好/日程并自动覆盖或清理矛盾/重复旧记忆（同用户串行执行，不消耗用户对话配额）。"""
+    empty = {"added": 0, "updated": 0, "deleted": 0}
+    user_lock = _get_user_memory_lock(user_id)
+    with user_lock:
+        try:
+            all_memories = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+            auto_ids = set(recent_auto_ids or ())
+            # 优先纳入本轮自动记入条目 + 最相关的 20 条 + 最近更新的 20 条，合并去重作为比对池
+            ranked_hits = memory_engine.rank_memories(user_content, all_memories, top_k=20, enable_concepts=True)
+            context_rows: list = []
+            seen_ids: set[int] = set()
+            for mem in all_memories:
+                if mem.id in auto_ids and mem.id not in seen_ids:
+                    seen_ids.add(mem.id)
+                    context_rows.append(mem)
+            for mem, _ in ranked_hits:
+                if len(context_rows) >= 40:
+                    break
+                if mem.id not in seen_ids:
+                    seen_ids.add(mem.id)
+                    context_rows.append(mem)
+            for mem in all_memories[:20]:
+                if len(context_rows) >= 40:
+                    break
+                if mem.id not in seen_ids:
+                    seen_ids.add(mem.id)
+                    context_rows.append(mem)
+
+            existing_dicts = [
+                {"id": int(m.id), "memory_type": m.memory_type, "content": m.content}
+                for m in context_rows
+            ]
+            allowed_ids = {item["id"] for item in existing_dicts}
+            messages = memory_engine.build_ai_memory_consolidation_messages(
+                user_content,
+                assistant_reply,
+                existing_dicts,
+                source_context=source_context,
+                recent_auto_ids=auto_ids,
+            )
+            # 发起上游 HTTP 前释放数据库连接
+            db.session.remove()
+
+            raw = ai_client.complete_chat(
+                messages,
+                user_id=None,
+                max_tokens=420,
+                temperature=0.1,
+                timeout=18.0,
+                mock_reply="",
+            )
+            ops = memory_engine.parse_ai_memory_operations(raw, allowed_existing_ids=allowed_ids)
+            if not ops["add"] and not ops["update"] and not ops["delete"]:
+                return empty
+
+            now = utcnow_naive()
+            added = 0
+            updated = 0
+            deleted = 0
+            for upd in ops["update"]:
+                res = repository.update_twin_memory(
+                    user_id,
+                    upd["id"],
+                    memory_type=upd["memory_type"],
+                    content=upd["content"],
+                    content_hash=memory_engine.memory_content_hash(upd["content"]),
+                    source_message_id=source_message_id,
+                    now=now,
+                )
+                if res is not None:
+                    updated += 1
+            for del_id in ops["delete"]:
+                if repository.delete_twin_memory(user_id, del_id):
+                    deleted += 1
+            for add_item in ops["add"]:
+                res = repository.upsert_twin_memory(
+                    user_id,
+                    memory_type=add_item["memory_type"],
+                    content=add_item["content"],
+                    content_hash=memory_engine.memory_content_hash(add_item["content"]),
+                    source_message_id=source_message_id,
+                    max_items=memory_engine.MAX_MEMORIES_PER_USER,
+                    now=now,
+                )
+                if res is not None:
+                    added += 1
+            db.session.commit()
+            return {"added": added, "updated": updated, "deleted": deleted}
+        except Exception:
+            logger.debug("silent AI memory consolidation skipped for user_id=%s", user_id, exc_info=True)
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            return empty
+
+
+def _schedule_ai_memory_consolidation(
+    user_id: int,
+    user_content: str,
+    assistant_reply: str,
+    *,
+    source_message_id: int | None = None,
+    source_context: str = "日常对话",
+    recent_auto_ids: set[int] | None = None,
+) -> None:
+    """触发静默 AI 记忆巩固：生产环境后台线程零延迟执行；测试环境按 TWIN_AI_MEMORY_SYNC 同步可控执行。"""
+    should_run, run_sync = _should_run_ai_memory_consolidation()
+    if not should_run or memory_engine.is_trivial_utterance(user_content):
+        return
+
+    auto_ids_copy = set(recent_auto_ids or ())
+    if run_sync:
+        _run_ai_memory_consolidation(
+            user_id,
+            user_content,
+            assistant_reply,
+            source_message_id=source_message_id,
+            source_context=source_context,
+            recent_auto_ids=auto_ids_copy,
+        )
+        return
+
+    app_obj = current_app._get_current_object()
+
+    def _worker():
+        with app_obj.app_context():
+            try:
+                _run_ai_memory_consolidation(
+                    user_id,
+                    user_content,
+                    assistant_reply,
+                    source_message_id=source_message_id,
+                    source_context=source_context,
+                    recent_auto_ids=auto_ids_copy,
+                )
+            finally:
+                db.session.remove()
+
+    threading.Thread(target=_worker, name=f"twin-mem-{user_id}", daemon=True).start()
 
 
 def search_memory(user_id: int, payload: dict) -> dict:
@@ -1355,13 +1597,18 @@ def _collect_proactive_study_context(
         logger.debug("twin proactive context: brain query skipped", exc_info=True)
 
     memories: list[str] = []
+    comfort_memories: list[str] = []
     if include_memories:
         try:
-            mem_rows = repository.list_twin_memories(user_id, limit=5)
+            mem_rows = repository.list_twin_memories(user_id, limit=8)
             for m in mem_rows:
-                clean_m = _clean_prompt_field(m.content, "", max_len=64)
-                if clean_m:
+                clean_m = memory_engine.escape_memory_for_prompt(_clean_prompt_field(m.content, "", max_len=64))
+                if not clean_m:
+                    continue
+                if len(memories) < 5:
                     memories.append(clean_m)
+                if m.memory_type not in ("weakness", "goal") and len(comfort_memories) < 4:
+                    comfort_memories.append(clean_m)
         except Exception:
             logger.debug("twin proactive context: memory query skipped", exc_info=True)
 
@@ -1376,6 +1623,7 @@ def _collect_proactive_study_context(
         "due_flashcards": due_flashcards,
         "due_top_subject": due_top_subject,
         "memories": memories,
+        "comfort_memories": comfort_memories,
     }
 
 
@@ -1435,7 +1683,11 @@ def _generate_ai_proactive_note(
             due_subj = f"（{study_ctx['due_top_subject']}为主）" if study_ctx.get("due_top_subject") else ""
             facts_lines.append(f"- 到期闪卡：{study_ctx['due_flashcards']} 张{due_subj}")
 
-    memories = study_ctx.get("memories") or []
+    memories = (
+        study_ctx.get("comfort_memories")
+        if scene == "care_crushed"
+        else study_ctx.get("memories")
+    ) or []
     if memories:
         facts_lines.append("- 你记得的关于对方的小事：" + "；".join(memories[:4]))
 
@@ -1662,8 +1914,9 @@ def _generate_ai_proactive_reply(
     call_name: str | None = None,
     companion_name: str | None = None,
     companion_style: str | None = None,
+    personalized_enabled: bool = True,
 ) -> str | None:
-    """在配置真实 API Key 时，让学伴顺着小纸条原文与历史往来手写回笺。"""
+    """在配置真实 API Key 时，让学伴顺着小纸条原文、历史往来与长期记忆手写回笺。"""
     if not _is_real_llm_configured():
         return None
     preset = _get_preset(avatar_id)
@@ -1671,6 +1924,23 @@ def _generate_ai_proactive_reply(
     char_style = _clean_prompt_field(companion_style, preset["style"], max_len=220) if is_custom_avatar_id(avatar_id) else preset["style"]
     speech_rules = preset.get("speech_rules", "自然真诚、贴合角色性格。")
     safe_call = _clean_prompt_field(call_name, preset.get("default_call_name", "你"), max_len=16)
+
+    bond = repository.get_twin_bond(user_id, avatar_id)
+    intimacy = int(bond.intimacy or 0) if bond is not None else 0
+    level, _ = compute_level(intimacy)
+    intimacy_hint = _INTIMACY_TONE_HINTS.get(level, _INTIMACY_TONE_HINTS[1])
+
+    memory_block = ""
+    if personalized_enabled:
+        all_mems = repository.list_twin_memories(user_id, limit=memory_engine.MAX_MEMORIES_PER_USER)
+        picked_mems = memory_engine.select_chat_memories(
+            f"{note.title} {user_content}",
+            all_mems,
+            top_k=4,
+            anchor_slots=2,
+            exclude_weakness_anchors=(note.scene == "care_crushed"),
+        )
+        memory_block = memory_engine.build_memory_context_block(picked_mems)
 
     crushed_guard = (
         "\n【特别红线】这张纸条属于疲惫安抚场景，回笺严禁出现「打卡、刷题、抓紧、快学、背完」等任何催促字眼，只做温柔接住与陪伴。"
@@ -1680,7 +1950,8 @@ def _generate_ai_proactive_reply(
     sys_prompt = (
         f"你是二次元伴学伙伴「{char_name}」（{preset.get('role_title', '伴学伙伴')}）。\n"
         f"【人设与语气】{char_style} {speech_rules}\n"
-        f"【称呼】称呼对方为「{safe_call}」。\n"
+        f"【关系与称呼】{intimacy_hint} 称呼对方为「{safe_call}」。\n"
+        f"{memory_block}"
         "【任务】你之前悄悄往铁盒里塞了一张小纸条，现在对方翻到纸条背面给你写了回信。请你顺着原纸条内容和对方的回信，以第一人称手写一段温暖有角色感的回笺（30-110字）。\n"
         "【格式要求】纯自然口语文本，不要用 Markdown 标题或列表，不要带引号包裹全文。"
         f"{crushed_guard}"
@@ -1713,7 +1984,7 @@ def _generate_ai_proactive_reply(
     cleaned = _clean_proactive_text(raw, 260)
     if len(cleaned) < 4:
         return None
-    if note.scene == "care_crushed" and any(bad in cleaned for bad in _PROACTIVE_CRUSHED_FORBIDDEN):
+    if note.scene == "care_crushed" and any(bad in cleaned for bad in PROACTIVE_CRUSHED_FORBIDDEN):
         return None
     return cleaned
 
@@ -1739,6 +2010,9 @@ def reply_proactive_note(user_id: int, note_id: int, payload: dict, client_tz=No
     if not user_content:
         raise ApiError("VALIDATION_ERROR", "回信内容不能为空", 400)
 
+    personalized_enabled = _privacy_flag(portrait, "personalized_rec", default=True)
+    note_emotion, _ = detect_emotion(user_content)
+
     # 先在事务外完成可选 AI 回笺，避免 HTTP 阻塞 DB 锁
     ai_reply_text = _generate_ai_proactive_reply(
         user_id,
@@ -1750,6 +2024,7 @@ def reply_proactive_note(user_id: int, note_id: int, payload: dict, client_tz=No
         call_name=payload.get("call_name"),
         companion_name=payload.get("companion_name"),
         companion_style=payload.get("companion_style"),
+        personalized_enabled=personalized_enabled,
     )
     ai_generated = ai_reply_text is not None
     assistant_text = (
@@ -1807,11 +2082,31 @@ def reply_proactive_note(user_id: int, note_id: int, payload: dict, client_tz=No
             assistant_created_at=now + timedelta(milliseconds=2),
         )
 
+    recent_auto_ids: set[int] = set()
+    if personalized_enabled:
+        recent_auto_ids = _apply_deterministic_memory_updates(
+            user_id,
+            user_content,
+            emotion=note_emotion,
+            source_message_id=None,
+            now=now,
+        )
+
     all_replies = repository.list_proactive_replies(user_id, note_id)
     note_dict = note.to_dict(replies=[r.to_dict() for r in all_replies])
     user_reply_dict = user_rec.to_dict()
     asst_reply_dict = asst_rec.to_dict()
     db.session.commit()
+
+    if personalized_enabled:
+        _schedule_ai_memory_consolidation(
+            user_id,
+            user_content,
+            assistant_text,
+            source_message_id=None,
+            source_context=f"小纸条回信：{note.title}",
+            recent_auto_ids=recent_auto_ids,
+        )
 
     level, level_title = compute_level(intimacy)
     return {

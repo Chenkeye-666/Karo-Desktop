@@ -478,8 +478,16 @@ export function TimerPage({
     try {
       const res = await api.completeTimer(active.id)
       setActive(null)
+      const finishedSec = res.session.duration_sec || 0
+      let bondTip = ''
+      if (finishedSec >= 300 && typeof api.reportIntimacy === 'function') {
+        const bondRes = await api.reportIntimacy('focus_complete').catch(() => null)
+        if (bondRes && (bondRes.delta ?? 0) > 0) {
+          bondTip = ` · 羁绊 +${bondRes.delta}`
+        }
+      }
       const checkinTip = res.checkin ? ` · 已连签 ${res.checkin.streak} 天！` : ''
-      onToast(`专注结算完成（${formatDurationHuman(res.session.duration_sec || 0)}）${checkinTip}`, 'success')
+      onToast(`专注结算完成（${formatDurationHuman(finishedSec)}）${bondTip}${checkinTip}`, 'success')
       triggerCelebration({ x: 0.42, y: 0.45, count: 52 })
       if (desktopSettings.focusAutoDnd && dndStatus.enabled) {
         void window.karoDesktop?.setDndEnabled(false)

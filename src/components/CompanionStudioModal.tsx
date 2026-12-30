@@ -3,9 +3,12 @@ import { Film, Heart, ImagePlus, Lock, Play, Plus, RotateCcw, Save, Sparkles, Tr
 import { AnimatePresence, motion } from 'motion/react'
 import type { CompanionMediaMap, CompanionMediaSlots, CompanionSlot } from '../../electron/media'
 import {
+  BOND_LEVELS,
+  BOND_MAX_LEVEL,
   type CompanionCharacter,
   createBlankCustomOc,
   type CustomOcProfile,
+  getBondProgress,
   isCustomAvatarId,
 } from '../constants/companions'
 import { SPRING_DRAWER, SPRING_SNAPPY, TRANSITION_FADE } from '../constants/motion'
@@ -40,8 +43,6 @@ interface CompanionStudioModalProps {
   onSwitchAvatar: (id: TwinAvatarId) => Promise<void>
   onToast: (text: string, type?: 'info' | 'success' | 'error') => void
 }
-
-const BOND_THRESHOLDS = [0, 20, 60, 120]
 
 export function CompanionStudioModal({
   open,
@@ -118,11 +119,10 @@ export function CompanionStudioModal({
 
   const isEditingExisting = editingOcId !== 'new' && customOcs.some((c) => c.id === editingOcId)
 
-  const nextThreshold = BOND_THRESHOLDS[level] ?? null
-  const currentFloor = BOND_THRESHOLDS[level - 1] ?? 0
-  const pct = nextThreshold
-    ? Math.min(100, Math.round(((intimacy - currentFloor) / Math.max(1, nextThreshold - currentFloor)) * 100))
-    : 100
+  const bondProg = getBondProgress(intimacy, level)
+  const nextThreshold = bondProg.nextThreshold
+  const pct = bondProg.pct
+  const unlockedStoryCount = character.bondStories.filter((s) => bondProg.level >= s.level).length
 
   async function handlePickAvatar() {
     if (window.karoDesktop) {
@@ -229,7 +229,7 @@ export function CompanionStudioModal({
                       </div>
                       <div className="muted" style={{ fontSize: 12 }}>{character.roleTitle}</div>
                     </div>
-                    <span className="badge badge-gold">Lv.{level} · {levelTitle}</span>
+                    <span className="badge badge-gold">Lv.{bondProg.level}/{BOND_MAX_LEVEL} · {levelTitle}</span>
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                     {character.bio}
@@ -238,12 +238,14 @@ export function CompanionStudioModal({
                 </div>
               </div>
 
-              {/* 羁绊进度 */}
-              <div className="card-subtle col" style={{ gap: 8 }}>
+              {/* 羁绊进度与 10 级阶梯 */}
+              <div className="card-subtle col" style={{ gap: 10 }}>
                 <div className="between" style={{ fontSize: 12.5 }}>
                   <strong>当前羁绊值：<NumberTicker value={intimacy} /></strong>
                   <span className="muted">
-                    {nextThreshold ? `距离 Lv.${level + 1} 还差 ${Math.max(0, nextThreshold - intimacy)} 点` : '已达成最高羁绊'}
+                    {nextThreshold
+                      ? `距离 Lv.${bondProg.level + 1} 还差 ${bondProg.remaining} 点`
+                      : `已达成满级羁绊 Lv.${BOND_MAX_LEVEL}`}
                   </span>
                 </div>
                 <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
@@ -256,8 +258,23 @@ export function CompanionStudioModal({
                     }}
                   />
                 </div>
+                <div className="bond-tier-strip" aria-label="10 级羁绊里程碑">
+                  {BOND_LEVELS.map((spec) => {
+                    const reached = bondProg.level >= spec.level
+                    const isCurrent = bondProg.level === spec.level
+                    return (
+                      <div
+                        key={spec.level}
+                        className={`bond-tier-node ${reached ? 'is-reached' : ''} ${isCurrent ? 'is-current' : ''}`}
+                        title={`Lv.${spec.level} · ${spec.title}（需 ${spec.threshold} 羁绊）`}
+                      >
+                        <span>{spec.level}</span>
+                      </div>
+                    )
+                  })}
+                </div>
                 <div className="muted" style={{ fontSize: 11.5 }}>
-                  每日报到、日常对话、完成专注打卡都会悄悄提升你们的羁绊
+                  每日报到 (+3)、日常对话 (+2)、回信小纸条 (+5)、完成 5 分钟以上专注 (+6) 都会提升羁绊
                 </div>
               </div>
 
@@ -286,30 +303,36 @@ export function CompanionStudioModal({
                 </div>
               </div>
 
-              {/* 羁绊小剧场（按等级解锁） */}
+              {/* 羁绊小剧场（按 10 级阶梯解锁） */}
               <div className="col" style={{ gap: 8 }}>
-                <strong style={{ fontSize: 13.5 }}>羁绊纪念片段</strong>
+                <div className="between">
+                  <strong style={{ fontSize: 13.5 }}>羁绊纪念片段</strong>
+                  <span className="muted" style={{ fontSize: 11.5 }}>
+                    已解锁 {unlockedStoryCount} / {character.bondStories.length}
+                  </span>
+                </div>
                 {character.bondStories.map((story) => {
-                  const unlocked = level >= story.level
+                  const unlocked = bondProg.level >= story.level
+                  const reqPoints = BOND_LEVELS[story.level - 1]?.threshold ?? 0
                   return (
                     <div
                       key={story.level}
                       className="card-subtle"
                       style={{
-                        opacity: unlocked ? 1 : 0.58,
+                        opacity: unlocked ? 1 : 0.62,
                         borderColor: unlocked ? 'var(--border-strong)' : 'var(--border-subtle)',
                       }}
                     >
-                      <div className="between" style={{ marginBottom: 4 }}>
+                      <div className="between" style={{ marginBottom: 4, gap: 8 }}>
                         <strong style={{ fontSize: 13 }}>{story.title}</strong>
                         {!unlocked && (
-                          <span className="badge" style={{ fontSize: 10.5 }}>
-                            <Lock size={10} /> Lv.{story.level} 解锁
+                          <span className="badge" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                            <Lock size={10} /> Lv.{story.level} · {reqPoints} 点解锁
                           </span>
                         )}
                       </div>
                       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                        {unlocked ? story.content : '继续一起专注与对话，解锁这段专属回忆…'}
+                        {unlocked ? story.content : '继续一起专注、对话与互递纸条，解锁这段专属回忆…'}
                       </div>
                     </div>
                   )

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AiKeyTestInput, AiKeyTestResult } from './aiKeyTester'
 import type { BackupListInfo, BackupRecord } from './backupManager'
 import type { DndStatus } from './dndManager'
 import type { CompanionMediaMap, CompanionSlot, CustomAudioTrack, CustomWallpaper } from './media'
@@ -27,6 +28,7 @@ export interface KaroDesktopBridge {
     partial: Partial<DesktopSettings>,
     restartBackend?: boolean
   ) => Promise<{ settings: DesktopSettings; status: SidecarStatus | null }>
+  testAiConfig: (input: AiKeyTestInput) => Promise<AiKeyTestResult>
   restartBackend: () => Promise<SidecarStatus | null>
   openDataDir: () => Promise<string>
   getStorageInfo: () => Promise<StorageLocationInfo>
@@ -126,6 +128,7 @@ const bridge: KaroDesktopBridge = {
   getSettings: () => ipcRenderer.invoke('karo:get-settings'),
   saveSettings: (partial, restartBackend = true) =>
     ipcRenderer.invoke('karo:save-settings', partial, restartBackend),
+  testAiConfig: (input) => ipcRenderer.invoke('karo:test-ai-config', input),
   restartBackend: () => ipcRenderer.invoke('karo:restart-backend'),
   openDataDir: () => ipcRenderer.invoke('karo:open-data-dir'),
   getStorageInfo: () => ipcRenderer.invoke('karo:get-storage-info'),

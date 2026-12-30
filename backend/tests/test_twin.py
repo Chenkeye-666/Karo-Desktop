@@ -1242,6 +1242,268 @@ def test_proactive_note_flip_reply_and_sync(app, client, monkeypatch):
     assert r_other.get_json()["error"]["code"] == "NOT_FOUND"
 
 
+def test_ten_level_bond_thresholds_tone_hints_and_focus_complete(client):
+    """10 级羁绊阈值边界、全部 10 级语气梯度与 focus_complete (+6) 事件。"""
+    expected_tiers = [
+        (0, 1, "初识同桌"),
+        (19, 1, "初识同桌"),
+        (20, 2, "默契搭子"),
+        (60, 3, "并肩战友"),
+        (120, 4, "知心学伴"),
+        (200, 5, "书斋挚友"),
+        (300, 6, "心照不宣"),
+        (430, 7, "长夜明灯"),
+        (590, 8, "星河同路"),
+        (780, 9, "灵魂学伴"),
+        (999, 9, "灵魂学伴"),
+        (1000, 10, "星夜共约"),
+        (2500, 10, "星夜共约"),
+    ]
+    for score, exp_lv, exp_title in expected_tiers:
+        lv, title = twin_service.compute_level(score)
+        assert (lv, title) == (exp_lv, exp_title), (score, lv, title)
+    # 负数兜底 Lv.1 且 1..10 级均具备独立语气提示
+    assert twin_service.compute_level(-50) == (1, "初识同桌")
+    for lv in range(1, 11):
+        assert lv in twin_service._INTIMACY_TONE_HINTS
+        assert f"Lv.{lv}" in twin_service._INTIMACY_TONE_HINTS[lv]
+
+    # focus_complete 上报原子加 6 点羁绊
+    tok = _login_user(client, "13910000099")["access_token"]
+    r_focus = client.post("/api/v1/twin/intimacy", json={"event_type": "focus_complete"}, headers=auth(tok))
+    assert r_focus.status_code == 200
+    fdata = r_focus.get_json()["data"]
+    assert fdata["delta"] == 6
+    assert fdata["intimacy"] == 6
+    assert fdata["level"] == 1
+
+
+def test_memory_semantic_recall_mastery_supersede_note_sync_and_ai_consolidation(app, client, monkeypatch):
+    """全面验证三大边界升级：语义跨词召回+核心锚点、掌握度/AI自动覆盖旧记忆、小纸条回信入记忆库及越权ID拦截。"""
+    u1 = _login_user(client, "13910000088")
+    u2 = _login_user(client, "13910000089")
+    tok1, tok2 = u1["access_token"], u2["access_token"]
+    uid1, uid2 = u1["user"]["id"], u2["user"]["id"]
+
+    # 1. 个人喜好与近期日程自动提炼为 fact + 跨词语义召回（零字面重合也能命中，但无关领域仍返回 []）
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "我其实喝不了美式，只喜欢热乌龙茶"},
+            headers=auth(tok1),
+        )
+    )
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "我高数拉格朗日中值定理老做错"},
+            headers=auth(tok1),
+        )
+    )
+    drink_hit = client.post(
+        "/api/v1/twin/memory/search",
+        json={"query": "犯困想找个提神饮料", "top_k": 5},
+        headers=auth(tok1),
+    ).get_json()["data"]
+    assert any("热乌龙茶" in it["content"] for it in drink_hit["items"])
+
+    calc_hit = client.post(
+        "/api/v1/twin/memory/search",
+        json={"query": "微积分证明题怎么破", "top_k": 5},
+        headers=auth(tok1),
+    ).get_json()["data"]
+    assert any("拉格朗日中值定理" in it["content"] for it in calc_hit["items"])
+
+    unrelated = client.post(
+        "/api/v1/twin/memory/search",
+        json={"query": "量子力学薛定谔方程", "top_k": 5},
+        headers=auth(tok1),
+    ).get_json()["data"]
+    assert unrelated["items"] == []
+
+    # 2. 对话双层召回：即使寒暄无词重合，仍注入近期核心偏好锚点
+    captured_prompts = []
+    orig_stream = ai_client.stream_chat
+
+    def _spy_stream(messages, **kwargs):
+        captured_prompts.append(messages[0]["content"])
+        return orig_stream(messages, **kwargs)
+
+    monkeypatch.setattr(ai_client, "stream_chat", _spy_stream)
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "嗨，今晚陪我聊会儿吧"}, headers=auth(tok1)))
+    assert "热乌龙茶" in captured_prompts[-1]
+    monkeypatch.undo()
+
+    # 3. 否定掌握句（还没搞懂）绝不误清薄弱点；明确攻克后自动将旧 weakness 覆盖为 fact
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "拉格朗日中值定理我还是没搞懂"},
+            headers=auth(tok1),
+        )
+    )
+    with app.app_context():
+        w_before = db.session.query(TwinMemory).filter_by(user_id=uid1, memory_type="weakness").all()
+        assert any("拉格朗日中值定理" in m.content for m in w_before)
+
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "高数拉格朗日中值定理我已经彻底搞懂了，全做对了！"},
+            headers=auth(tok1),
+        )
+    )
+    with app.app_context():
+        w_after = db.session.query(TwinMemory).filter_by(user_id=uid1, memory_type="weakness").all()
+        assert not any("拉格朗日中值定理" in m.content for m in w_after)
+        facts = db.session.query(TwinMemory).filter_by(user_id=uid1, memory_type="fact").all()
+        assert any("已攻克" in m.content and "拉格朗日中值定理" in m.content for m in facts)
+
+    # 4. 小纸条背面回信同步提炼进长期记忆（且验证 care_crushed 场景禁催学红线无 NameError）
+    with app.app_context():
+        note = NotificationLog(
+            user_id=uid1,
+            scene="care_crushed",
+            title="先歇一会儿",
+            content="今天辛苦啦，先喝口热茶缓口气吧。",
+            local_date="2026-12-30",
+            status="delivered",
+        )
+        other_mem = TwinMemory(
+            user_id=uid2,
+            memory_type="fact",
+            content="其他用户的私密记忆",
+            content_hash="other_user_hash_001",
+        )
+        db.session.add(note)
+        db.session.add(other_mem)
+        db.session.commit()
+        note_id = note.id
+        other_mem_id = other_mem.id
+
+    r_note = client.post(
+        f"/api/v1/twin/proactive/{note_id}/reply",
+        json={"content": "谢谢你，其实我下周五有计算机网络期中答辩，有点紧张"},
+        headers=auth(tok1),
+    )
+    assert r_note.status_code == 200
+    with app.app_context():
+        mems_after_note = db.session.query(TwinMemory).filter_by(user_id=uid1).all()
+        assert any("计算机网络期中答辩" in m.content for m in mems_after_note)
+        tea_mem = next(m for m in mems_after_note if "热乌龙茶" in m.content)
+        tea_mem_id = tea_mem.id
+
+    # 5. AI 静默记忆巩固（TWIN_AI_MEMORY_SYNC=True）：支持 add/update/delete，且严格拦截跨用户越权 ID
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "sk-test-memory-ai")
+    monkeypatch.setitem(app.config, "TWIN_AI_MEMORY_SYNC", True)
+
+    def _fake_stream_step(messages, **kwargs):
+        yield {"type": "delta", "text": "收到啦，以后晚上我都给你泡热茉莉花茶陪你复习！"}
+
+    def _fake_complete_chat(messages, **kwargs):
+        # 故意混入其他用户的 other_mem_id 尝试越权修改/删除，验证被白名单拦截
+        return json.dumps(
+            {
+                "add": [{"memory_type": "fact", "content": "下个月初准备参加操作系统课程分享"}],
+                "update": [
+                    {"id": tea_mem_id, "memory_type": "fact", "content": "最近改喝热茉莉花茶，不再喝美式和乌龙茶"},
+                    {"id": other_mem_id, "memory_type": "fact", "content": "越权篡改"},
+                ],
+                "delete": [other_mem_id],
+            },
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(ai_client, "stream_chat_step", _fake_stream_step)
+    monkeypatch.setattr(ai_client, "complete_chat", _fake_complete_chat)
+
+    r_ai_mem = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "最近改喝热茉莉花茶了，下个月初还要做操作系统课程分享"},
+        headers=auth(tok1),
+    )
+    assert r_ai_mem.status_code == 200
+    assert _parse_ndjson(r_ai_mem)[-1]["type"] == "done"
+
+    with app.app_context():
+        u1_mems = db.session.query(TwinMemory).filter_by(user_id=uid1).all()
+        assert any("操作系统课程分享" in m.content for m in u1_mems)
+        updated_tea = db.session.get(TwinMemory, tea_mem_id)
+        assert updated_tea is not None and "热茉莉花茶" in updated_tea.content
+        # 用户 2 的记忆毫发无损
+        untouched = db.session.get(TwinMemory, other_mem_id)
+        assert untouched is not None and untouched.content == "其他用户的私密记忆"
+
+
+def test_memory_audit_regressions_word_boundary_clause_isolation_and_crushed_guard(app, client, monkeypatch):
+    """审查反例回归：ASCII 词边界防误召回、多子句掌握隔离不误伤、帮我类问句不污染、低落情绪过滤压力锚点。"""
+    from app.modules.twin import memory as mem_mod
+
+    # 1. 短英文概念词边界：cos 不误中 os、UDP 不误中 dp、TypeScript/zip 不误中 ip、秩序 不误中矩阵的秩
+    assert "c_cs_os" not in mem_mod._extract_concept_tags("cos(x) 的导数怎么算")
+    assert "c_cs_algo" not in mem_mod._extract_concept_tags("UDP 协议与 DNS 解析")
+    assert "c_cs_net" not in mem_mod._extract_concept_tags("TypeScript 处理 zip 压缩包")
+    assert "c_linalg" not in mem_mod._extract_concept_tags("考场要维持良好秩序")
+    # 真正独立英文词依然准确命中
+    assert "c_cs_algo" in mem_mod._extract_concept_tags("这道 DP 动态规划状态转移怎么写")
+    assert "c_cs_net" in mem_mod._extract_concept_tags("TCP 和 IP 协议分层")
+    assert "c_cs_os" in mem_mod._extract_concept_tags("OS 进程调度与死锁")
+
+    u = _login_user(client, "13910000091")
+    tok, uid = u["access_token"], u["user"]["id"]
+
+    # 2. 含“帮我”的纯请求问句绝不误存为 fact 记忆
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "帮我看看下周的复习计划怎么排？"},
+            headers=auth(tok),
+        )
+    )
+    with app.app_context():
+        assert db.session.query(TwinMemory).filter_by(user_id=uid).count() == 0
+
+    # 3. 多子句隔离：“拉格朗日彻底搞懂了，但柯西还老做错”只升级拉格朗日，绝不误标柯西，也不产生重复 emotion
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "我拉格朗日中值定理老做错"}, headers=auth(tok)))
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "我柯西中值定理也老做错"}, headers=auth(tok)))
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "拉格朗日中值定理我彻底搞懂了，但柯西中值定理还是老做错"},
+            headers=auth(tok),
+        )
+    )
+    with app.app_context():
+        mems = db.session.query(TwinMemory).filter_by(user_id=uid).all()
+        assert any(m.memory_type == "fact" and "已攻克" in m.content and "拉格朗日" in m.content for m in mems)
+        assert any(m.memory_type == "weakness" and "柯西" in m.content for m in mems)
+        assert not any(m.memory_type == "fact" and "已攻克" in m.content and "柯西" in m.content for m in mems)
+        assert not any(m.memory_type == "emotion" for m in mems)
+
+    # 4. 低落疲惫情绪下，双层核心锚点保留日常饮品偏好但过滤掉 weakness 压力记忆
+    _parse_ndjson(client.post("/api/v1/twin/messages", json={"content": "我晚上最喜欢喝热乌龙茶"}, headers=auth(tok)))
+    captured_sys = []
+    orig_stream = ai_client.stream_chat
+
+    def _spy(messages, **kwargs):
+        captured_sys.append(messages[0]["content"])
+        return orig_stream(messages, **kwargs)
+
+    monkeypatch.setattr(ai_client, "stream_chat", _spy)
+    _parse_ndjson(
+        client.post(
+            "/api/v1/twin/messages",
+            json={"content": "今天真的太累了我快崩溃了"},
+            headers=auth(tok),
+        )
+    )
+    assert "热乌龙茶" in captured_sys[-1]
+    assert "柯西中值定理" not in captured_sys[-1]
+
+
+
+
+
 
 
 

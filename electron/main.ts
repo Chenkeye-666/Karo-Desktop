@@ -15,6 +15,7 @@ import {
 } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { type AiKeyTestInput, testAiConfiguration } from './aiKeyTester'
 import {
   createBackupArchive,
   getBackupsDir,
@@ -627,6 +628,10 @@ function registerIpc() {
   ipcMain.handle('karo:restart-backend', async () => {
     if (!sidecar) return null
     return sidecar.start(loadSettings())
+  })
+
+  ipcMain.handle('karo:test-ai-config', async (_event, input: AiKeyTestInput) => {
+    return testAiConfiguration(input)
   })
 
   ipcMain.handle('karo:open-data-dir', async () => {
