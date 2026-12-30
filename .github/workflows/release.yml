@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: 'Publish as draft GitHub Release'
+        description: 'Publish manual dispatch build as draft GitHub Release'
         required: false
         default: 'true'
         type: choice
@@ -17,6 +17,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-windows-release:
@@ -33,6 +37,24 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Verify version tag matches package.json
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $gitTag = $env:GITHUB_REF -replace '^refs/tags/', ''
+            if ($gitTag -ne "v$ver") {
+              throw "Tag ($gitTag) does not match package.json version (v$ver). Run 'pnpm run release:prepare -- <version>' first."
+            }
+            Write-Host "Verified tag $gitTag matches package.json version $ver"
+          } else {
+            Write-Host "Manual dispatch build for package.json version v$ver"
+          }
 
       - uses: actions/setup-python@v5
         with:
@@ -58,19 +80,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run pack:win
 
-      - name: Verify release artifacts exist
+      - name: Verify release artifacts & latest.yml integrity
         shell: pwsh
         run: |
           Get-ChildItem release -File | Select-Object Name, @{N='MB';E={[math]::Round($_.Length/1MB,2)}}
-          if (-not (Test-Path 'release/*-Setup.exe')) { throw 'Missing NSIS Setup.exe' }
-          if (-not (Test-Path 'release/latest.yml')) { throw 'Missing latest.yml for electron-updater' }
+          node scripts/verify-release-artifacts.mjs release
 
       - name: Upload workflow build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xingye-windows-release
+          name: xingye-windows-release-${{ steps.meta.outputs.tag }}
           path: |
-            release/*-Setup.exe
+            release/Xingye-*-Setup.exe
             release/latest.yml
           retention-days: 14
 
@@ -81,7 +102,21 @@ jobs:
           draft: false
           generate_release_notes: true
           files: |
-            release/*-Setup.exe
+            release/Xingye-*-Setup.exe
+            release/latest.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Draft GitHub Release on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: 星页 ${{ steps.meta.outputs.tag }}
+          draft: ${{ inputs.draft == 'true' }}
+          generate_release_notes: true
+          files: |
+            release/Xingye-*-Setup.exe
             release/latest.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -33,7 +33,7 @@ extraResources:
       - "**/*"
 win:
   icon: resources/icons/xingye-icon.ico
-  artifactName: "${productName}-${version}-win-${arch}-Setup.${ext}"
+  artifactName: "Xingye-${version}-win-${arch}-Setup.${ext}"
   target:
     - target: nsis
       arch:

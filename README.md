@@ -155,7 +155,9 @@ pnpm run dev
 | `pnpm run check` | 完整本地/CI 校验（`test` + `build`） |
 | `pnpm run build:sidecar` | 使用 PyInstaller 构建剥离无用依赖后的独立后端并自动执行冒烟验证 |
 | `pnpm run pack:dir` | 产出裁剪语言包后的绿色免安装目录 `release/win-unpacked/` |
-| `pnpm run pack:win` | 一键构建精简 Windows NSIS 安装包 `release/星页-0.3.0-win-x64-Setup.exe`（约 `154 MB`） |
+| `pnpm run pack:win` | 一键构建精简 Windows NSIS 安装包 `release/Xingye-0.3.0-win-x64-Setup.exe` 与 `release/latest.yml`（约 `152 MB`，客户端安装名与快捷方式仍为中文「星页」） |
+| `pnpm run release:verify` | 强校验 `release/latest.yml` 版本号、纯 ASCII 文件名与安装包 SHA-512 一致性 |
+| `pnpm run release:prepare -- patch` | 一键升版 `package.json`、跑全套测试并生成 `vX.Y.Z` 发版标签（推送标签后 GitHub Actions 自动构建并发布 GitHub Release） |
 
 > 详细打包策略（Electron 语言包裁剪、后端依赖剥离清单与验证流程）见 [docs/PACKAGING.md](docs/PACKAGING.md)。每次推送到 `main` 分支都会触发 GitHub Actions CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。
 
