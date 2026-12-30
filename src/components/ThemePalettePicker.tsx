@@ -11,7 +11,7 @@ import {
   useInteractions,
   useRole,
 } from '@floating-ui/react'
-import { Check, ChevronUp, Coffee, Gem, LampDesk, Moon, MoonStar, Palette, Sun, Trees } from 'lucide-react'
+import { Check, ChevronUp, Coffee, Flower2, Gem, LampDesk, Moon, MoonStar, Palette, Sun } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { SPRING_POP } from '../constants/motion'
 import { APP_THEMES, type AppThemeId, type AppThemeMeta, resolveAppTheme } from '../constants/themes'
@@ -26,8 +26,8 @@ function renderThemeIcon(themeId: AppThemeId, size = 14) {
       return <LampDesk size={size} strokeWidth={2} />
     case 'twilight':
       return <MoonStar size={size} strokeWidth={2} />
-    case 'matcha':
-      return <Trees size={size} strokeWidth={2} />
+    case 'rose':
+      return <Flower2 size={size} strokeWidth={2} />
     case 'obsidian':
       return <Gem size={size} strokeWidth={2} />
   }

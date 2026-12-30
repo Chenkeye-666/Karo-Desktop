@@ -1,4 +1,4 @@
-export type AppThemeId = 'light' | 'cuphead' | 'espresso' | 'twilight' | 'matcha' | 'obsidian'
+export type AppThemeId = 'light' | 'cuphead' | 'espresso' | 'twilight' | 'rose' | 'obsidian'
 
 export interface AppThemeMeta {
   id: AppThemeId
@@ -59,15 +59,15 @@ export const APP_THEMES: AppThemeMeta[] = [
     swatch: ['#100f1b', '#262344', '#9aa8ff'],
   },
   {
-    id: 'matcha',
-    label: '墨松夜林',
-    enLabel: 'Midnight Matcha',
-    desc: '静谧深墨松与月光玉青，超强护眼的沉浸自习氛围',
+    id: 'rose',
+    label: '巴黎晨雾粉',
+    enLabel: 'Parisian Rose',
+    desc: '深邃丝绒黑底、烟熏玻璃与玫瑰晨雾流光，高定暗黑质感',
     group: 'dark',
     isDark: true,
-    windowBg: '#0e1513',
-    preview: ['#0e1513', '#182420', '#72c7b3', '#ebf2ee'],
-    swatch: ['#0e1513', '#1f322c', '#72c7b3'],
+    windowBg: '#0c0910',
+    preview: ['#0c0910', '#130e19', '#f09bb0', '#fff0f3'],
+    swatch: ['#0c0910', '#7b6d9e', '#f09bb0'],
   },
   {
     id: 'obsidian',
@@ -88,10 +88,11 @@ const THEME_MAP: Record<AppThemeId, AppThemeMeta> = Object.fromEntries(
 
 /**
  * 解析并平滑兼容历史主题值：
- * 旧版 'dark' 自动平滑升级为最百搭的 'espresso'（暖咖书斋夜）。
+ * 旧版 'dark' 自动平滑升级为 'espresso'，旧版 'matcha' 平滑升级为 'rose'（巴黎晨雾粉）。
  */
 export function resolveAppTheme(raw: string | null | undefined): AppThemeMeta {
   if (raw === 'dark') return THEME_MAP.espresso
+  if (raw === 'matcha') return THEME_MAP.rose
   if (raw && raw in THEME_MAP) {
     return THEME_MAP[raw as AppThemeId]
   }

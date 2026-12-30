@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  Archive,
   BookOpen,
   ChevronDown,
   ChevronLeft,
@@ -10,10 +11,12 @@ import {
   FolderInput,
   FolderOpen,
   HardDrive,
+  History,
   KeyRound,
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Shield,
   SlidersHorizontal,
@@ -22,8 +25,10 @@ import {
   User,
   X,
 } from 'lucide-react'
+import type { BackupListInfo } from '../../electron/backupManager'
 import type { DesktopSettings, SidecarStatus } from '../../electron/sidecar'
 import type { StorageLocationInfo } from '../../electron/storageManager'
+import type { UpdaterState } from '../../electron/updater'
 import { api } from '../api/client'
 import { SettingsThemeGrid } from '../components/ThemePalettePicker'
 import { requestLosRefresh } from '../constants/losDispatch'
@@ -88,11 +93,74 @@ export function SettingsPage({
   const [subjectDraft, setSubjectDraft] = useState('')
   const [storageInfo, setStorageInfo] = useState<StorageLocationInfo | null>(null)
   const [migratingDir, setMigratingDir] = useState(false)
+  const [backupInfo, setBackupInfo] = useState<BackupListInfo | null>(null)
+  const [backupBusy, setBackupBusy] = useState<'idle' | 'creating' | 'restoring'>('idle')
+  const [updaterState, setUpdaterState] = useState<UpdaterState | null>(null)
 
   useEffect(() => {
-    if (!window.karoDesktop) return
-    void window.karoDesktop.getStorageInfo().then(setStorageInfo).catch(() => null)
+    const bridge = window.karoDesktop
+    if (!bridge) return
+    void bridge.getStorageInfo().then(setStorageInfo).catch(() => null)
+    void bridge.listBackups().then(setBackupInfo).catch(() => null)
+    void bridge.getUpdaterState().then(setUpdaterState).catch(() => null)
+    return bridge.onUpdaterStateChanged((st) => setUpdaterState(st))
   }, [])
+
+  async function handleCreateBackup(choosePath = false) {
+    if (!window.karoDesktop || backupBusy !== 'idle') return
+    setBackupBusy('creating')
+    try {
+      const res = await window.karoDesktop.createBackup(choosePath)
+      if (res.canceled) return
+      if (res.error) {
+        onToast(res.error, 'error')
+        return
+      }
+      if (res.list) setBackupInfo(res.list)
+      onToast(
+        choosePath && res.record
+          ? `已导出备份：${res.record.filename}`
+          : `已完成备份：${res.record?.filename || 'xingye-backup.zip'}`,
+        'success'
+      )
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '创建备份失败', 'error')
+    } finally {
+      setBackupBusy('idle')
+    }
+  }
+
+  async function handleRestoreBackup(zipPath?: string) {
+    if (!window.karoDesktop || backupBusy !== 'idle') return
+    setBackupBusy('restoring')
+    try {
+      const res = await window.karoDesktop.restoreBackup(zipPath)
+      if (res.canceled) return
+      if (res.error) {
+        onToast(res.error, 'error')
+        return
+      }
+      if (res.restored) {
+        onToast(`已恢复 ${res.restoredFiles ?? 0} 个文件，星页正在重启生效…`, 'success')
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '恢复备份失败', 'error')
+    } finally {
+      setBackupBusy('idle')
+    }
+  }
+
+  async function handleCheckUpdates() {
+    if (!window.karoDesktop) return
+    const next = await window.karoDesktop.checkForUpdates().catch(() => null)
+    if (next) setUpdaterState(next)
+  }
+
+  async function handleDownloadUpdate() {
+    if (!window.karoDesktop) return
+    const next = await window.karoDesktop.downloadUpdate().catch(() => null)
+    if (next) setUpdaterState(next)
+  }
 
   function formatBytesHuman(bytes: number): string {
     if (!bytes || bytes < 1024) return `${bytes || 0} B`
@@ -576,6 +644,191 @@ export function SettingsPage({
                     >
                       <FolderOpen size={13} /> 打开资料夹
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {backupInfo && (
+                <div className="card-subtle col" style={{ gap: 8 }}>
+                  <div className="between">
+                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
+                      <Archive size={14} color="var(--teal)" /> 数据备份与恢复
+                    </span>
+                    <span className="badge badge-teal">
+                      每 {backupInfo.weeklyIntervalDays} 天自动备份 · 留存 {backupInfo.maxAutoKeep} 份
+                    </span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
+                    完整打包数据库、资料、壁纸、音乐与学伴素材为 `.zip`；恢复前会自动保留一份 `pre-restore` 安全快照。
+                    {backupInfo.lastAutoBackupAt && (
+                      <> · 最近自动备份：{new Date(backupInfo.lastAutoBackupAt).toLocaleString('zh-CN')}</>
+                    )}
+                  </div>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={backupBusy !== 'idle'}
+                      onClick={() => void handleCreateBackup(false)}
+                    >
+                      <Archive size={13} />
+                      {backupBusy === 'creating' ? '正在打包备份…' : '立即备份'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={backupBusy !== 'idle'}
+                      onClick={() => void handleCreateBackup(true)}
+                    >
+                      <Download size={13} /> 导出备份到…
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={backupBusy !== 'idle'}
+                      onClick={() => void handleRestoreBackup()}
+                    >
+                      <RotateCcw size={13} color="var(--accent)" />
+                      {backupBusy === 'restoring' ? '正在恢复…' : '从备份恢复'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void window.karoDesktop?.openBackupsDir()}
+                    >
+                      <FolderOpen size={13} /> 备份目录
+                    </button>
+                  </div>
+                  {backupInfo.backups.length > 0 && (
+                    <div className="col" style={{ gap: 6, marginTop: 2 }}>
+                      <div className="row muted" style={{ fontSize: 11.5, gap: 5 }}>
+                        <History size={12} /> 最近备份记录（共 {backupInfo.backups.length} 份）
+                      </div>
+                      {backupInfo.backups.slice(0, 5).map((b) => (
+                        <div
+                          key={b.filename}
+                          className="between"
+                          style={{
+                            padding: '6px 9px',
+                            borderRadius: 8,
+                            background: 'var(--bg-input)',
+                            border: '1px solid var(--border-subtle)',
+                            fontSize: 12,
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 11.5,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {b.filename}
+                              </span>
+                              <span className={`badge ${b.kind === 'auto' ? 'badge-teal' : b.kind === 'pre-restore' ? 'badge-gold' : ''}`}>
+                                {b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}
+                              </span>
+                            </div>
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              {new Date(b.createdAt).toLocaleString('zh-CN')} · {formatBytesHuman(b.sizeBytes)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={backupBusy !== 'idle'}
+                            onClick={() => void handleRestoreBackup(b.fullPath)}
+                          >
+                            恢复
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {updaterState && (
+                <div className="card-subtle col" style={{ gap: 8 }}>
+                  <div className="between">
+                    <span className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
+                      <Sparkles size={14} color="var(--accent)" /> 版本与自动更新
+                    </span>
+                    <span className="badge">v{updaterState.currentVersion}</span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                    {updaterState.message}
+                  </div>
+                  {updaterState.status === 'downloading' && (
+                    <div
+                      style={{
+                        height: 6,
+                        borderRadius: 999,
+                        background: 'var(--bg-input)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${updaterState.percent}%`,
+                          height: '100%',
+                          background: 'var(--accent)',
+                          transition: 'width 0.25s ease',
+                        }}
+                      />
+                    </div>
+                  )}
+                  {updaterState.releaseNotes && (updaterState.status === 'available' || updaterState.status === 'downloaded') && (
+                    <div
+                      className="muted"
+                      style={{
+                        fontSize: 11.5,
+                        padding: '6px 9px',
+                        borderRadius: 8,
+                        background: 'var(--bg-input)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      {updaterState.releaseNotes}
+                    </div>
+                  )}
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    {updaterState.status !== 'unsupported' &&
+                      updaterState.status !== 'downloading' &&
+                      updaterState.status !== 'downloaded' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={updaterState.status === 'checking'}
+                          onClick={() => void handleCheckUpdates()}
+                        >
+                          <RefreshCw size={13} />
+                          {updaterState.status === 'checking' ? '正在检查…' : '检查更新'}
+                        </button>
+                      )}
+                    {updaterState.status === 'available' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        <Download size={13} /> 下载新版本 v{updaterState.availableVersion}
+                      </button>
+                    )}
+                    {updaterState.status === 'downloaded' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void window.karoDesktop?.installUpdate()}
+                      >
+                        <RefreshCw size={13} /> 重启并安装 v{updaterState.availableVersion}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

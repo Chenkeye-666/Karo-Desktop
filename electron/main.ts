@@ -15,6 +15,14 @@ import {
 } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  createBackupArchive,
+  getBackupsDir,
+  listBackups,
+  restoreBackupArchive,
+  runWeeklyAutoBackupIfDue,
+  validateBackupZip,
+} from './backupManager'
 import { DndManager } from './dndManager'
 import { registerMediaIpc, registerMediaProtocol } from './media'
 import type { SyncedTimerState, TimerCommandPayload } from './preload'
@@ -27,23 +35,25 @@ import {
   validateMigrationTarget,
   writeStoragePointer,
 } from './storageManager'
+import { DesktopUpdater } from './updater'
 
 const THEME_WINDOW_BG: Record<Exclude<DesktopTheme, 'dark'>, string> = {
   light: '#f5f1e8',
   cuphead: '#f3e7ce',
   espresso: '#15110f',
   twilight: '#100f1b',
-  matcha: '#0e1513',
+  rose: '#0c0910',
   obsidian: '#101013',
 }
 
 function normalizeTheme(raw: unknown): Exclude<DesktopTheme, 'dark'> {
+  if (raw === 'matcha') return 'rose'
   if (
     raw === 'light' ||
     raw === 'cuphead' ||
     raw === 'espresso' ||
     raw === 'twilight' ||
-    raw === 'matcha' ||
+    raw === 'rose' ||
     raw === 'obsidian'
   ) {
     return raw
@@ -87,6 +97,7 @@ let snipHidMain = false
 let tray: Tray | null = null
 let sidecar: FlaskSidecar | null = null
 let dndManager: DndManager | null = null
+let updater: DesktopUpdater | null = null
 
 let isQuitting = false
 let isImmersive = false
@@ -760,6 +771,166 @@ function registerIpc() {
     return target
   })
 
+  ipcMain.handle('karo:save-png-file', async (_event, filename: string, dataUrl: string) => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const exportDir = path.join(app.getPath('userData'), 'exports')
+    fs.mkdirSync(exportDir, { recursive: true })
+    const safeName =
+      path.basename(filename || 'xingye-report.png').replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_') ||
+      'xingye-report.png'
+    const picked = await dialog.showSaveDialog(owner!, {
+      title: '保存星页学习周报图片',
+      defaultPath: path.join(exportDir, safeName),
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    })
+    if (picked.canceled || !picked.filePath) return { canceled: true }
+    const base64 = dataUrl.replace(/^data:image\/png;base64,/, '')
+    fs.writeFileSync(picked.filePath, Buffer.from(base64, 'base64'))
+    await shell.showItemInFolder(picked.filePath)
+    return { canceled: false, path: picked.filePath }
+  })
+
+  // One-click ZIP Backup & Restore (with automatic weekly backups)
+  ipcMain.handle('karo:backup-list', () => listBackups(app.getPath('userData')))
+
+  ipcMain.handle('karo:backup-open-dir', async () => {
+    const dir = getBackupsDir(app.getPath('userData'))
+    await shell.openPath(dir)
+    return dir
+  })
+
+  ipcMain.handle('karo:backup-create', async (_e, choosePath = false) => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const userDataDir = app.getPath('userData')
+    let targetZipPath: string | undefined
+
+    if (choosePath) {
+      const now = new Date()
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+      const picked = await dialog.showSaveDialog(owner!, {
+        title: '导出星页完整数据备份',
+        defaultPath: path.join(getBackupsDir(userDataDir), `xingye-backup-${stamp}.zip`),
+        filters: [{ name: '星页备份压缩包 (.zip)', extensions: ['zip'] }],
+      })
+      if (picked.canceled || !picked.filePath) return { canceled: true }
+      targetZipPath = picked.filePath
+    }
+
+    try {
+      // 停掉后端使 SQLite WAL 完整刷入主库，确保备份 100% 原子一致
+      await sidecar?.stop()
+      const record = createBackupArchive(userDataDir, {
+        kind: 'manual',
+        appVersion: app.getVersion(),
+        targetZipPath,
+      })
+      await sidecar?.start(loadSettings())
+      if (choosePath) {
+        await shell.showItemInFolder(record.fullPath)
+      }
+      return { canceled: false, record, list: listBackups(userDataDir) }
+    } catch (err) {
+      try {
+        await sidecar?.start(loadSettings())
+      } catch {
+        // ignore
+      }
+      return {
+        canceled: false,
+        error: err instanceof Error ? err.message : '创建备份失败',
+      }
+    }
+  })
+
+  ipcMain.handle('karo:backup-restore', async (_e, specifiedZipPath?: string) => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+    const userDataDir = app.getPath('userData')
+    let zipPath = (specifiedZipPath || '').trim()
+
+    if (!zipPath) {
+      const picked = await dialog.showOpenDialog(owner!, {
+        title: '选择星页数据备份文件 (.zip)',
+        defaultPath: getBackupsDir(userDataDir),
+        properties: ['openFile'],
+        filters: [{ name: '星页备份压缩包 (.zip)', extensions: ['zip'] }],
+      })
+      if (picked.canceled || !picked.filePaths?.[0]) return { canceled: true }
+      zipPath = picked.filePaths[0]
+    }
+
+    const check = validateBackupZip(zipPath)
+    if (!check.valid) {
+      return { canceled: false, error: check.error || '备份文件无效' }
+    }
+
+    const box = await dialog.showMessageBox(owner!, {
+      type: 'warning',
+      title: '确认从备份恢复星页数据',
+      message: `确定从「${path.basename(zipPath)}」恢复数据吗？`,
+      detail:
+        `备份内含 ${check.fileCount ?? 0} 个业务文件（数据库 ${((check.dbBytes ?? 0) / 1024).toFixed(1)} KB）。\n\n` +
+        '为确保数据万无一失，星页会先自动把当前数据另存一份 pre-restore 安全快照到 backups 目录，完成恢复后自动重启生效。',
+      buttons: ['确认恢复并重启', '取消'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (box.response !== 0) return { canceled: true }
+
+    try {
+      await sidecar?.stop()
+      const res = restoreBackupArchive(userDataDir, zipPath, app.getVersion())
+      try {
+        await dndManager?.setEnabled(false)
+      } catch {
+        // ignore
+      }
+      globalShortcut.unregisterAll()
+      setTimeout(() => {
+        app.relaunch()
+        app.exit(0)
+      }, 180)
+      return {
+        canceled: false,
+        restored: true,
+        restoredFiles: res.restoredFiles,
+        preRestoreFilename: res.preRestoreBackup?.filename,
+      }
+    } catch (err) {
+      try {
+        await sidecar?.start(loadSettings())
+      } catch {
+        // ignore
+      }
+      return {
+        canceled: false,
+        error: err instanceof Error ? err.message : '恢复备份失败，已保留原数据',
+      }
+    }
+  })
+
+  // Auto-Updater (GitHub Releases via electron-updater)
+  ipcMain.handle('karo:updater-get-state', () => updater?.getState() ?? null)
+  ipcMain.handle('karo:updater-check', async () => updater?.checkForUpdates(false) ?? null)
+  ipcMain.handle('karo:updater-download', async () => updater?.downloadUpdate() ?? null)
+  ipcMain.handle('karo:updater-install', () => {
+    if (!updater) return false
+    updater.installAndRestart(async () => {
+      isQuitting = true
+      globalShortcut.unregisterAll()
+      try {
+        await dndManager?.dispose()
+      } catch {
+        // ignore
+      }
+      try {
+        await sidecar?.stop()
+      } catch {
+        // ignore
+      }
+    })
+    return true
+  })
+
   // Immersive Full-Screen
   ipcMain.handle('karo:immersive-set', (_e, enable: boolean) => setImmersiveMode(Boolean(enable)))
   ipcMain.handle('karo:immersive-get', () => isImmersive)
@@ -881,6 +1052,13 @@ if (!gotLock) {
     })
     void dndManager.recoverStaleSessions().catch(() => {})
 
+    // 启动期在 SQLite 尚未加锁前检查每周自动备份（若满 7 天自动创建并最多保留 5 份）
+    try {
+      runWeeklyAutoBackupIfDue(userDataDir, app.getVersion())
+    } catch {
+      // non-fatal: never block startup
+    }
+
     sidecar = new FlaskSidecar(PROJECT_ROOT, userDataDir, {
       isPackaged: app.isPackaged,
       resourcesRoot: RESOURCES_ROOT,
@@ -888,6 +1066,15 @@ if (!gotLock) {
     await sidecar.start(loadSettings())
     await createWindow()
     createTray()
+
+    updater = new DesktopUpdater({
+      onStateChanged: (st) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('karo:updater-state-changed', st)
+        }
+      },
+    })
+    updater.init()
     try {
       globalShortcut.register('CommandOrControl+Shift+Q', () => {
         void startScreenSnip(false)
@@ -917,6 +1104,7 @@ if (!gotLock) {
     event.preventDefault()
 
     globalShortcut.unregisterAll()
+    updater?.dispose()
     if (snipWindow && !snipWindow.isDestroyed()) {
       snipWindow.destroy()
       snipWindow = null

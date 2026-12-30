@@ -4,7 +4,7 @@ import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 
-export type DesktopTheme = 'light' | 'cuphead' | 'espresso' | 'twilight' | 'matcha' | 'obsidian' | 'dark'
+export type DesktopTheme = 'light' | 'cuphead' | 'espresso' | 'twilight' | 'rose' | 'obsidian' | 'dark'
 
 export interface DesktopSettings {
   llmApiKey: string

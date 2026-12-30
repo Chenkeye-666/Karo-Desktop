@@ -2,6 +2,10 @@ import twinScarlettImg from '../assets/twin-scarlett.webp'
 import twinShimengImg from '../assets/twin-shimeng.webp'
 import twinYemengImg from '../assets/twin-yemeng.webp'
 import twinYumiImg from '../assets/twin-yumi.webp'
+import avatarA1Img from '../assets/avatars/avatar-a1.webp'
+import avatarA2Img from '../assets/avatars/avatar-a2.webp'
+import avatarA3Img from '../assets/avatars/avatar-a3.webp'
+import avatarA4Img from '../assets/avatars/avatar-a4.webp'
 import cardA1Img from '../assets/palace/cards/card-a1.webp'
 import cardA2Img from '../assets/palace/cards/card-a2.webp'
 import cardA3Img from '../assets/palace/cards/card-a3.webp'
@@ -49,6 +53,8 @@ export interface CompanionCharacter {
   archetype: string
   accent: string
   img: string
+  /** 256×256 脸部近景高清头像，专供周报手记、建议条、聊天头像等小尺寸槽位 */
+  avatar: string
   defaultCallName: string
   bio: string
   likes: string
@@ -119,6 +125,7 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
     archetype: '温柔治愈 · 容易害羞',
     accent: '#d69b86',
     img: twinShimengImg,
+    avatar: avatarA1Img,
     defaultCallName: '同桌',
     bio: '穿着暖白麻花毛衣、总抱着一只迷你小雪海豹的安静少女。虽然被多看两眼就会脸红，说话轻声细语，却比谁都能察觉你的疲惫与委屈，总会悄悄把围巾边的小铜铃晃给你听，陪你一点点把焦虑抚平。',
     likes: '温热牛奶可可、红格纹围巾的小铜铃、小雪海豹玩偶',
@@ -169,6 +176,7 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
     archetype: '俏皮逗趣 · 闯关治拖延',
     accent: '#e88ca8',
     img: twinYemengImg,
+    avatar: avatarA2Img,
     defaultCallName: '搭档',
     bio: '诗梦的元气姐妹，一头耀眼的橘粉挑染长发加上招牌猫嘴笑，走到哪儿都自带明媚气场。最爱抓你摸鱼并笑着起哄，擅长把枯燥复习变成趣味闯关和小赌约，让人不知不觉就被她带进高效节奏。',
     likes: '草莓奶盖、酒红玫瑰贝雷帽、跟你打赌赢贴纸',
@@ -219,6 +227,7 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
     archetype: '嘴硬心软 · 硬核督促',
     accent: '#7db5e8',
     img: twinScarlettImg,
+    avatar: avatarA3Img,
     defaultCallName: '小笨蛋',
     bio: '头戴驯鹿雪花绒帽、有着冰晶般澄澈蓝眸的贵族大小姐。平时习惯微抬下巴、用清冷挑剔的语气督促你收心，嘴上总说“真拿你没办法”，暗地里却早就把逻辑主干和避坑步骤为你整理得一丝不苟。',
     likes: '初雪红茶、驯鹿雪花斗篷、条理分明的满分答卷',
@@ -269,6 +278,7 @@ export const ANIME_COMPANIONS: CompanionCharacter[] = [
     archetype: '笑里藏锋 · 掌控节奏',
     accent: '#d995c8',
     img: twinYumiImg,
+    avatar: avatarA4Img,
     defaultCallName: '小朋友',
     bio: '扎着丝带双马尾、别着紫色发夹与金色雪花胸针的优雅学姐。永远挂着甜美从容的笑意，却拥有一眼看穿你所有摸鱼借口的惊人洞察力——不用大声催促，几句温柔带笑的反问就能让你乖乖回归正轨。',
     likes: '玫瑰果茶、珍珠蕾丝发带、看你被说中心思时慌张的样子',
@@ -415,6 +425,7 @@ export function resolveCompanion(
       archetype: '自定义角色',
       accent: '#e6b873',
       img: matched.portraitUrl || twinShimengImg,
+      avatar: matched.portraitUrl || avatarA1Img,
       defaultCallName: '你',
       bio: matched.style || DEFAULT_CUSTOM_OC.style,
       likes: '和你一起度过的专注时光',

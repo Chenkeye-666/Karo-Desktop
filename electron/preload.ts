@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { BackupListInfo, BackupRecord } from './backupManager'
 import type { DndStatus } from './dndManager'
 import type { CompanionMediaMap, CompanionSlot, CustomAudioTrack, CustomWallpaper } from './media'
 import type { DesktopSettings, SidecarStatus } from './sidecar'
 import type { StorageLocationInfo } from './storageManager'
+import type { UpdaterState } from './updater'
 
 export interface SyncedTimerState {
   active: boolean
@@ -37,6 +39,31 @@ export interface KaroDesktopBridge {
   }>
   consumeLocalStorageImport: () => Promise<Array<[string, string]> | null>
   saveJsonFile: (filename: string, content: string) => Promise<string>
+  savePngFile: (filename: string, dataUrl: string) => Promise<{ canceled?: boolean; path?: string }>
+
+  // One-click ZIP Backup & Restore (with weekly auto-backup)
+  listBackups: () => Promise<BackupListInfo>
+  openBackupsDir: () => Promise<string>
+  createBackup: (choosePath?: boolean) => Promise<{
+    canceled?: boolean
+    record?: BackupRecord
+    list?: BackupListInfo
+    error?: string
+  }>
+  restoreBackup: (zipPath?: string) => Promise<{
+    canceled?: boolean
+    restored?: boolean
+    restoredFiles?: number
+    preRestoreFilename?: string
+    error?: string
+  }>
+
+  // Auto-Updater (GitHub Releases)
+  getUpdaterState: () => Promise<UpdaterState | null>
+  checkForUpdates: () => Promise<UpdaterState | null>
+  downloadUpdate: () => Promise<UpdaterState | null>
+  installUpdate: () => Promise<boolean>
+  onUpdaterStateChanged: (cb: (state: UpdaterState) => void) => () => void
 
   // Immersive Full-Screen Study Room
   setImmersive: (enable: boolean) => Promise<boolean>
@@ -105,6 +132,18 @@ const bridge: KaroDesktopBridge = {
   migrateDataDir: () => ipcRenderer.invoke('karo:migrate-data-dir'),
   consumeLocalStorageImport: () => ipcRenderer.invoke('karo:consume-local-storage-import'),
   saveJsonFile: (filename, content) => ipcRenderer.invoke('karo:save-json-file', filename, content),
+  savePngFile: (filename, dataUrl) => ipcRenderer.invoke('karo:save-png-file', filename, dataUrl),
+
+  listBackups: () => ipcRenderer.invoke('karo:backup-list'),
+  openBackupsDir: () => ipcRenderer.invoke('karo:backup-open-dir'),
+  createBackup: (choosePath = false) => ipcRenderer.invoke('karo:backup-create', choosePath),
+  restoreBackup: (zipPath) => ipcRenderer.invoke('karo:backup-restore', zipPath),
+
+  getUpdaterState: () => ipcRenderer.invoke('karo:updater-get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('karo:updater-check'),
+  downloadUpdate: () => ipcRenderer.invoke('karo:updater-download'),
+  installUpdate: () => ipcRenderer.invoke('karo:updater-install'),
+  onUpdaterStateChanged: (cb) => subscribe('karo:updater-state-changed', cb),
 
   setImmersive: (enable) => ipcRenderer.invoke('karo:immersive-set', enable),
   isImmersive: () => ipcRenderer.invoke('karo:immersive-get'),

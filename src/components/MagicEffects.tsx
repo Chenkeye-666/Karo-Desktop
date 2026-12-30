@@ -1,6 +1,48 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { animate } from 'motion/react'
 import { prefersReducedMotion } from '../constants/motion'
+
+// ==================== 0. MagicCard（鼠标跟随光晕展示卡 · Magic UI） ====================
+
+interface MagicCardProps {
+  children: ReactNode
+  className?: string
+  style?: React.CSSProperties
+  spotlightColor?: string
+}
+
+export function MagicCard({
+  children,
+  className = '',
+  style,
+  spotlightColor,
+}: MagicCardProps) {
+  const cardRef = useRef<HTMLDivElement | null>(null)
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const el = cardRef.current
+    if (!el || prefersReducedMotion()) return
+    const rect = el.getBoundingClientRect()
+    el.style.setProperty('--mx', `${e.clientX - rect.left}px`)
+    el.style.setProperty('--my', `${e.clientY - rect.top}px`)
+  }, [])
+
+  return (
+    <div
+      ref={cardRef}
+      onPointerMove={handlePointerMove}
+      className={`magic-card ${className}`.trim()}
+      style={
+        spotlightColor
+          ? ({ '--magic-spot': spotlightColor, ...style } as React.CSSProperties)
+          : style
+      }
+    >
+      <span aria-hidden="true" className="magic-card-glow" />
+      <div className="magic-card-inner">{children}</div>
+    </div>
+  )
+}
 
 // ==================== 1. NumberTicker（滚动数字表） ====================
 

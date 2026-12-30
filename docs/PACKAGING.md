@@ -70,6 +70,12 @@ pnpm run pack:win
 
 ### 发版前建议检查
 - [ ] `pnpm run check` 全绿（TypeScript 0 错 + Vitest 全绿 + Pytest 全绿 + 生产构建成功）
-- [ ] `pnpm run pack:win` 成功产出 `release/星页-<version>-win-x64-Setup.exe`
+- [ ] `pnpm run pack:win` 成功产出 `release/星页-<version>-win-x64-Setup.exe` 与 `release/latest.yml`
+- [ ] 如需触发 CI 自动构建并发布 GitHub Release（同时激活客户端 `electron-updater` 自动更新），更新 `package.json` 版本号并推送版本标签：
+  ```powershell
+  git tag v0.3.1
+  git push origin v0.3.1
+  ```
+  `.github/workflows/release.yml` 会自动在 `windows-latest` 上跑通全量测试、打包安装包并附带 `latest.yml` 发布到 GitHub Releases。
 - [ ] 直接启动 `release/win-unpacked/星页.exe`，确认进程列表中拉起的是内置 `resources/backend/xingye-backend.exe`、页面可正常读取既有数据目录（如 `D:\XingyeData`）、内置壁纸/音频与记忆宫殿贴图正常渲染
 - [ ] 检查 `d:\kora\Karo` 工作区干净未改动

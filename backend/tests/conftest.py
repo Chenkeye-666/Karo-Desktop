@@ -96,6 +96,7 @@ ENDPOINTS = [
     ("los", "GET", "/api/v1/los/signals", "LOS-05", "B", "V0.3", "§7 LOS-05", False, "done"),
     ("los", "POST", "/api/v1/los/signals/evaluate", "LOS-03", "B", "V0.3", "§7 LOS-03", False, "done"),
     ("los", "POST", "/api/v1/los/signals/<int:signal_id>/feedback", "LOS-06", "B", "V0.3", "§7 LOS-06", False, "done"),
+    ("los", "GET", "/api/v1/los/weekly-report", "LOS-08", "B", "V0.3", "§7 LOS-08", False, "done"),
 ]
 
 

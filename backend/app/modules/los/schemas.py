@@ -163,3 +163,38 @@ class LosSignalFeedbackSchema(BaseSchema):
             elif isinstance(data["snooze_minutes"], bool):
                 raise ValidationError({"snooze_minutes": ["snooze_minutes 必须为 15–720 的整数"]})
         return data
+
+
+class LosWeeklyReportQuerySchema(BaseSchema):
+    """GET /los/weekly-report（LOS-08）：按客户端时区生成学习周报（专注趋势、薄弱科目、闪卡遗忘曲线与学伴鼓励）。"""
+
+    week_offset = fields.Integer(load_default=0, validate=validate.Range(min=-12, max=0))
+    include_ai = fields.Boolean(load_default=False)
+    companion_name = fields.String(load_default="", validate=validate.Length(max=24))
+    companion_style = fields.String(load_default="", validate=validate.Length(max=160))
+
+    @pre_load
+    def normalize(self, data, **kwargs):
+        if hasattr(data, "to_dict"):
+            data = data.to_dict()
+        elif isinstance(data, dict):
+            data = dict(data)
+        else:
+            return data
+        raw_offset = data.get("week_offset")
+        if isinstance(raw_offset, str):
+            raw_offset = raw_offset.strip()
+            if not raw_offset:
+                data.pop("week_offset", None)
+            else:
+                data["week_offset"] = raw_offset
+        raw_ai = data.get("include_ai")
+        if isinstance(raw_ai, str):
+            data["include_ai"] = raw_ai.strip().lower() in ("1", "true", "yes", "on")
+        for key in ("companion_name", "companion_style"):
+            raw = data.get(key)
+            if raw is None:
+                data[key] = ""
+            elif isinstance(raw, str):
+                data[key] = raw.strip()
+        return data

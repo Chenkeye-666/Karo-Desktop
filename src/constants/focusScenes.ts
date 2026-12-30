@@ -1,6 +1,7 @@
 import focusSanctuaryImg from '../assets/focus-sanctuary.jpg'
+import focusParisianRoseImg from '../assets/focus-parisian-rose.webp'
 
-export type AmbientParticlePreset = 'none' | 'snow' | 'sakura' | 'rain' | 'sunmotes' | 'stars'
+export type AmbientParticlePreset = 'none' | 'snow' | 'sakura' | 'rain' | 'sunmotes' | 'stars' | 'dawnsilk'
 
 export interface BuiltinScene {
   id: string
@@ -42,6 +43,15 @@ export const BUILTIN_SCENES: BuiltinScene[] = [
     url: focusSanctuaryImg,
     particles: 'stars',
     defaultAmbientId: 'night',
+  },
+  {
+    id: 'paris-dawn-silk',
+    name: '巴黎晨雾 · 极光丝绸',
+    subtitle: '日蚀晨光与流动玫瑰丝带',
+    kind: 'image',
+    url: focusParisianRoseImg,
+    particles: 'dawnsilk',
+    defaultAmbientId: 'rain',
   },
   {
     id: 'study-snow',

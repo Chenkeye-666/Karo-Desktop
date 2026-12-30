@@ -229,6 +229,10 @@ export function TwinPage({
   )
   const activeMediaSlots = mediaMap[currentAvatarId]
   const activePosterUrl = activeMediaSlots?.poster?.url || activeChar.img
+  const activeAvatarUrl =
+    activeMediaSlots?.poster?.source === 'custom'
+      ? activeMediaSlots.poster.url
+      : activeChar.avatar
   const activeHasLiveVideo = hasAnyMotionVideo(activeMediaSlots)
   const activeCallName = callNames[currentAvatarId]?.trim() || activeChar.defaultCallName
 
@@ -722,7 +726,7 @@ export function TwinPage({
       ...ANIME_COMPANIONS.map((c) => ({
         id: c.id,
         name: c.name,
-        img: mediaMap[c.id]?.poster?.url || c.img,
+        img: mediaMap[c.id]?.poster?.source === 'custom' ? mediaMap[c.id]?.poster?.url || c.avatar : c.avatar,
         sub: c.roleTitle,
         isCustom: false,
       })),
@@ -1472,7 +1476,7 @@ export function TwinPage({
                 }}
               >
                 <div className="chat-avatar" style={{ marginTop: 2 }}>
-                  <img src={activePosterUrl} alt={activeChar.name} />
+                  <img src={activeAvatarUrl} alt={activeChar.name} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, marginBottom: 3 }}>
@@ -1502,7 +1506,7 @@ export function TwinPage({
                 >
                   {m.role === 'assistant' && (
                     <div className="chat-avatar">
-                      <img src={activePosterUrl} alt={activeChar.name} />
+                      <img src={activeAvatarUrl} alt={activeChar.name} />
                     </div>
                   )}
                   <div className="bubble">
@@ -1565,7 +1569,7 @@ export function TwinPage({
                   transition={{ duration: 0.18 }}
                 >
                   <div className="chat-avatar">
-                    <img src={activePosterUrl} alt={activeChar.name} />
+                    <img src={activeAvatarUrl} alt={activeChar.name} />
                   </div>
                   <div className="bubble">
                     {liveToolRuns.length > 0 && (

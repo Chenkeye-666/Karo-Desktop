@@ -10,7 +10,7 @@ describe('Xingye multi-theme palette system', () => {
     expect(APP_THEMES.filter((t) => t.isDark).map((t) => t.id)).toEqual([
       'espresso',
       'twilight',
-      'matcha',
+      'rose',
       'obsidian',
     ])
     for (const theme of APP_THEMES) {
@@ -20,14 +20,15 @@ describe('Xingye multi-theme palette system', () => {
     }
   })
 
-  it('migrates legacy dark theme smoothly to espresso and handles unknown fallback', () => {
+  it('migrates legacy dark and matcha themes smoothly and handles unknown fallback', () => {
     expect(resolveAppTheme('dark').id).toBe('espresso')
+    expect(resolveAppTheme('matcha').id).toBe('rose')
     expect(resolveAppTheme('unknown-theme').id).toBe('espresso')
     expect(resolveAppTheme(undefined).id).toBe('espresso')
     expect(resolveAppTheme('light').id).toBe('light')
     expect(resolveAppTheme('cuphead').id).toBe('cuphead')
     expect(resolveAppTheme('twilight').id).toBe('twilight')
-    expect(resolveAppTheme('matcha').id).toBe('matcha')
+    expect(resolveAppTheme('rose').id).toBe('rose')
     expect(resolveAppTheme('obsidian').id).toBe('obsidian')
   })
 
@@ -37,6 +38,7 @@ describe('Xingye multi-theme palette system', () => {
     expect(isDarkAppTheme('dark')).toBe(true)
     expect(isDarkAppTheme('espresso')).toBe(true)
     expect(isDarkAppTheme('twilight')).toBe(true)
+    expect(isDarkAppTheme('rose')).toBe(true)
     expect(isDarkAppTheme('matcha')).toBe(true)
     expect(isDarkAppTheme('obsidian')).toBe(true)
   })

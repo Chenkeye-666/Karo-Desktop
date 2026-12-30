@@ -1527,3 +1527,447 @@ def submit_signal_feedback(
             suppressed_count=0,
         ),
     }
+
+
+_WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def _to_local_dt(dt_val, tz) -> datetime | None:
+    if dt_val is None:
+        return None
+    aware = dt_val.replace(tzinfo=timezone.utc) if dt_val.tzinfo is None else dt_val.astimezone(timezone.utc)
+    return aware.astimezone(tz)
+
+
+def _generate_weekly_companion_letter(
+    *,
+    user_id: int,
+    companion_name: str,
+    companion_style: str,
+    period_label: str,
+    total_min: int,
+    delta_pct: int | None,
+    active_days: int,
+    weak_subjects: list[dict],
+    due_now: int,
+    reviewed_this_week: int,
+    retention_rate: int,
+    wrongs_mastered: int,
+    include_ai: bool,
+    personalized_rec: bool,
+) -> dict:
+    """生成学伴本周学习鼓励信与下周小建议（配置 Key 时由 AI 现写，未配置或异常时稳定兜底）。"""
+    name = engine._short_companion_name(companion_name) or "学伴"
+    weak_names = [w["subject"] for w in weak_subjects[:2]]
+    tips: list[str] = []
+    if weak_names:
+        tips.append(f"下周优先给「{weak_names[0]}」安排 2 轮 25 分钟错题攻坚，把卡壳点拆透。")
+    if due_now > 0:
+        tips.append(f"目前有 {due_now} 张闪卡临近遗忘窗口，每天花 5 分钟过一轮就能守住记忆保持率。")
+    else:
+        tips.append("闪卡节奏保持得很好，下周继续把新错题和核心概念随手沉淀成卡片。")
+    if active_days < 4:
+        tips.append("每天先用 15 分钟热身启动专注，比偶尔猛学一天更容易稳住节奏。")
+    else:
+        tips.append(f"本周保持了 {active_days} 天活跃打卡，继续守住这份稳定的学习惯性！")
+
+    if total_min >= 300:
+        headline = f"这周稳稳拿下了 {total_min} 分钟专注，节奏太赞啦！"
+    elif total_min > 0:
+        headline = f"这周累计专注 {total_min} 分钟，每一步都算数。"
+    else:
+        headline = "新的一周随时可以从一轮 15 分钟轻专注重新出发。"
+
+    delta_desc = ""
+    if delta_pct is not None:
+        if delta_pct > 0:
+            delta_desc = f"比上周提升了 {delta_pct}%，"
+        elif delta_pct < 0:
+            delta_desc = f"比上周轻缓了 {abs(delta_pct)}%，"
+
+    weak_desc = (
+        f"薄弱项集中在「{'、'.join(weak_names)}」，下周我陪你把这些错题逐个击破。"
+        if weak_names
+        else "各科错题控制得很稳，继续保持复盘习惯就好。"
+    )
+    fallback_body = (
+        f"辛苦啦！{period_label}你一共专注了 {total_min} 分钟（活跃 {active_days} 天），{delta_desc}"
+        f"复习了 {reviewed_this_week} 张闪卡、攻克 {wrongs_mastered} 道错题，当前记忆保持率约 {retention_rate}%。"
+        f"{weak_desc}不用追求完美，按自己的步调慢慢往前走，我会一直在书房里陪着你。"
+    )
+
+    if include_ai and personalized_rec and _is_real_llm_configured():
+        prompt = (
+            f"你是用户的二次元学习陪伴伙伴「{name}」"
+            + (f"（性格特点：{companion_style}）" if companion_style else "")
+            + "。请根据下面这份真实周学习数据，写一段 80~140 字的中文周报鼓励信（直接输出正文，不要加标题、引号或列表），"
+            "语气温暖真诚、不焦虑不说教，必须引用至少 2 个真实数据点，并给出温柔具体的下周行动祝福：\n"
+            f"- 周期：{period_label}\n"
+            f"- 本周专注：{total_min} 分钟（活跃 {active_days} 天，较上周变化 {delta_pct if delta_pct is not None else '无上周基准'}%）\n"
+            f"- 闪卡：本周复习 {reviewed_this_week} 次，当前待复习 {due_now} 张，估计记忆保持率 {retention_rate}%\n"
+            f"- 错题：本周攻克 {wrongs_mastered} 道，薄弱科目：{', '.join(weak_names) if weak_names else '暂无明显积压'}"
+        )
+        try:
+            ai_text = ai_client.complete_chat(
+                [
+                    {"role": "system", "content": "你是星页学习空间的温暖二次元学伴，只输出自然流畅的中文鼓励段落。"},
+                    {"role": "user", "content": prompt},
+                ],
+                user_id=user_id,
+                temperature=0.75,
+                max_tokens=260,
+                mock_reply="",
+            )
+            cleaned = re.sub(r"\s+", " ", (ai_text or "").strip()).strip("「」\"'")
+            if 24 <= len(cleaned) <= 320:
+                return {
+                    "companion_name": name,
+                    "headline": headline,
+                    "body": cleaned,
+                    "ai_generated": True,
+                    "tips": tips[:3],
+                }
+        except Exception:
+            logger.warning("LOS weekly report AI letter failed, falling back to template", exc_info=True)
+
+    return {
+        "companion_name": name,
+        "headline": headline,
+        "body": fallback_body,
+        "ai_generated": False,
+        "tips": tips[:3],
+    }
+
+
+def get_weekly_report(
+    user_id: int,
+    *,
+    week_offset: int = 0,
+    include_ai: bool = False,
+    companion_name: str = "",
+    companion_style: str = "",
+    client_tz=None,
+    now_utc: datetime | None = None,
+) -> dict:
+    """LOS-08：按客户端时区聚合自然周（周一至周日）学习周报：专注趋势、薄弱科目、SM-2 遗忘曲线与学伴鼓励。"""
+    import math
+    from app.modules.brain.models import BrainFile, BrainFlashcard, BrainNote
+    from app.modules.palace.models import PalaceItem
+    from app.modules.solve.models import WrongQuestion
+    from app.modules.timer.models import TimerSession, TimerStatus
+
+    portrait = account_service.get_portrait_snapshot(user_id)
+    personalized_rec = _privacy_flag(portrait, "personalized_rec", default=True)
+
+    tz = client_tz or timezone.utc
+    now_naive = _normalize_utc_naive(now_utc)
+    now_aware = now_naive.replace(tzinfo=timezone.utc)
+    local_now = now_aware.astimezone(tz)
+    local_today = local_now.date()
+
+    # 计算目标自然周（周一 00:00 ~ 下周一 00:00）
+    this_monday = local_today - timedelta(days=local_today.weekday())
+    week_start_date = this_monday + timedelta(days=week_offset * 7)
+    week_end_date = week_start_date + timedelta(days=6)
+    prev_start_date = week_start_date - timedelta(days=7)
+
+    week_start_utc = datetime(
+        week_start_date.year, week_start_date.month, week_start_date.day, tzinfo=tz
+    ).astimezone(timezone.utc)
+    week_end_excl_utc = datetime(
+        (week_end_date + timedelta(days=1)).year,
+        (week_end_date + timedelta(days=1)).month,
+        (week_end_date + timedelta(days=1)).day,
+        tzinfo=tz,
+    ).astimezone(timezone.utc)
+    prev_start_utc = datetime(
+        prev_start_date.year, prev_start_date.month, prev_start_date.day, tzinfo=tz
+    ).astimezone(timezone.utc)
+
+    week_start_naive = week_start_utc.replace(tzinfo=None)
+    week_end_excl_naive = week_end_excl_utc.replace(tzinfo=None)
+    prev_start_naive = prev_start_utc.replace(tzinfo=None)
+
+    # 1. 专注会话趋势（含上周对比）
+    sessions = (
+        db.session.execute(
+            db.select(TimerSession).where(
+                TimerSession.user_id == user_id,
+                TimerSession.status == TimerStatus.COMPLETED,
+                TimerSession.start_at >= prev_start_utc,
+                TimerSession.start_at < week_end_excl_utc,
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    daily_sec: dict[str, int] = {}
+    daily_cnt: dict[str, int] = {}
+    for d_idx in range(7):
+        d_str = (week_start_date + timedelta(days=d_idx)).isoformat()
+        daily_sec[d_str] = 0
+        daily_cnt[d_str] = 0
+
+    subject_focus_sec: Counter[str] = Counter()
+    total_sec = 0
+    prev_week_sec = 0
+    sessions_count = 0
+
+    for s in sessions:
+        dur = max(0, int(s.duration_sec or 0))
+        ref_dt = _to_local_dt(s.end_at or s.start_at, tz)
+        if ref_dt is None:
+            continue
+        d_key = ref_dt.date().isoformat()
+        if week_start_date <= ref_dt.date() <= week_end_date:
+            daily_sec[d_key] = daily_sec.get(d_key, 0) + dur
+            daily_cnt[d_key] = daily_cnt.get(d_key, 0) + 1
+            subject_focus_sec[(s.subject_tag or "未分类").strip() or "未分类"] += dur
+            total_sec += dur
+            sessions_count += 1
+        elif prev_start_date <= ref_dt.date() < week_start_date:
+            prev_week_sec += dur
+
+    total_min = int(round(total_sec / 60))
+    prev_week_min = int(round(prev_week_sec / 60))
+    delta_pct = (
+        int(round(((total_min - prev_week_min) / prev_week_min) * 100))
+        if prev_week_min > 0
+        else None
+    )
+
+    daily_trend = []
+    best_day = None
+    active_days = 0
+    for d_idx in range(7):
+        d_obj = week_start_date + timedelta(days=d_idx)
+        d_str = d_obj.isoformat()
+        mins = int(round(daily_sec[d_str] / 60))
+        cnt = daily_cnt[d_str]
+        if mins > 0 or cnt > 0:
+            active_days += 1
+        item = {
+            "date": d_str,
+            "weekday_label": _WEEKDAY_LABELS[d_idx],
+            "minutes": mins,
+            "sessions": cnt,
+        }
+        daily_trend.append(item)
+        if mins > 0 and (best_day is None or mins > best_day["minutes"]):
+            best_day = {"date": d_str, "weekday_label": _WEEKDAY_LABELS[d_idx], "minutes": mins}
+
+    # 2. 错题本与薄弱科目诊断
+    wrongs = (
+        db.session.execute(db.select(WrongQuestion).where(WrongQuestion.user_id == user_id))
+        .scalars()
+        .all()
+    )
+    wrong_pending_by_subj: Counter[str] = Counter()
+    wrong_mastered_by_subj: Counter[str] = Counter()
+    wrongs_added_week = 0
+    wrongs_mastered_week = 0
+
+    for w in wrongs:
+        subj = (w.subject_tag or "未分类").strip() or "未分类"
+        if w.review_status == "mastered":
+            wrong_mastered_by_subj[subj] += 1
+            rev_local = _to_local_dt(w.reviewed_at or w.updated_at, tz)
+            if rev_local and week_start_date <= rev_local.date() <= week_end_date:
+                wrongs_mastered_week += 1
+        else:
+            wrong_pending_by_subj[subj] += 1
+        cr_local = _to_local_dt(w.created_at, tz)
+        if cr_local and week_start_date <= cr_local.date() <= week_end_date:
+            wrongs_added_week += 1
+
+    all_subjects = set(subject_focus_sec.keys()) | set(wrong_pending_by_subj.keys()) | set(wrong_mastered_by_subj.keys())
+    distribution = []
+    for subj in all_subjects:
+        f_min = int(round(subject_focus_sec.get(subj, 0) / 60))
+        pending = int(wrong_pending_by_subj.get(subj, 0))
+        mastered = int(wrong_mastered_by_subj.get(subj, 0))
+        share = int(round((f_min / total_min) * 100)) if total_min > 0 else 0
+        distribution.append(
+            {
+                "subject": subj,
+                "focus_min": f_min,
+                "wrong_pending": pending,
+                "wrong_mastered": mastered,
+                "share_pct": share,
+            }
+        )
+    distribution.sort(key=lambda x: (-x["focus_min"], -x["wrong_pending"], x["subject"]))
+
+    weak_subjects = []
+    for subj, pending in wrong_pending_by_subj.most_common(3):
+        f_min = int(round(subject_focus_sec.get(subj, 0) / 60))
+        if f_min < 30:
+            reason = f"待攻错题 {pending} 道，本周投入 {f_min} 分钟偏少"
+        else:
+            reason = f"待攻错题 {pending} 道，建议结合错因专题复盘"
+        weak_subjects.append(
+            {
+                "subject": subj,
+                "pending_wrongs": int(pending),
+                "focus_min": f_min,
+                "reason": reason,
+            }
+        )
+
+    # 3. SM-2 闪卡遗忘曲线与未来 7 天到期负荷
+    cards = (
+        db.session.execute(
+            db.select(BrainFlashcard).where(
+                BrainFlashcard.user_id == user_id,
+                BrainFlashcard.deleted_at.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    total_cards = len(cards)
+    reviewed_this_week = 0
+    due_now = 0
+    overdue_count = 0
+    ease_vals: list[float] = []
+    interval_vals: list[float] = []
+    future_due_buckets = [0] * 7
+
+    for c in cards:
+        ease = max(1.3, min(3.0, int(c.ease_factor or 250) / 100.0))
+        ease_vals.append(ease)
+        interval_vals.append(max(1.0, float(c.interval_days or 1)))
+        if c.last_review_at is not None and week_start_naive <= c.last_review_at < week_end_excl_naive:
+            reviewed_this_week += 1
+        if c.due_at is not None:
+            if c.due_at <= now_naive:
+                due_now += 1
+                future_due_buckets[0] += 1
+                if (now_naive - c.due_at).total_seconds() >= 24 * 3600:
+                    overdue_count += 1
+            else:
+                diff_days = int((c.due_at - now_naive).total_seconds() // 86400) + 1
+                if 1 <= diff_days < 7:
+                    future_due_buckets[diff_days] += 1
+
+    avg_ease = round(sum(ease_vals) / len(ease_vals), 2) if ease_vals else 2.5
+    avg_stability = max(3.8, (sum(interval_vals) / len(interval_vals)) * (avg_ease / 2.0)) if interval_vals else 5.5
+    if total_cards > 0:
+        on_time_ratio = max(0.0, (total_cards - overdue_count) / total_cards)
+        ease_factor_score = min(1.0, avg_ease / 2.6)
+        retention_rate = int(round(max(25, min(99, (0.65 * on_time_ratio + 0.35 * ease_factor_score) * 100))))
+    else:
+        retention_rate = 100
+
+    forgetting_curve = []
+    # 平滑渐近遗忘曲线：R(t) = floor + (R0 - floor) * exp(-t / S)，避免低稳定度时后半段硬截断成死水平线
+    curve_floor = 24.0
+    for day_offset in range(7):
+        d_obj = local_today + timedelta(days=day_offset)
+        lbl = "今天" if day_offset == 0 else ("明天" if day_offset == 1 else f"{d_obj.month}/{d_obj.day}")
+        decayed = curve_floor + max(0.0, retention_rate - curve_floor) * math.exp(-day_offset / avg_stability)
+        est_ret = int(round(max(24, min(99, decayed))))
+        forgetting_curve.append(
+            {
+                "day_offset": day_offset,
+                "label": lbl,
+                "due_count": future_due_buckets[day_offset],
+                "estimated_retention_pct": est_ret,
+            }
+        )
+
+    # 4. 智脑与记忆宫殿周活跃度
+    notes_created = (
+        db.session.execute(
+            db.select(db.func.count(BrainNote.id)).where(
+                BrainNote.user_id == user_id,
+                BrainNote.deleted_at.is_(None),
+                BrainNote.created_at >= week_start_naive,
+                BrainNote.created_at < week_end_excl_naive,
+            )
+        ).scalar()
+        or 0
+    )
+    files_uploaded = (
+        db.session.execute(
+            db.select(db.func.count(BrainFile.id)).where(
+                BrainFile.user_id == user_id,
+                BrainFile.deleted_at.is_(None),
+                BrainFile.created_at >= week_start_naive,
+                BrainFile.created_at < week_end_excl_naive,
+            )
+        ).scalar()
+        or 0
+    )
+    palace_reviews = (
+        db.session.execute(
+            db.select(db.func.count(PalaceItem.id)).where(
+                PalaceItem.user_id == user_id,
+                PalaceItem.last_review_at.isnot(None),
+                PalaceItem.last_review_at >= week_start_utc,
+                PalaceItem.last_review_at < week_end_excl_utc,
+            )
+        ).scalar()
+        or 0
+    )
+
+    period_label = f"{week_start_date.strftime('%m/%d')} – {week_end_date.strftime('%m/%d')}"
+    letter = _generate_weekly_companion_letter(
+        user_id=user_id,
+        companion_name=companion_name,
+        companion_style=companion_style,
+        period_label=period_label,
+        total_min=total_min,
+        delta_pct=delta_pct,
+        active_days=active_days,
+        weak_subjects=weak_subjects,
+        due_now=due_now,
+        reviewed_this_week=reviewed_this_week,
+        retention_rate=retention_rate,
+        wrongs_mastered=wrongs_mastered_week,
+        include_ai=include_ai,
+        personalized_rec=personalized_rec,
+    )
+
+    return {
+        "period": {
+            "week_offset": week_offset,
+            "start_date": week_start_date.isoformat(),
+            "end_date": week_end_date.isoformat(),
+            "label": period_label,
+            "is_sunday_reminder": local_now.weekday() == 6 and week_offset == 0,
+        },
+        "focus": {
+            "total_min": total_min,
+            "prev_week_min": prev_week_min,
+            "delta_pct": delta_pct,
+            "sessions_count": sessions_count,
+            "active_days": active_days,
+            "avg_daily_min": int(round(total_min / 7)),
+            "best_day": best_day,
+            "daily_trend": daily_trend,
+        },
+        "subjects": {
+            "distribution": distribution[:8],
+            "weak_subjects": weak_subjects,
+        },
+        "flashcards": {
+            "total_cards": total_cards,
+            "reviewed_this_week": reviewed_this_week,
+            "due_now": due_now,
+            "overdue_count": overdue_count,
+            "avg_ease": avg_ease,
+            "retention_rate": retention_rate,
+            "forgetting_curve": forgetting_curve,
+        },
+        "activity": {
+            "notes_created": int(notes_created),
+            "files_uploaded": int(files_uploaded),
+            "wrongs_added": int(wrongs_added_week),
+            "wrongs_mastered": int(wrongs_mastered_week),
+            "palace_reviews": int(palace_reviews),
+        },
+        "companion_letter": letter,
+        "generated_at": iso_utc(now_naive),
+    }

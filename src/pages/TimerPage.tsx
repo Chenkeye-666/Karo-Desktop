@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  BarChart3,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,6 +34,7 @@ import { FocusAudioDrawer, FocusSceneDrawer, type PlayMode } from '../components
 import { type CompanionBrief, LosDispatchCard } from '../components/LosDispatchUI'
 import { BorderBeam, NumberTicker, triggerCelebration } from '../components/MagicEffects'
 import { SubjectSelect } from '../components/SubjectSelect'
+import { WeeklyReportModal } from '../components/WeeklyReportModal'
 import {
   AMBIENT_SOUNDS,
   BUILTIN_MUSIC,
@@ -178,6 +180,19 @@ export function TimerPage({
   const [losProfile, setLosProfile] = useState<LosProfile | null>(null)
   const [showLos, setShowLos] = useState(false)
   const [losBusy, setLosBusy] = useState(false)
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false)
+  const [sundayReportBadge, setSundayReportBadge] = useState(() => {
+    try {
+      const now = new Date()
+      if (now.getDay() !== 0) return false
+      const monday = new Date(now)
+      monday.setDate(now.getDate() - 6)
+      const key = `xingye_weekly_report_seen_${monday.toISOString().slice(0, 10)}`
+      return !window.localStorage.getItem(key)
+    } catch {
+      return false
+    }
+  })
 
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
@@ -842,7 +857,7 @@ export function TimerPage({
         {/* 顶部悬浮磨砂玻璃控制胶囊（静止自动淡出，滑鼠唤起） */}
         <div className={`immersive-topbar ${hudVisible || sceneDrawerOpen || audioDrawerOpen ? 'visible' : ''}`}>
           <div className="glass-pill">
-            <Sparkles size={13} color="#e6b873" />
+            <Sparkles size={13} color="var(--accent)" />
             <span>{currentScene.name}</span>
           </div>
 
@@ -880,7 +895,7 @@ export function TimerPage({
               <span className={`floating-dot ${active?.status === 'ongoing' ? 'live' : ''}`} />
               <span>{active ? `${active.subject_tag || '未分类'} · ${active.status === 'paused' ? '已暂停' : '深度专注中'}` : `${subject} · 就绪`}</span>
             </div>
-            {audioActive && <Volume2 size={13} color="#e6b873" />}
+            {audioActive && <Volume2 size={13} color="var(--accent)" />}
           </div>
 
           <div className="immersive-digits">{displayTime}</div>
@@ -951,6 +966,7 @@ export function TimerPage({
   }
 
   // ==================== 常规工作台视图 ====================
+  const isRoseTheme = desktopSettings.theme === 'rose' || (desktopSettings.theme as string) === 'matcha'
   const radius = 104
   const circumference = 2 * Math.PI * radius
   const visualProgress = active
@@ -961,6 +977,9 @@ export function TimerPage({
         ? Math.min(1, countdownPreview.diffSec / (12 * 3600))
         : 0
   const dashOffset = circumference * (1 - visualProgress)
+  const cometAngle = visualProgress * Math.PI * 2 - Math.PI / 2
+  const cometX = 124 + radius * Math.cos(cometAngle)
+  const cometY = 124 + radius * Math.sin(cometAngle)
 
   return (
     <div className="page-scroll">
@@ -1001,6 +1020,31 @@ export function TimerPage({
           >
             <PictureInPicture2 size={14} /> 悬浮小窗
           </button>
+          <button
+            className="btn btn-sm"
+            style={{ position: 'relative' }}
+            onClick={() => {
+              setWeeklyReportOpen(true)
+              setSundayReportBadge(false)
+            }}
+            title="查看每周学习复盘、薄弱科目、遗忘曲线与学伴鼓励"
+          >
+            <BarChart3 size={14} color="var(--accent)" /> 学习周报
+            {sundayReportBadge && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -2,
+                  right: -2,
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: 'var(--accent)',
+                  boxShadow: '0 0 6px var(--accent)',
+                }}
+              />
+            )}
+          </button>
           <button className="btn btn-primary btn-sm btn-shimmer" onClick={() => void onSetImmersive(true)}>
             <Maximize2 size={14} /> 沉浸全屏
           </button>
@@ -1027,7 +1071,7 @@ export function TimerPage({
             <AmbientParticles preset={currentScene.particles} active={!immersive} />
             <div className="sanctuary-overlay-bar">
               <div className="glass-pill">
-                <Sparkles size={13} color="#e6b873" />
+                <Sparkles size={13} color="var(--accent)" />
                 <span>
                   {active
                     ? `${active.subject_tag || '未分类'} · ${active.status === 'paused' ? '已暂停' : '深度专注中'}`
@@ -1037,7 +1081,7 @@ export function TimerPage({
               <div className="row" style={{ gap: 8 }}>
                 {stats && stats.streak > 0 && (
                   <div className="glass-pill">
-                    <Flame size={13} color="#e6b873" />
+                    <Flame size={13} color="var(--accent)" />
                     <span>连签 {stats.streak} 天</span>
                   </div>
                 )}
@@ -1054,12 +1098,35 @@ export function TimerPage({
 
           <div className="col" style={{ padding: '0 26px 24px', alignItems: 'center', gap: 15 }}>
             <div className="dial-wrap">
+              {isRoseTheme && <div className="rose-eclipse-corona" aria-hidden="true" />}
               <svg width="248" height="248" viewBox="0 0 248 248">
                 <defs>
-                  <linearGradient id="karoDialGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#f4d69e" />
-                    <stop offset="100%" stopColor="#5ec2b7" />
-                  </linearGradient>
+                  {isRoseTheme ? (
+                    <>
+                      <linearGradient id="karoDialGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#7b6d9e" />
+                        <stop offset="52%" stopColor="#f09bb0" />
+                        <stop offset="100%" stopColor="#fff0f3" />
+                      </linearGradient>
+                      <linearGradient id="roseOrbitGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#fff0f3" stopOpacity="0.92" />
+                        <stop offset="46%" stopColor="#f09bb0" stopOpacity="0.58" />
+                        <stop offset="100%" stopColor="#7b6d9e" stopOpacity="0" />
+                      </linearGradient>
+                      <filter id="roseDialGlow" x="-35%" y="-35%" width="170%" height="170%">
+                        <feGaussianBlur stdDeviation="3.8" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    </>
+                  ) : (
+                    <linearGradient id="karoDialGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#f4d69e" />
+                      <stop offset="100%" stopColor="#5ec2b7" />
+                    </linearGradient>
+                  )}
                 </defs>
                 {Array.from({ length: 48 }).map((_, i) => {
                   const angle = (i * 360) / 48
@@ -1071,27 +1138,72 @@ export function TimerPage({
                       y1={major ? '6' : '9'}
                       x2="124"
                       y2={major ? '14' : '13'}
-                      stroke="var(--text-muted)"
-                      strokeOpacity={major ? '0.45' : '0.2'}
-                      strokeWidth={major ? '1.5' : '1'}
+                      stroke={isRoseTheme ? (major ? '#f09bb0' : '#fff0f3') : 'var(--text-muted)'}
+                      strokeOpacity={isRoseTheme ? (major ? '0.62' : '0.2') : major ? '0.45' : '0.2'}
+                      strokeWidth={major ? '1.3' : '0.9'}
                       transform={`rotate(${angle} 124 124)`}
                     />
                   )
                 })}
-                <circle cx="124" cy="124" r={radius} fill="var(--bg-card-subtle)" stroke="var(--border)" strokeWidth="7" />
+                <circle
+                  cx="124"
+                  cy="124"
+                  r={radius}
+                  fill={isRoseTheme ? '#08060c' : 'var(--bg-card-subtle)'}
+                  stroke={isRoseTheme ? 'rgba(240, 155, 176, 0.18)' : 'var(--border)'}
+                  strokeWidth={isRoseTheme ? '5.5' : '7'}
+                />
+                {isRoseTheme && (
+                  <>
+                    <circle
+                      cx="124"
+                      cy="124"
+                      r={radius - 6.5}
+                      fill="none"
+                      stroke="rgba(240, 155, 176, 0.16)"
+                      strokeWidth="1"
+                    />
+                    <g className="rose-dial-orbit">
+                      <circle
+                        cx="124"
+                        cy="124"
+                        r={radius}
+                        fill="none"
+                        stroke="url(#roseOrbitGrad)"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        filter="url(#roseDialGlow)"
+                        strokeDasharray={`${circumference * 0.28} ${circumference * 0.72}`}
+                      />
+                    </g>
+                  </>
+                )}
                 <circle
                   cx="124"
                   cy="124"
                   r={radius}
                   fill="none"
                   stroke="url(#karoDialGrad)"
-                  strokeWidth="7"
+                  strokeWidth={isRoseTheme ? '5.5' : '7'}
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={dashOffset}
                   transform="rotate(-90 124 124)"
-                  style={{ transition: 'stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1)' }}
+                  filter={isRoseTheme ? 'url(#roseDialGlow)' : undefined}
+                  style={{ transition: 'stroke-dashoffset 0.75s cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
+                {isRoseTheme && visualProgress > 0.004 && (
+                  <g
+                    style={{
+                      transform: `translate(${cometX}px, ${cometY}px)`,
+                      transition: 'transform 0.75s cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                  >
+                    <circle r="13" fill="#f09bb0" opacity="0.38" />
+                    <circle r="7" fill="#f09bb0" opacity="0.82" />
+                    <circle r="3.2" fill="#fff0f3" />
+                  </g>
+                )}
               </svg>
               <div className="dial-center">
                 <div className="muted" style={{ fontSize: 11.5, letterSpacing: 1.2, textTransform: 'uppercase' }}>
@@ -1111,6 +1223,30 @@ export function TimerPage({
                 <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>{statusSubtitle}</div>
               </div>
             </div>
+
+            {isRoseTheme && audioActive && (
+              <button
+                type="button"
+                className="rose-audio-wave"
+                onClick={() => setAudioDrawerOpen(true)}
+                title="声景播放中 · 点击打开调音台"
+                style={{ cursor: 'pointer' }}
+              >
+                {[0.55, 0.85, 0.45, 0.95, 0.65, 1, 0.72, 0.4, 0.88, 0.6, 0.96, 0.52, 0.82, 0.68, 0.92, 0.48, 0.76, 0.5].map(
+                  (hScale, idx) => (
+                    <span
+                      key={idx}
+                      className="rose-audio-bar"
+                      style={{
+                        height: `${Math.round(8 + hScale * 8)}px`,
+                        animationDelay: `${(idx * 0.18).toFixed(2)}s`,
+                        animationDuration: `${(2.8 + (idx % 4) * 0.36).toFixed(2)}s`,
+                      }}
+                    />
+                  )
+                )}
+              </button>
+            )}
 
             {!active ? (
               <>
@@ -1692,6 +1828,13 @@ export function TimerPage({
         onMusicVolumeChange={handleMusicVolume}
         onImportMusic={() => void handleImportMusic()}
         onRemoveCustomTrack={(f) => void handleRemoveCustomTrack(f)}
+      />
+      <WeeklyReportModal
+        open={weeklyReportOpen}
+        onClose={() => setWeeklyReportOpen(false)}
+        companion={losCompanion}
+        companionStyle={losCompanion.style}
+        onToast={onToast}
       />
     </div>
   )

@@ -11,6 +11,7 @@ import clayFrameEaselImg from '../assets/palace/sprites/clay/frame-easel.webp'
 import clayLampImg from '../assets/palace/sprites/clay/lamp.webp'
 import clayPlantImg from '../assets/palace/sprites/clay/plant.webp'
 import clayRewardGramophoneImg from '../assets/palace/sprites/clay/reward-gramophone.webp'
+import clayRewardOrreryImg from '../assets/palace/sprites/clay/reward-orrery.webp'
 import clayRewardSealImg from '../assets/palace/sprites/clay/reward-seal.webp'
 import clayRewardTrophyImg from '../assets/palace/sprites/clay/reward-trophy.webp'
 import cupheadBookshelfEmptyImg from '../assets/palace/sprites/cuphead/bookshelf-empty.webp'
@@ -100,7 +101,7 @@ export function PalaceFurnitureSprite({
           <ellipse cx="0" cy="6" rx="19" ry="9.5" fill="rgba(0,0,0,0.36)" />
           <circle cx="0" cy="-36" r="34" fill="url(#lamp-warm-glow)" opacity="0.48" pointerEvents="none" />
           <image
-            href={pickSprite(rewardOrreryImg, cupheadRewardOrreryImg, rewardOrreryImg)}
+            href={pickSprite(rewardOrreryImg, cupheadRewardOrreryImg, clayRewardOrreryImg)}
             x="-27"
             y="-61"
             width="54"

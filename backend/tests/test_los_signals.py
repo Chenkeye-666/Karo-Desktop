@@ -715,3 +715,139 @@ def test_preference_weight_self_learning_reranks_and_adapts_focus_duration(app, 
     assert data["preference_profile"]["rule_weights"]["flashcards_due"] < 0
     item_codes = [it["rule_code"] for it in data["items"]]
     assert item_codes.index("palace_stale_review") < item_codes.index("flashcards_due")
+
+
+def test_los_weekly_report_aggregation_and_ai_letter(app, client, monkeypatch):
+    """LOS-08：周报聚合 7 日专注趋势、上周增减、薄弱科目、SM-2 遗忘曲线与 AI 学伴鼓励信（含降级）。"""
+    tok, uid = _login(client, "13900008808")
+    h = _auth(tok)
+    now_aware = datetime.now(timezone.utc)
+    now_naive = now_aware.replace(tzinfo=None)
+
+    with app.app_context():
+        # 本周 2 次专注（共 75 分钟：数学 50m + 英语 25m）
+        db.session.add(
+            TimerSession(
+                user_id=uid,
+                mode=TimerMode.POMODORO,
+                planned_sec=3000,
+                subject_tag="数学",
+                status=TimerStatus.COMPLETED,
+                start_at=now_aware - timedelta(hours=2),
+                end_at=now_aware - timedelta(hours=1),
+                duration_sec=3000,
+            )
+        )
+        db.session.add(
+            TimerSession(
+                user_id=uid,
+                mode=TimerMode.POMODORO,
+                planned_sec=1500,
+                subject_tag="英语",
+                status=TimerStatus.COMPLETED,
+                start_at=now_aware - timedelta(minutes=40),
+                end_at=now_aware - timedelta(minutes=15),
+                duration_sec=1500,
+            )
+        )
+        # 上周 1 次专注（50 分钟 -> 本周较上周 +50%）
+        db.session.add(
+            TimerSession(
+                user_id=uid,
+                mode=TimerMode.POMODORO,
+                planned_sec=3000,
+                subject_tag="数学",
+                status=TimerStatus.COMPLETED,
+                start_at=now_aware - timedelta(days=7, hours=2),
+                end_at=now_aware - timedelta(days=7, hours=1),
+                duration_sec=3000,
+            )
+        )
+        # 2 道未掌握数学错题 + 1 道已掌握英语错题
+        for idx in range(2):
+            db.session.add(
+                WrongQuestion(
+                    user_id=uid,
+                    subject_tag="数学",
+                    question_text=f"周报测试错题 {idx}",
+                    question_hash=f"weekly-wrong-{uid}-{idx}",
+                    answer="答案",
+                    wrong_reason="计算粗心",
+                    review_status="new",
+                )
+            )
+        db.session.add(
+            WrongQuestion(
+                user_id=uid,
+                subject_tag="英语",
+                question_text="已攻克长难句",
+                question_hash=f"weekly-wrong-en-{uid}",
+                answer="答案",
+                wrong_reason="",
+                review_status="mastered",
+                reviewed_at=now_aware - timedelta(hours=1),
+            )
+        )
+        # 2 张闪卡（1 张今日到期，1 张 2 天后到期）
+        db.session.add(
+            BrainFlashcard(
+                user_id=uid,
+                subject_tag="数学",
+                front="泰勒公式",
+                back="展开",
+                ease_factor=250,
+                interval_days=4,
+                repetitions=2,
+                due_at=now_naive - timedelta(hours=1),
+                last_review_at=now_naive - timedelta(hours=3),
+            )
+        )
+        db.session.add(
+            BrainFlashcard(
+                user_id=uid,
+                subject_tag="英语",
+                front="abandon",
+                back="放弃",
+                ease_factor=260,
+                interval_days=6,
+                repetitions=3,
+                due_at=now_naive + timedelta(days=2),
+                last_review_at=now_naive - timedelta(hours=2),
+            )
+        )
+        db.session.commit()
+
+    # 1. 默认模板模式
+    r = client.get("/api/v1/los/weekly-report?week_offset=0&companion_name=柳木诗梦", headers=h)
+    assert r.status_code == 200
+    rep = r.get_json()["data"]
+    assert len(rep["focus"]["daily_trend"]) == 7
+    assert rep["focus"]["total_min"] == 75
+    assert rep["focus"]["prev_week_min"] == 50
+    assert rep["focus"]["delta_pct"] == 50
+    assert rep["subjects"]["weak_subjects"][0]["subject"] == "数学"
+    assert rep["subjects"]["weak_subjects"][0]["pending_wrongs"] == 2
+    assert rep["flashcards"]["total_cards"] == 2
+    assert rep["flashcards"]["due_now"] == 1
+    assert rep["flashcards"]["reviewed_this_week"] == 2
+    assert len(rep["flashcards"]["forgetting_curve"]) == 7
+    assert rep["activity"]["wrongs_mastered"] == 1
+    assert rep["companion_letter"]["ai_generated"] is False
+    assert rep["companion_letter"]["companion_name"] == "诗梦"
+
+    # 2. 开启 AI 鼓励信（配 Key 时）
+    monkeypatch.setitem(app.config, "LLM_API_KEY", "test-key")
+    monkeypatch.setattr(
+        ai_client,
+        "complete_chat",
+        lambda msgs, **kw: "这周你稳稳拿下了 75 分钟专注，还攻克了 1 道英语错题！下周我们一起把数学那 2 道错题也拿下，我会在书房一直陪着你。",
+    )
+    r_ai = client.get("/api/v1/los/weekly-report?include_ai=1&companion_name=柳木诗梦", headers=h)
+    assert r_ai.status_code == 200
+    ai_letter = r_ai.get_json()["data"]["companion_letter"]
+    assert ai_letter["ai_generated"] is True
+    assert "75 分钟" in ai_letter["body"]
+
+    # 3. 边界参数校验（week_offset > 0 拒绝）
+    r_bad = client.get("/api/v1/los/weekly-report?week_offset=1", headers=h)
+    assert r_bad.status_code == 422

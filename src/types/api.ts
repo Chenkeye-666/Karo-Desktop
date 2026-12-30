@@ -507,3 +507,67 @@ export interface LosSignalFeedbackResult {
   preference_profile?: LosPreferenceProfile
   guardrail_state: LosGuardrailState
 }
+
+export interface LosWeeklyReport {
+  period: {
+    week_offset: number
+    start_date: string
+    end_date: string
+    label: string
+    is_sunday_reminder: boolean
+  }
+  focus: {
+    total_min: number
+    prev_week_min: number
+    delta_pct: number | null
+    sessions_count: number
+    active_days: number
+    avg_daily_min: number
+    best_day: { date: string; weekday_label: string; minutes: number } | null
+    daily_trend: Array<{ date: string; weekday_label: string; minutes: number; sessions: number }>
+  }
+  subjects: {
+    distribution: Array<{
+      subject: string
+      focus_min: number
+      wrong_pending: number
+      wrong_mastered: number
+      share_pct: number
+    }>
+    weak_subjects: Array<{
+      subject: string
+      pending_wrongs: number
+      focus_min: number
+      reason: string
+    }>
+  }
+  flashcards: {
+    total_cards: number
+    reviewed_this_week: number
+    due_now: number
+    overdue_count: number
+    avg_ease: number
+    retention_rate: number
+    forgetting_curve: Array<{
+      day_offset: number
+      label: string
+      due_count: number
+      estimated_retention_pct: number
+    }>
+  }
+  activity: {
+    notes_created: number
+    files_uploaded: number
+    wrongs_added: number
+    wrongs_mastered: number
+    palace_reviews: number
+  }
+  companion_letter: {
+    companion_name: string
+    headline: string
+    body: string
+    ai_generated: boolean
+    tips: string[]
+  }
+  generated_at: string
+}

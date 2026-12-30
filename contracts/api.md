@@ -1,11 +1,11 @@
-# Karo API 契约（/api/v1 · 唯一真源 · 80 端点 · V0.3 本地开发）
+# Karo API 契约（/api/v1 · 唯一真源 · 81 端点 · V0.3 本地开发）
 
-> `account`（14 已实现）、`timer`（9 已实现）、`twin`（12 已实现）、`brain`（17 已实现）、`solve`（10 已实现）、`palace`（12 已实现）与 `los`（6 已实现）共 **80** 个契约端点（80 已实现）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
+> `account`（14 已实现）、`timer`（9 已实现）、`twin`（12 已实现）、`brain`（17 已实现）、`solve`（10 已实现）、`palace`（12 已实现）与 `los`（7 已实现）共 **81** 个契约端点（81 已实现）；message 含「负责人 / Sprint / 功能号 / 规格书章节」。
 
 ## 通用约定
 - 必带 `X-Client-Timezone`（缺失/非法 400）；普通 JSON 成功 `{data,meta}`，失败 `{error,meta}`；除 otp/send、login、wechat/login 外均需 `Authorization: Bearer`。
 - userId 只从 JWT 取；资源越权或不存在 404；标「后续」的接口在未切换实现前按契约返回 501。
-- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 80 个业务契约端点）。
+- **通用探针**：`GET /healthz` 位于 `/api/v1/` 之外，不要求 `X-Client-Timezone` 与 JWT，返回 `200 {"data": {"status": "ok"}, "meta": {...}}`（仅运维探活，不计入 81 个业务契约端点）。
 - **微信 PATCH 转发适配**：小程序端对 `PATCH` 接口发同路径 `POST` + `X-HTTP-Method-Override: PATCH`，后端 Flask WSGI 白名单中间件自动改写为 `PATCH`（覆盖 `/account/me`、`/timer/sessions/{id}`、`/solve/wrongs/{id}`、`/palace/items/{id}`、`/palace/room`、`/brain/notes/{id}`）；原生 `PATCH` 照常可用。
 - **统一 NDJSON 流式约定**（`POST /twin/messages`、`POST /solve/sessions`、`POST /brain/chat` 共用 `app/common/streaming.py`）：
   - 请求头带 `Content-Type: application/json`、`Accept: application/x-ndjson`；
@@ -99,13 +99,14 @@
 - PLS-06 GET /palace/rewards — 奖励物品列表（Sprint V0.3 / 规格书 §6 PLS-06）
 - PLS-07 PATCH /palace/room — 主题切换（Sprint V0.3 / 规格书 §6 PLS-07）
 
-## los 总智能体 Learning OS（6 · B · V0.3 轻量同库）
+## los 总智能体 Learning OS（7 · B · V0.3 轻量同库）
 - LOS-01 POST /los/events — 幂等接入学习领域事件（Sprint V0.3 / 规格书 §7 LOS-01）
 - LOS-02 GET /los/profile — 读取统一学情画像投影（Sprint V0.3 / 规格书 §7 LOS-02）
 - LOS-02 POST /los/profile/rebuild — 基于事件流重放重建学情画像（Sprint V0.3 / 规格书 §7 LOS-02）
 - LOS-05 GET /los/signals — 拉取当前有效学习建议与采纳/护栏状态（Sprint V0.3 / 规格书 §7 LOS-05）
 - LOS-03 POST /los/signals/evaluate — 运行规则引擎、AI 决策增强与护栏策略生成建议（Sprint V0.3 / 规格书 §7 LOS-03）
 - LOS-06 POST /los/signals/{id}/feedback — 记录建议采纳/稍后/忽略反馈并驱动冷却与采纳率统计（Sprint V0.3 / 规格书 §7 LOS-06）
+- LOS-08 GET /los/weekly-report — 按客户端时区生成自然周学习周报（专注趋势、薄弱科目、闪卡遗忘曲线与学伴鼓励）（Sprint V0.3 / 规格书 §7 LOS-08）
 
 ## W3 联调协议补充（2026-12-10 三方确认）
 - **计时中断（`TMR-05`）**：`POST /timer/sessions/{id}/interrupt` 入参 `{"count": 1}`（范围 1–99，默认 1，本期固定传 1），前端节流、后端直接累加 `interrupt_count`，返回标准成功信封。

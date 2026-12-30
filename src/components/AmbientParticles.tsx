@@ -71,6 +71,23 @@ function createParticles(preset: AmbientParticlePreset, w: number, h: number): P
         tint: '220,236,252',
       })
     }
+  } else if (preset === 'dawnsilk') {
+    const tints = ['255,240,243', '240,155,176', '158,136,192']
+    for (let i = 0; i < 22; i++) {
+      list.push({
+        x: Math.random() * w,
+        y: Math.random() * h * 0.8,
+        vx: (Math.random() - 0.35) * 0.06,
+        vy: -(0.02 + Math.random() * 0.045),
+        size: 0.9 + Math.random() * 1.9,
+        alpha: 0.16 + Math.random() * 0.36,
+        phase: Math.random() * Math.PI * 2,
+        phaseSpeed: 0.005 + Math.random() * 0.008,
+        rot: 0,
+        rotSpeed: 0,
+        tint: tints[i % tints.length],
+      })
+    }
   } else {
     const tints =
       preset === 'sunmotes'
@@ -124,6 +141,46 @@ export function AmbientParticles({ preset, active }: { preset: AmbientParticlePr
     resize()
     window.addEventListener('resize', resize)
     let lastTs = performance.now()
+    let silkClock = 0
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    const drawDawnSilkRibbons = (t: number) => {
+      const ribbons = [
+        { yFrac: 0.56, amp: h * 0.05, freq: 1.55, speed: 0.28, phase: 0.3, width: 32, color: 'rgba(123, 109, 158, 0.16)' },
+        { yFrac: 0.62, amp: h * 0.044, freq: 1.95, speed: -0.22, phase: 1.8, width: 16, color: 'rgba(240, 155, 176, 0.24)' },
+        { yFrac: 0.60, amp: h * 0.04, freq: 2.15, speed: 0.32, phase: 0.9, width: 2.0, color: 'rgba(255, 240, 243, 0.36)' },
+      ]
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      for (const rb of ribbons) {
+        const grad = ctx.createLinearGradient(0, 0, w, 0)
+        grad.addColorStop(0, 'rgba(240, 155, 176, 0)')
+        grad.addColorStop(0.22, rb.color)
+        grad.addColorStop(0.55, rb.color)
+        grad.addColorStop(0.84, rb.color)
+        grad.addColorStop(1, 'rgba(240, 155, 176, 0)')
+        ctx.strokeStyle = grad
+        ctx.lineWidth = rb.width
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        const steps = 44
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps
+          const px = u * w
+          const py =
+            h * rb.yFrac +
+            Math.sin(u * Math.PI * rb.freq + t * rb.speed + rb.phase) * rb.amp +
+            Math.cos(u * Math.PI * (rb.freq * 1.4) - t * rb.speed * 0.6) * (rb.amp * 0.36)
+          if (i === 0) ctx.moveTo(px, py)
+          else ctx.lineTo(px, py)
+        }
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
 
     const frame = (ts: number) => {
       rafId = requestAnimationFrame(frame)
@@ -134,6 +191,11 @@ export function AmbientParticles({ preset, active }: { preset: AmbientParticlePr
       const dt = Math.min(2.2, Math.max(0.4, (ts - lastTs) / 16.67))
       lastTs = ts
       ctx.clearRect(0, 0, w, h)
+
+      if (preset === 'dawnsilk') {
+        if (!reducedMotion) silkClock += 0.0046 * dt
+        drawDawnSilkRibbons(silkClock)
+      }
 
       for (const p of particles) {
         p.phase += p.phaseSpeed * dt

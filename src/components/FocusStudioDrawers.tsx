@@ -365,6 +365,25 @@ export function FocusAudioDrawer({
               </span>
             </div>
 
+            <div
+              className={`rose-audio-wave rose-audio-drawer-wave ${musicPlaying || ambientId !== 'none' ? '' : 'is-paused'}`}
+              aria-hidden="true"
+            >
+              {[0.38, 0.65, 0.9, 0.52, 0.98, 0.72, 0.44, 0.86, 1, 0.62, 0.88, 0.5, 0.94, 0.7, 0.46, 0.82, 0.64, 0.9, 0.48, 0.72, 0.54, 0.36].map(
+                (hScale, idx) => (
+                  <span
+                    key={idx}
+                    className="rose-audio-bar"
+                    style={{
+                      height: `${Math.round(7 + hScale * 9)}px`,
+                      animationDelay: `${(idx * 0.16).toFixed(2)}s`,
+                      animationDuration: `${(2.7 + (idx % 5) * 0.34).toFixed(2)}s`,
+                    }}
+                  />
+                )
+              )}
+            </div>
+
             <div className="col" style={{ gap: 5, maxHeight: 280, overflowY: 'auto' }}>
               {allTracks.map((track) => {
                 const isCurrent = track.id === activeTrackId

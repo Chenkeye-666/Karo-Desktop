@@ -1,4 +1,4 @@
-import xingyeIconImg from '../assets/xingye-icon.png'
+import xingyeIconImg from '../assets/xingye-icon.webp'
 
 interface XingyeAppIconProps {
   size?: number

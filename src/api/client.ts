@@ -13,6 +13,7 @@ import type {
   LosSignalFeedbackResult,
   LosSignalListResult,
   LosSignalModule,
+  LosWeeklyReport,
   PalaceItem,
   PalaceItemType,
   PalaceLinkType,
@@ -902,6 +903,21 @@ class KaroApiClient {
   ) {
     return this.requestRaw<LosSignalFeedbackResult>('POST', `/los/signals/${signalId}/feedback`, {
       body: payload,
+    })
+  }
+  getLosWeeklyReport(options?: {
+    week_offset?: number
+    include_ai?: boolean
+    companion_name?: string
+    companion_style?: string
+  }) {
+    return this.requestRaw<LosWeeklyReport>('GET', '/los/weekly-report', {
+      query: {
+        week_offset: options?.week_offset ?? 0,
+        include_ai: options?.include_ai ? '1' : '0',
+        companion_name: options?.companion_name,
+        companion_style: options?.companion_style,
+      },
     })
   }
 }

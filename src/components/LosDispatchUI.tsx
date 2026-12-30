@@ -41,7 +41,10 @@ function renderModuleIcon(mod: LosSignalModule, size = 12) {
 export interface CompanionBrief {
   name: string
   portrait: string
+  /** 小尺寸圆形头像优先源（256×256 脸部近景） */
+  avatar?: string
   accent: string
+  style?: string
 }
 
 interface LosDispatchCardProps {
@@ -85,7 +88,7 @@ export function LosDispatchCard({
       <div className="between" style={{ gap: 8, marginBottom: 10 }}>
         <div className="row" style={{ gap: 9, minWidth: 0 }}>
           <img
-            src={companion.portrait}
+            src={companion.avatar || companion.portrait}
             alt={companion.name}
             className="los-companion-avatar"
             style={{ borderColor: companion.accent }}
@@ -255,7 +258,7 @@ export function LosModuleBanner({
         >
           <div className={`los-module-banner ${signal.action_payload?.gentle ? 'is-gentle' : ''}`}>
             <img
-              src={companion.portrait}
+              src={companion.avatar || companion.portrait}
               alt={companion.name}
               className="los-companion-avatar sm"
               style={{ borderColor: companion.accent }}

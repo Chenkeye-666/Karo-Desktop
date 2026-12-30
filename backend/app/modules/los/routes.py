@@ -11,6 +11,7 @@ from app.modules.los.schemas import (
     LosSignalEvaluateSchema,
     LosSignalFeedbackSchema,
     LosSignalListQuerySchema,
+    LosWeeklyReportQuerySchema,
 )
 
 bp = Blueprint("los", __name__, url_prefix="/api/v1/los")
@@ -64,6 +65,22 @@ def submit_signal_feedback(signal_id: int):
             g.user_id,
             signal_id,
             payload,
+            client_tz=getattr(g, "client_tz", None),
+        )
+    )
+
+
+@bp.get("/weekly-report")
+@auth_required
+def get_weekly_report():
+    query = LosWeeklyReportQuerySchema().load(request.args)
+    return success(
+        service.get_weekly_report(
+            g.user_id,
+            week_offset=query["week_offset"],
+            include_ai=query["include_ai"],
+            companion_name=query["companion_name"],
+            companion_style=query["companion_style"],
             client_tz=getattr(g, "client_tz", None),
         )
     )

@@ -91,7 +91,9 @@ export function App() {
   const [losCompanion, setLosCompanion] = useState<CompanionBrief>(() => ({
     name: ANIME_COMPANIONS[0].name,
     portrait: ANIME_COMPANIONS[0].img,
+    avatar: ANIME_COMPANIONS[0].avatar,
     accent: ANIME_COMPANIONS[0].accent,
+    style: `${ANIME_COMPANIONS[0].roleTitle}；${ANIME_COMPANIONS[0].archetype}`,
   }))
   const losCompanionStyleRef = useRef(`${ANIME_COMPANIONS[0].roleTitle}；${ANIME_COMPANIONS[0].archetype}`)
 
@@ -103,6 +105,21 @@ export function App() {
       setImmersive(false)
       setNav('solve')
       setPendingSnipDataUrl(dataUrl)
+    })
+  }, [])
+
+  const notifiedUpdateVerRef = useRef<string | null>(null)
+  useEffect(() => {
+    const bridge = window.karoDesktop
+    if (!bridge) return
+    return bridge.onUpdaterStateChanged((st) => {
+      if (st.status === 'available' && st.availableVersion && notifiedUpdateVerRef.current !== `avail:${st.availableVersion}`) {
+        notifiedUpdateVerRef.current = `avail:${st.availableVersion}`
+        notifyToast(`发现星页新版本 v${st.availableVersion}，可前往「设置 → 版本与自动更新」下载升级`, 'info')
+      } else if (st.status === 'downloaded' && st.availableVersion && notifiedUpdateVerRef.current !== `dl:${st.availableVersion}`) {
+        notifiedUpdateVerRef.current = `dl:${st.availableVersion}`
+        notifyToast(`星页 v${st.availableVersion} 已下载就绪，前往设置页重启即可生效`, 'success')
+      }
     })
   }, [])
 
@@ -124,13 +141,16 @@ export function App() {
       const avatarId = (twinRes?.avatar_id as TwinAvatarId | undefined) || 'a1'
       const comp = resolveCompanion(avatarId, loadCustomOcs())
       const customPoster = mediaMap?.[avatarId]?.poster?.source === 'custom' ? mediaMap[avatarId]?.poster?.url : ''
-      losCompanionStyleRef.current = `${comp.roleTitle}；${comp.archetype}`
+      const style = `${comp.roleTitle}；${comp.archetype}`
+      losCompanionStyleRef.current = style
       setLosCompanion({
         name: comp.name,
         portrait: customPoster || comp.img,
+        avatar: customPoster || comp.avatar,
         accent: comp.accent,
+        style,
       })
-      return { name: comp.name, style: `${comp.roleTitle}；${comp.archetype}` }
+      return { name: comp.name, style }
     } catch {
       return { name: losCompanion.name, style: losCompanionStyleRef.current }
     }
