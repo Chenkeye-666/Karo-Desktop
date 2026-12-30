@@ -990,7 +990,7 @@ def test_twin_multistep_agent_tool_calling_end_to_end_and_guardrails(app, client
         round_counter["n"] += 1
         step = round_counter["n"]
         if step == 1:
-            assert tools and len(tools) == 7
+            assert tools and len(tools) == 11
             yield {
                 "type": "tool_calls",
                 "tool_calls": [
@@ -1499,6 +1499,109 @@ def test_memory_audit_regressions_word_boundary_clause_isolation_and_crushed_gua
     )
     assert "热乌龙茶" in captured_sys[-1]
     assert "柯西中值定理" not in captured_sys[-1]
+
+
+def test_agent_full_workspace_read_tools_and_cross_user_isolation(app, client):
+    """全站只读工具集：资料库(.md)检索与精读、笔记精读、闪卡、日记、记忆宫殿藏书、资料入宫殿及跨用户隔离。"""
+    import io
+    from app.modules.twin import agent_tools
+
+    u1 = _login_user(client, "13910000095")
+    u2 = _login_user(client, "13910000096")
+    t1, t2 = u1["access_token"], u2["access_token"]
+    uid1, uid2 = u1["user"]["id"], u2["user"]["id"]
+
+    # 1. 上传一份 .md 资料、创建笔记、闪卡、日记，并把资料收入记忆宫殿书架
+    r_file = client.post(
+        "/api/v1/brain/files",
+        data={
+            "file": (io.BytesIO("# 大学物理电磁学\n\n麦克斯韦方程组统一了电场与磁场，位移电流假说补全了安培环路定理。".encode("utf-8")), "大学物理电磁学.md"),
+            "subject_tag": "大学物理",
+        },
+        content_type="multipart/form-data",
+        headers=auth(t1),
+    )
+    assert r_file.status_code == 201
+    fid = r_file.get_json()["data"]["id"]
+
+    r_note = client.post(
+        "/api/v1/brain/notes",
+        json={"title": "数字逻辑化简秘籍", "content_md": "## 卡诺图\n画圈必须覆盖 2^n 个相邻最小项。", "tags": ["数字逻辑"]},
+        headers=auth(t1),
+    )
+    assert r_note.status_code == 201
+    nid = r_note.get_json()["data"]["id"]
+
+    r_card = client.post(
+        "/api/v1/brain/flashcards",
+        json={"front": "位移电流是谁提出的？", "back": "麦克斯韦", "subject_tag": "大学物理"},
+        headers=auth(t1),
+    )
+    assert r_card.status_code == 201
+
+    r_diary = client.post(
+        "/api/v1/brain/diaries",
+        json={"entry_date": "2026-12-30", "mood": "充实", "content": "今天把电磁学第一章梳理完了，状态不错！"},
+        headers=auth(t1),
+    )
+    assert r_diary.status_code == 201
+
+    with app.app_context():
+        # 2. 检索资料库（关键词命中切片 + 指定 file_id 精读）
+        res_search = agent_tools.execute_agent_tool(uid1, "search_brain_files", {"query": "麦克斯韦", "subject_tag": "大学物理"})
+        assert res_search["ok"] is True
+        assert res_search["data"]["count"] == 1
+        assert any("安培环路定理" in c["content"] for c in res_search["data"]["matched_chunks"])
+        assert res_search["client_action"]["payload"]["file_id"] == fid
+
+        res_read = agent_tools.execute_agent_tool(uid1, "search_brain_files", {"file_id": fid, "chunk_offset": 0})
+        assert res_read["ok"] is True
+        assert res_read["data"]["file"]["title"] == "大学物理电磁学.md"
+        assert "麦克斯韦方程组" in res_read["data"]["chunks"][0]["content"]
+
+        # 3. 精读整篇笔记、查阅闪卡、查阅日记
+        res_note = agent_tools.execute_agent_tool(uid1, "list_brain_notes", {"note_id": nid})
+        assert res_note["ok"] is True and "卡诺图" in res_note["data"]["content_md"]
+
+        res_cards = agent_tools.execute_agent_tool(uid1, "list_flashcards", {"subject_tag": "大学物理"})
+        assert res_cards["ok"] is True and res_cards["data"]["count"] == 1
+        assert res_cards["data"]["items"][0]["back"] == "麦克斯韦"
+
+        res_diaries = agent_tools.execute_agent_tool(uid1, "list_brain_diaries", {"limit": 3})
+        assert res_diaries["ok"] is True and res_diaries["data"]["count"] == 1
+        assert "电磁学第一章" in res_diaries["data"]["items"][0]["content"]
+
+        # 4. 将上传的 .md 资料收入记忆宫殿书架，并用 list_palace_contents 读出完整房间与藏书
+        res_shelve = agent_tools.execute_agent_tool(
+            uid1, "shelve_to_palace", {"link_type": "file", "link_id": fid, "room_theme": "星夜藏书室"}
+        )
+        assert res_shelve["ok"] is True
+        res_palace = agent_tools.execute_agent_tool(uid1, "list_palace_contents", {})
+        assert res_palace["ok"] is True and res_palace["data"]["total_books"] >= 1
+        all_book_titles = [
+            b["title"]
+            for room in res_palace["data"]["rooms"]
+            for it in room["items"]
+            for b in it["books"]
+        ]
+        assert any("大学物理电磁学" in t for t in all_book_titles)
+
+        # 5. 全景汇总包含资料数、笔记数、日记数与闪卡数
+        res_ov = agent_tools.execute_agent_tool(uid1, "get_study_overview", {})
+        assert res_ov["ok"] is True
+        assert res_ov["data"]["file_count"] == 1
+        assert res_ov["data"]["note_count"] == 1
+        assert res_ov["data"]["diary_count"] == 1
+        assert res_ov["data"]["total_flashcards"] == 1
+
+        # 6. 跨用户严格隔离：用户 2 无法读到用户 1 的任何资料/笔记/闪卡/日记/宫殿藏书
+        assert agent_tools.execute_agent_tool(uid2, "search_brain_files", {"file_id": fid})["ok"] is False
+        assert agent_tools.execute_agent_tool(uid2, "search_brain_files", {"query": "麦克斯韦"})["data"]["count"] == 0
+        assert agent_tools.execute_agent_tool(uid2, "list_brain_notes", {"note_id": nid})["ok"] is False
+        assert agent_tools.execute_agent_tool(uid2, "list_flashcards", {})["data"]["count"] == 0
+        assert agent_tools.execute_agent_tool(uid2, "list_brain_diaries", {})["data"]["count"] == 0
+        assert agent_tools.execute_agent_tool(uid2, "list_palace_contents", {})["data"]["total_books"] == 0
+
 
 
 

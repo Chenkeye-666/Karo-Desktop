@@ -66,8 +66,8 @@
   - 高清紧裁切双态贴图（`768×699`，底部中心像素对齐）：`src/assets/twin/note-box-closed.webp` / `note-box-open.webp`（侧栏 `94×82px`、弹窗头 `94×82px`、空盒 `156×142px`）。
   - 接口：`POST /api/v1/twin/proactive/<note_id>/reply`（表 `twin_proactive_reply`，启动期 `db.create_all()` 自动建表），`GET /twin/proactive` 全部 5 条返回分支统一通过 `_serialize_proactive_items` 批量附带 `replies`。
   - 每张纸条首次回信赠 `+5` 羁绊防刷分，单张上限 40 条，支持 `sync_to_chat` 同步进右侧聊天流。
-- **对话内自主多步工具调用（ReAct）**（`backend/app/modules/twin/agent_tools.py`）：
-  - 7 个真实跨模块工具（查全景、查错题、查笔记、批量建闪卡、写笔记、收入宫殿书架、预设番茄钟），UI 展示工具执行轨迹与一键直达按钮。
+- **对话内全站自主多步工具调用（ReAct）**（`backend/app/modules/twin/agent_tools.py`）：
+  - **11 个全站跨模块工具**，覆盖星页全部数据模块（均严格按 `user_id` 隔离）：查全站学习全景与7天分科专注（`get_study_overview`）、检索与按段精读资料库上传文件 PDF/MD/Word/TXT/图片（`search_brain_files`）、检索与精读 Markdown 笔记（`list_brain_notes`）、查阅闪卡库（`list_flashcards`）、查阅学习日记（`list_brain_diaries`）、查阅错题本（`list_recent_wrongs`）、查阅记忆宫殿房间与藏书（`list_palace_contents`）、批量建闪卡（`create_flashcards`）、写笔记（`create_study_note`）、将资料/笔记/错题收入宫殿书架（`shelve_to_palace`）、预设番茄钟（`start_focus_timer`）；UI 展示工具执行轨迹与一键直达按钮。
 - **升级后的长期记忆引擎（已解决 3 大边界并经 7 项审查加固）**（`backend/app/modules/twin/memory.py`、`repository.py`、`service.py`）：
   1. **规则 + 后台 AI 静默巩固**：0ms 确定性提炼（覆盖 `weakness / goal / habit / fact(喜好与日程) / emotion`）+ 配真实 Key 时后台守护线程静默调用 `complete_chat`（`user_id=None` 不扣用户日配额）输出结构化 `add / update / delete` JSON，带防注入转义与候选 ID 白名单。
   2. **旧记忆自动覆盖更新**：逐小句切分识别掌握度（防多子句误伤未掌握科目），自动升级过时 `weakness` 为 `[喜好/日常] 已攻克：…`；仓储 `update_twin_memory` 碰撞安全防 `UNIQUE(user_id, content_hash)` 冲突；同用户用 `_get_user_memory_lock(user_id)` 串行防 SQLite 写锁竞态；透传 `recent_auto_ids` 避免规则写入与 AI 精炼重复落库。

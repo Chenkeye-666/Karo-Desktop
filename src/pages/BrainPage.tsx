@@ -829,12 +829,22 @@ export function BrainPage({
         if (Number.isFinite(noteId) && noteId > 0) {
           void handleSelectNote(noteId)
         }
-        onToast('已为你打开刚创建的学习笔记', 'success')
+        onToast('已为你打开学习笔记', 'success')
+      } else if (targetTab === 'files') {
+        void loadFiles()
+        const fileId = Number(p.file_id)
+        if (Number.isFinite(fileId) && fileId > 0) {
+          void handleOpenFile(fileId)
+        }
+        onToast('已为你打开学习资料库', 'success')
+      } else if (targetTab === 'diaries') {
+        void loadDiaries()
+        onToast('已为你打开学习日记', 'success')
       }
     }
     window.addEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
     return () => window.removeEventListener(LOS_DISPATCH_EVENT, onLosDispatch)
-  }, [loadFlashcards, loadNotes, onToast])
+  }, [loadDiaries, loadFiles, loadFlashcards, loadNotes, onToast])
 
   return (
     <div className="page-full" onMouseDown={() => setSelPop(null)}>
