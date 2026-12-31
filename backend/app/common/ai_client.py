@@ -30,6 +30,113 @@ from app.extensions import db
 
 logger = logging.getLogger(__name__)
 
+_THOUGHT_TAG_NAMES = ("think", "analysis", "thought", "reasoning", "reflection", "scratchpad")
+_THOUGHT_OPEN_TAGS = tuple((f"<{name}>", f"</{name}>") for name in _THOUGHT_TAG_NAMES)
+
+
+class InlineThoughtFilter:
+    """流式剥离模型内联在 content 中的思考标签块（如 <think> / <analysis>），同时 100% 保护数学不等式（如 r < R）。"""
+
+    def __init__(self) -> None:
+        self._in_thought = False
+        self._active_close_tag = ""
+        self._buf = ""
+        self._trim_leading_ws = False
+        self.saw_thought = False
+
+    def feed(self, text: str) -> str:
+        if not text:
+            return ""
+        cleaned = text.replace("\ufffd", "")
+        if not cleaned:
+            return ""
+        self._buf += cleaned
+        out: list[str] = []
+
+        while self._buf:
+            if self._in_thought:
+                low = self._buf.lower()
+                close_pos = low.find(self._active_close_tag)
+                if close_pos >= 0:
+                    self._buf = self._buf[close_pos + len(self._active_close_tag) :]
+                    self._in_thought = False
+                    self._active_close_tag = ""
+                    self._trim_leading_ws = True
+                    continue
+                keep = max(0, len(self._active_close_tag) - 1)
+                if keep and len(self._buf) > keep:
+                    self._buf = self._buf[-keep:]
+                break
+
+            if self._trim_leading_ws:
+                stripped = self._buf.lstrip(" \t\r\n")
+                if not stripped:
+                    self._buf = ""
+                    break
+                self._buf = stripped
+                self._trim_leading_ws = False
+
+            lt = self._buf.find("<")
+            if lt < 0:
+                out.append(self._buf)
+                self._buf = ""
+                break
+            if lt > 0:
+                out.append(self._buf[:lt])
+                self._buf = self._buf[lt:]
+
+            low = self._buf.lower()
+            matched_tag = False
+            for open_tag, close_tag in _THOUGHT_OPEN_TAGS:
+                if low.startswith(open_tag):
+                    self._buf = self._buf[len(open_tag) :]
+                    self._in_thought = True
+                    self._active_close_tag = close_tag
+                    self.saw_thought = True
+                    matched_tag = True
+                    break
+                if low.startswith(close_tag):
+                    # 兼容极少数由模板前置注入开标签导致正文仅出现孤立闭合标签（如 </think>）的场景
+                    self._buf = self._buf[len(close_tag) :]
+                    self.saw_thought = True
+                    self._trim_leading_ws = True
+                    matched_tag = True
+                    break
+            if matched_tag:
+                continue
+
+            if any(
+                tag.startswith(low)
+                for open_tag, close_tag in _THOUGHT_OPEN_TAGS
+                for tag in (open_tag, close_tag)
+            ):
+                # 可能是跨 SSE chunk 的思考标签前缀，等待下一片确认
+                break
+
+            # 确认不是思考标签（如 $r < R$ 或普通尖括号），立即安全放行 '<'
+            out.append("<")
+            self._buf = self._buf[1:]
+
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._in_thought:
+            # 未闭合的截断思考块直接丢弃，绝不把半截英文思考草稿吐给用户
+            self._buf = ""
+            return ""
+        rest = self._buf
+        self._buf = ""
+        if self._trim_leading_ws:
+            rest = rest.lstrip(" \t\r\n")
+            self._trim_leading_ws = False
+        return rest
+
+
+def strip_inline_thoughts(text: str) -> str:
+    """非流式文本剥离内联思考标签块与孤立 UTF-8 替换乱码符。"""
+    f = InlineThoughtFilter()
+    return (f.feed(text or "") + f.flush()).strip()
+
 DEFAULT_MOCK_REPLY = "我收到你的问题了，我们先拆开一步一步来看。"
 DEFAULT_VISION_MOCK_REPLY = "【本地识图占位】当前未配置视觉模型密钥，请核对或补充文本后继续。"
 
@@ -255,6 +362,7 @@ def _iter_openai_sse_chunks(url: str, api_key: str, payload: dict, timeout: floa
         method="POST",
     )
     deadline = time.monotonic() + max(float(max_stream_seconds or 120), float(timeout))
+    thought_filter = InlineThoughtFilter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             for raw_line in resp:
@@ -284,7 +392,12 @@ def _iter_openai_sse_chunks(url: str, api_key: str, payload: dict, timeout: floa
                     continue
                 content = delta.get("content")
                 if isinstance(content, str) and content:
-                    yield content
+                    visible = thought_filter.feed(content)
+                    if visible:
+                        yield visible
+        tail = thought_filter.flush()
+        if tail:
+            yield tail
     except AIClientError:
         raise
     except urllib.error.HTTPError as exc:
@@ -296,9 +409,9 @@ def _iter_openai_sse_chunks(url: str, api_key: str, payload: dict, timeout: floa
 
 
 def _extract_message_content(raw_content) -> str:
-    """兼容提取 OpenAI 响应中的 message.content（支持纯字符串或分段列表）。"""
+    """兼容提取 OpenAI 响应中的 message.content（支持纯字符串或分段列表，自动剥离内联思考标签）。"""
     if isinstance(raw_content, str):
-        return raw_content.strip()
+        return strip_inline_thoughts(raw_content)
     if isinstance(raw_content, list):
         parts = []
         for item in raw_content:
@@ -308,7 +421,7 @@ def _extract_message_content(raw_content) -> str:
                 piece = item.get("text")
                 if isinstance(piece, str) and piece:
                     parts.append(piece)
-        return "".join(parts).strip()
+        return strip_inline_thoughts("".join(parts))
     return ""
 
 
@@ -439,6 +552,7 @@ def _iter_openai_sse_step(
     deadline = time.monotonic() + max(float(max_stream_seconds or 120), float(timeout))
     tool_acc: dict[int, dict] = {}
     emitted_any_delta = False
+    thought_filter = InlineThoughtFilter()
 
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -469,8 +583,10 @@ def _iter_openai_sse_step(
 
                 content = delta.get("content")
                 if isinstance(content, str) and content:
-                    emitted_any_delta = True
-                    yield {"type": "delta", "text": content}
+                    visible = thought_filter.feed(content)
+                    if visible:
+                        emitted_any_delta = True
+                        yield {"type": "delta", "text": visible}
 
                 raw_tcs = delta.get("tool_calls")
                 if isinstance(raw_tcs, list):
@@ -494,6 +610,10 @@ def _iter_openai_sse_step(
                                 entry["function"]["name"] += fn["name"]
                             if isinstance(fn.get("arguments"), str) and fn["arguments"]:
                                 entry["function"]["arguments"] += fn["arguments"]
+        tail = thought_filter.flush()
+        if tail:
+            emitted_any_delta = True
+            yield {"type": "delta", "text": tail}
     except AIClientError:
         raise
     except urllib.error.HTTPError as exc:

@@ -431,3 +431,232 @@ def test_proactive_notes_isolated_per_avatar(app, client):
     assert a1_note_id not in [it["id"] for it in items]
 
 
+def test_inline_thought_filter_streaming_and_math_safety(monkeypatch):
+    """InlineThoughtFilter 流式剥离跨片/未闭合 <analysis>/<think> 及乱码符，同时 100% 保护数学不等式。"""
+    import io
+    import urllib.request
+    from app.common import ai_client
+
+    # 1. 跨 SSE 切片拆开的 <analysis>...</analysis> 与孤立 </think>
+    f1 = ai_client.InlineThoughtFilter()
+    pieces = [
+        "先看重点：\n",
+        "<anal",
+        "ysis>\nLet me chronologically work through chunks...\n</anal",
+        "ysis>\n\n",
+        "高斯定理核心是闭合曲面电通量。",
+        "</thi",
+        "nk>\n继续出题。",
+    ]
+    out1 = "".join(f1.feed(p) for p in pieces) + f1.flush()
+    assert out1 == "先看重点：\n高斯定理核心是闭合曲面电通量。继续出题。"
+    assert f1.saw_thought is True
+
+    # 2. 反例：思考块在 max_tokens 耗尽处被腰斩（未闭合且尾部含 UTF-8 截断符 \ufffd）
+    f2 = ai_client.InlineThoughtFilter()
+    out2 = f2.feed("前文。\n<analysis>\nChunk 3: U=q/(4πε\ufffd") + f2.flush()
+    assert out2 == "前文。\n"
+    assert "\ufffd" not in out2
+    assert "analysis" not in out2
+
+    # 3. 数学不等式与普通尖括号 100% 保留（包括逐字符极端切分）
+    math_text = "当 $r < R$ 时 $E=0$；若 $r<t$ 且 $a<b$，<div>ok</div> 末尾<"
+    f3 = ai_client.InlineThoughtFilter()
+    out3 = "".join(f3.feed(ch) for ch in math_text) + f3.flush()
+    assert out3 == math_text
+    assert f3.saw_thought is False
+
+    # 4. 非流式 strip_inline_thoughts 清理
+    assert ai_client.strip_inline_thoughts("<THINK>secret</THINK>\n答案是 $x<1$\ufffd") == "答案是 $x<1$"
+
+    # 5. _iter_openai_sse_step 端到端剥离 SSE 中的 <analysis> 同时保留合法 tool_calls 与可见增量
+    sse_lines = [
+        'data: {"choices":[{"delta":{"content":"<anal"}}]}\n',
+        'data: {"choices":[{"delta":{"content":"ysis>plan tool call</analysis>好的，"}}]}\n',
+        'data: {"choices":[{"delta":{"content":"先看 $r < R$。"}}]}\n',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_file_outline","arguments":"{\\"file_id\\":12}"}}]}}]}\n',
+        "data: [DONE]\n",
+    ]
+    raw_bytes = "".join(sse_lines).encode("utf-8")
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=30: _FakeResp(raw_bytes))
+    events = list(
+        ai_client._iter_openai_sse_step(
+            "https://example.test/v1/chat/completions",
+            "sk-test",
+            {"model": "test", "messages": []},
+            10.0,
+            30.0,
+            has_tools=True,
+        )
+    )
+    deltas = "".join(ev["text"] for ev in events if ev["type"] == "delta")
+    tool_events = [ev["tool_calls"] for ev in events if ev["type"] == "tool_calls"]
+    assert deltas == "好的，先看 $r < R$。"
+    assert len(tool_events) == 1
+    assert tool_events[0][0]["function"]["name"] == "get_file_outline"
+
+
+def test_extract_file_outline_handles_rag_overlap_and_split_headings():
+    """兼容 rag.py 切片伪影：粘连引用、折行编号标题、相邻切片重叠悬挂标题与正文编号列表干扰。"""
+    chunks = [
+        {
+            "seq": 0,
+            "content": "# 大学物理期末复习清单> 根据录音整理。---\n## 一、试卷结构\n总分 100 分。",
+        },
+        {
+            "seq": 1,
+            "content": "## 二、电学部分\n### 1. 电场强度\n1. 建立坐标系\n2. 选取电荷元\n### 2.\n场强叠加与高斯定理\n正文说明超过六十个字，确保该标题在切片 1 已拥有完整正文不会被当成悬挂尾标题，继续补充高斯面选取原则与对称性分析步骤。",
+        },
+        {
+            "seq": 2,
+            "content": "### 2.\n场强叠加与高斯定理\n（80 字重叠回声）\n- 球对称分布\n## 三、磁学部分",
+        },
+        {
+            "seq": 3,
+            "content": "- 球对称分布\n---\n## 三、磁学部分\n### 1. 毕奥萨伐尔定律\n无限长直导线磁场公式。",
+        },
+        {
+            "seq": 4,
+            "content": "### 2. 安培环路定理\n右手螺旋定则判断正负号。\n## 四、电磁感应部分",
+        },
+        {
+            "seq": 5,
+            "content": "右手螺旋定则判断正负号。\n---\n## 四、电磁感应部分\n法拉第电磁感应定律与楞次定律。",
+        },
+    ]
+
+    # 1. max_sections=4 时优先选出 4 个 ## 大章，且悬挂尾标题（三、四）精准归属到正文开始的下一片（3 与 5）
+    sections = tutor_engine.extract_file_outline(chunks, max_sections=4)
+    assert [s["title"] for s in sections] == [
+        "一、试卷结构",
+        "二、电学部分",
+        "三、磁学部分",
+        "四、电磁感应部分",
+    ]
+    assert [(s["chunk_start"], s["chunk_end"]) for s in sections] == [
+        (0, 0),
+        (1, 2),
+        (3, 4),
+        (5, 5),
+    ]
+
+    # 2. max_sections=12 时 L3 折行标题正常拼接、正文「1. 建立坐标系」绝不混入、重叠回声绝不重复
+    detailed = tutor_engine.extract_file_outline(chunks, max_sections=12)
+    titles = [s["title"] for s in detailed]
+    assert "1. 建立坐标系" not in titles
+    assert "2. 选取电荷元" not in titles
+    assert titles.count("三、磁学部分") == 1
+    assert titles.count("四、电磁感应部分") == 1
+    # 切片 1 已含长正文的「2. 场强叠加与高斯定理」保留在 chunk 1（而非重复到 chunk 2）
+    assert titles.count("2. 场强叠加与高斯定理") <= 1
+
+
+def test_twin_stream_rescue_finalization_after_thought_only_round(app, client, monkeypatch):
+    """当多步工具后的收尾轮因模型思考耗尽而输出为空时，自动补发纯 [system,...,user] 收尾请求并采用精讲 4096 额度。"""
+    from app.common import ai_client
+
+    user_id, headers = _register_and_login(client, "13900001177")
+    with app.app_context():
+        bf = _seed_brain_file(
+            user_id,
+            "大学物理清单.md",
+            "大学物理",
+            [
+                "## 一、电学部分\n静电场与高斯定理。",
+                "## 二、磁学部分\n安培环路定理与洛伦兹力。",
+            ],
+        )
+        file_id = bf.id
+
+    calls: list[dict] = []
+
+    def _fake_stream_chat_step(messages, *, tools=None, max_tokens=None, **kwargs):
+        call_idx = len(calls)
+        calls.append({"messages": list(messages), "tools": tools, "max_tokens": max_tokens})
+        if call_idx == 0:
+            yield {"type": "delta", "text": "（翻出你的清单）"}
+            yield {
+                "type": "tool_calls",
+                "tool_calls": [
+                    {
+                        "id": "call_outline_1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_file_outline",
+                            "arguments": json.dumps({"file_id": file_id}),
+                        },
+                    }
+                ],
+            }
+            return
+        if call_idx == 1:
+            # 模拟思考块耗尽被 InlineThoughtFilter 完全剥离，本轮无可见 delta 且无工具调用
+            return
+        # 第 2 次（rescue 收尾）：返回完整中文精讲与小测
+        yield {"type": "delta", "text": "第一节先攻克电学部分的高斯定理，小测：真空中闭合球面内无电荷时电通量是多少？"}
+
+    monkeypatch.setattr(twin_service, "_is_real_llm_configured", lambda: True)
+    monkeypatch.setattr(ai_client, "stream_chat_step", _fake_stream_chat_step)
+
+    r = client.post(
+        "/api/v1/twin/messages",
+        json={
+            "content": "照着我的资料按节硬核精讲并出题验收",
+            "avatar_id": "a3",
+            "quick_scene": "tutor",
+        },
+        headers=headers,
+    )
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    events = [json.loads(line) for line in body.splitlines() if line.strip()]
+    done_ev = next(ev for ev in events if ev.get("type") == "done")
+    assert "高斯定理" in done_ev["data"]["message"]["content"]
+    assert "电通量是多少" in done_ev["data"]["message"]["content"]
+    assert len(calls) == 3
+
+    # 校验精讲模式启用了 TWIN_TUTOR_MAX_TOKENS (4096)
+    assert calls[0]["max_tokens"] == twin_service.TWIN_TUTOR_MAX_TOKENS == 4096
+    # 校验 rescue 请求使用 tools=None 且消息角色严格纯洁（不含 role='tool' / tool_calls，100% 兼容任意中转）
+    rescue_call = calls[2]
+    assert rescue_call["tools"] is None
+    assert rescue_call["max_tokens"] == 4096
+    assert all(m.get("role") in ("system", "user", "assistant") for m in rescue_call["messages"])
+    assert all("tool_calls" not in m for m in rescue_call["messages"])
+    assert rescue_call["messages"][-1]["role"] == "user"
+    assert "电学部分" in rescue_call["messages"][-1]["content"]
+
+    # 补测：无工具普通对话若首轮思考耗尽为空，同样自动触发纯净 rescue 收尾而不报 STREAM_INTERRUPTED
+    plain_calls: list[dict] = []
+
+    def _fake_plain_rescue(messages, *, tools=None, max_tokens=None, **kwargs):
+        idx = len(plain_calls)
+        plain_calls.append({"messages": list(messages), "tools": tools, "max_tokens": max_tokens})
+        if idx == 0:
+            return
+        yield {"type": "delta", "text": "哼，高斯定理记住闭合曲面内净电荷就行了。"}
+
+    monkeypatch.setattr(ai_client, "stream_chat_step", _fake_plain_rescue)
+    r2 = client.post(
+        "/api/v1/twin/messages",
+        json={"content": "一句话总结高斯定理", "avatar_id": "a3"},
+        headers=headers,
+    )
+    assert r2.status_code == 200
+    events2 = [json.loads(line) for line in r2.get_data(as_text=True).splitlines() if line.strip()]
+    done_ev2 = next(ev for ev in events2 if ev.get("type") == "done")
+    assert "闭合曲面内净电荷" in done_ev2["data"]["message"]["content"]
+    assert len(plain_calls) == 2
+    assert plain_calls[0]["max_tokens"] == twin_service.TWIN_CHAT_MAX_TOKENS == 3072
+    assert plain_calls[1]["tools"] is None
+
+
+

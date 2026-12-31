@@ -54,7 +54,8 @@ def _get_preset(avatar_id: str | None) -> dict:
         return AVATAR_PRESETS["custom"]
     return AVATAR_PRESETS.get(str(avatar_id or ""), AVATAR_PRESETS[DEFAULT_AVATAR_ID])
 MAX_INT64 = (1 << 63) - 1
-TWIN_CHAT_MAX_TOKENS = 2048
+TWIN_CHAT_MAX_TOKENS = 3072
+TWIN_TUTOR_MAX_TOKENS = 4096
 TWIN_MEMORY_CHAT_TOP_K = 6
 PROACTIVE_DAILY_LIMIT = 6
 PROACTIVE_COOLDOWN_HOURS = 6
@@ -645,7 +646,8 @@ def _build_llm_messages(
         f"{style_rule_3}\n"
         "4. 【全站自主工具协同】你配备了覆盖星页全部模块的真实工具：查全站学习全景与7天分科专注(get_study_overview)、检索并精读用户上传的资料库文件 PDF/MD/Word/TXT/图片(search_brain_files)、提取长资料全书章节目录与段落范围(get_file_outline)、检索与精读 Markdown 笔记(list_brain_notes)、查阅闪卡库(list_flashcards)、查阅学习日记(list_brain_diaries)、查阅错题本(list_recent_wrongs)、查阅记忆宫殿房间与藏书(list_palace_contents)、创建/推进持久化带学复习清单与断点(manage_study_session)、给抽查过的 SM-2 闪卡打分更新复习周期(review_flashcard)、更新错题掌握状态(update_wrong_status)、把抽查答错的新盲区收入错题本(record_wrong_question)、批量制作闪卡(create_flashcards)、撰写笔记(create_study_note)、收入记忆宫殿书架(shelve_to_palace)、预设专注番茄钟(start_focus_timer)。"
         "当对方提到自己上传的资料/讲义/MD/PDF、笔记、日记、闪卡、错题、记忆宫殿或要求带你复习/逐章精讲/抽查/整理建卡/写笔记/收入书架/开启番茄钟时，请直接自主连续调用对应工具读取真实内容并完成闭环落库，严禁编造未查到的资料正文，最后用角色口吻汇报真实结果；"
-        "若是普通闲聊、情绪安慰或纯通用概念问答，直接自然回复，不要画蛇添足乱调工具。"
+        "若是普通闲聊、情绪安慰或纯通用概念问答，直接自然回复，不要画蛇添足乱调工具。\n"
+        "5. 【输出洁净准则】严禁在回复正文中输出 <analysis>、<think>、<thought> 等内部思考标签或英文推理草稿；调用工具阶段保持极简或直接发起工具调用，等所需资料读完后再一次性完整输出中文正文。"
     )
     messages = [{"role": "system", "content": system_prompt}]
     for item in history_items:
@@ -831,6 +833,12 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
 
     # 立即触发单用户日额度校验（超限抛 429，在流开始前返回标准 HTTP 429；多步 Agent 工具链整轮仅记 1 次对话额度）
     user_ts = utcnow_naive()
+    is_tutor_turn = quick_scene == "tutor" or (
+        bool(active_study_session)
+        and quick_scene not in ("comfort", "chat", "scold")
+        and emotion != "crushed"
+    )
+    chat_max_tokens = TWIN_TUTOR_MAX_TOKENS if is_tutor_turn else TWIN_CHAT_MAX_TOKENS
     use_agent_tools = _is_real_llm_configured()
     if use_agent_tools:
         ai_client.check_and_consume_quota(user_id, client_tz=client_tz, scope=ai_client.QUOTA_SCOPE_LLM)
@@ -841,7 +849,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             user_id=user_id,
             client_tz=client_tz,
             mock_reply=mock_reply,
-            max_tokens=TWIN_CHAT_MAX_TOKENS,
+            max_tokens=chat_max_tokens,
         )
 
     def _events():
@@ -859,6 +867,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
             loop_messages = list(llm_messages)
             total_calls = 0
             tools_supported = True
+            final_round_text = ""
 
             for round_idx in range(agent_tools.MAX_AGENT_TOOL_ROUNDS + 1):
                 allow_tools = (
@@ -873,7 +882,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                     step_iter = ai_client.stream_chat_step(
                         loop_messages,
                         tools=agent_tools.AGENT_TOOL_SCHEMAS if allow_tools else None,
-                        max_tokens=TWIN_CHAT_MAX_TOKENS,
+                        max_tokens=chat_max_tokens,
                     )
                     for ev in step_iter:
                         ev_type = ev.get("type")
@@ -891,7 +900,7 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                     fallback_iter = ai_client.stream_chat_step(
                         loop_messages,
                         tools=None,
-                        max_tokens=TWIN_CHAT_MAX_TOKENS,
+                        max_tokens=chat_max_tokens,
                     )
                     for ev in fallback_iter:
                         if ev.get("type") == "delta" and ev.get("text"):
@@ -899,9 +908,11 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                             round_text_parts.append(piece)
                             collected.append(piece)
                             yield ndjson_delta(piece)
+                    final_round_text = "".join(round_text_parts).strip()
                     break
 
                 if not round_tool_calls:
+                    final_round_text = "".join(round_text_parts).strip()
                     break
 
                 remaining_budget = max(0, agent_tools.MAX_TOTAL_TOOL_CALLS - total_calls)
@@ -969,6 +980,60 @@ def stream_message_events(user_id: int, payload: dict, client_tz):
                             "content": agent_tools.serialize_tool_output_for_llm(res),
                         }
                     )
+
+            # 若模型本轮因内联思考耗尽 token 而未吐出有效中文正文（无论是否调用过工具），自动补发一次无工具纯净收尾请求
+            if not final_round_text and (tool_runs or not collected):
+                tool_digest_parts: list[str] = []
+                tool_msg_idx = 0
+                for msg in loop_messages[len(llm_messages) :]:
+                    if msg.get("role") != "tool":
+                        continue
+                    label = (
+                        tool_runs[tool_msg_idx]["label"]
+                        if tool_msg_idx < len(tool_runs)
+                        else "工具结果"
+                    )
+                    tool_msg_idx += 1
+                    raw_payload = str(msg.get("content") or "").strip()
+                    if len(raw_payload) > 1600:
+                        raw_payload = raw_payload[:1600] + "…"
+                    tool_digest_parts.append(f"[{label}]\n{raw_payload}")
+
+                # 构造 100% 兼容任意 OpenAI 中转的纯 [system, ..., user] 消息序列（避免 tool -> user 相邻报错）
+                already_spoken = "".join(collected).strip()
+                rescue_prompt_lines = [content]
+                if tool_digest_parts:
+                    digest_text = "\n\n".join(tool_digest_parts)
+                    if len(digest_text) > 6000:
+                        digest_text = digest_text[:6000] + "\n…（其余已截断）"
+                    rescue_prompt_lines.append(f"【已查询到的真实工具结果】\n{digest_text}")
+                if already_spoken:
+                    rescue_prompt_lines.append(
+                        f"【你刚才已经说过的开场白（请直接接着往下讲，不要重复）】\n{already_spoken[-400:]}"
+                    )
+                rescue_prompt_lines.append(
+                    "请严格基于以上真实信息，直接用中文角色口吻完整回复我；严禁输出 <analysis>、<think> 等思考标签或英文推理草稿。"
+                    + ("当前处于精讲带学模式，请讲透本节核心并出 1 道小测题。" if is_tutor_turn else "")
+                )
+                rescue_messages = list(llm_messages[:-1]) + [
+                    {"role": "user", "content": "\n\n".join(rescue_prompt_lines)}
+                ]
+                try:
+                    rescue_iter = ai_client.stream_chat_step(
+                        rescue_messages,
+                        tools=None,
+                        max_tokens=chat_max_tokens,
+                    )
+                    if collected and not collected[-1].endswith("\n"):
+                        collected.append("\n\n")
+                        yield ndjson_delta("\n\n")
+                    for ev in rescue_iter:
+                        if ev.get("type") == "delta" and ev.get("text"):
+                            piece = ev["text"]
+                            collected.append(piece)
+                            yield ndjson_delta(piece)
+                except ai_client.AIClientError:
+                    logger.warning("twin rescue finalization failed after empty final round")
 
         full_reply = "".join(collected).strip()
         if not full_reply and tool_runs:
