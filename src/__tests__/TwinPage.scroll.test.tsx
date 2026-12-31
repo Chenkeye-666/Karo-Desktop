@@ -7,6 +7,7 @@ const mockApi = vi.hoisted(() => ({
   getTwinProfile: vi.fn(),
   getTwinMood: vi.fn(),
   getTwinMessages: vi.fn(),
+  deleteTwinMessage: vi.fn(),
   listTwinMemories: vi.fn(),
   getTwinProactive: vi.fn(),
   reportIntimacy: vi.fn(),
@@ -100,6 +101,7 @@ beforeEach(() => {
     items: makeMessages('a1', 100, 4),
     next_before_id: 99,
   })
+  mockApi.deleteTwinMessage.mockResolvedValue({ deleted: true, id: 103 })
   mockApi.listTwinMemories.mockResolvedValue({ items: [], personalized_enabled: true })
   mockApi.getTwinProactive.mockResolvedValue({ items: [] })
   mockApi.reportIntimacy.mockResolvedValue({ delta: 0, intimacy: 25 })
@@ -213,5 +215,33 @@ describe('TwinPage chat auto-scroll to latest message', () => {
       expect(stream).toBeTruthy()
       expect(stream!.scrollTop).toBe(1500)
     })
+  })
+
+  it('deletes a single message after two-click confirmation without jumping scroll position', async () => {
+    const onToast = vi.fn()
+    const { container } = render(<TwinPage onToast={onToast} isActive />)
+
+    await screen.findByText('a1-消息-103')
+    const stream = container.querySelector('.chat-stream') as HTMLDivElement
+    // 模拟用户往上翻到历史位置
+    stream.scrollTop = 180
+    fireEvent.scroll(stream)
+
+    const delBtns = screen.getAllByRole('button', { name: '删除这条消息' })
+    expect(delBtns.length).toBe(4)
+
+    // 首次点击进入二次确认，不直接发起删除请求
+    fireEvent.click(delBtns[3])
+    expect(mockApi.deleteTwinMessage).not.toHaveBeenCalled()
+    const confirmBtn = screen.getByRole('button', { name: '确认删除这条消息' })
+
+    // 第二次点击确认删除最后一条（id=103），仅删该条且不抢跳滚动条
+    fireEvent.click(confirmBtn)
+    await waitFor(() => {
+      expect(mockApi.deleteTwinMessage).toHaveBeenCalledWith(103)
+      expect(screen.queryByText('a1-消息-103')).toBeNull()
+    })
+    expect(screen.getByText('a1-消息-102')).toBeTruthy()
+    expect(stream.scrollTop).toBe(180)
   })
 })

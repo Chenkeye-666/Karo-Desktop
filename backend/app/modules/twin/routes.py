@@ -60,6 +60,12 @@ def clear_messages():
     return success(service.clear_messages(g.user_id, params))
 
 
+@bp.delete("/messages/<int:message_id>")
+@auth_required
+def delete_message(message_id):
+    return success(service.delete_message(g.user_id, message_id))
+
+
 @bp.post("/memory/search")
 @auth_required
 def search_memory():

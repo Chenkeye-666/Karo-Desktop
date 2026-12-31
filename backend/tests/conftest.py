@@ -44,6 +44,7 @@ ENDPOINTS = [
     ("twin", "GET", "/api/v1/twin/messages", "TWN-08", "B", "W3", "§3 TWN-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/messages", "TWN-03", "B", "W3", "§3 TWN-03", False, "done"),
     ("twin", "DELETE", "/api/v1/twin/messages", "TWN-08", "B", "V0.3", "§3 TWN-08", False, "done"),
+    ("twin", "DELETE", "/api/v1/twin/messages/<int:message_id>", "TWN-08", "B", "V0.3", "§3 TWN-08", False, "done"),
     ("twin", "POST", "/api/v1/twin/memory/search", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
     ("twin", "GET", "/api/v1/twin/memories", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),
     ("twin", "DELETE", "/api/v1/twin/memories/<int:memory_id>", "TWN-04", "B", "V0.3", "§3 TWN-04", False, "done"),

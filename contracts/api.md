@@ -40,12 +40,13 @@
 - TMR-05 POST /timer/sessions/{id}/interrupt — 中断上报（Sprint W2 / 规格书 §2 TMR-05）
 - TMR-08 GET /timer/stats/month — 月度统计（Sprint W2 / 规格书 §2 TMR-08）
 
-## twin 数字孪生（学伴）（17 · B · W3-W4 / V0.3）
+## twin 数字孪生（学伴）（18 · B · W3-W4 / V0.3）
 - ★ TWN-02 POST /twin/config — 形象选择（Sprint W3 / 规格书 §3 TWN-02）
 - ★ TWN-07 GET /twin/profile — 亲密度 / 学伴资料（Sprint W3 / 规格书 §3 TWN-07）
 - ★ TWN-08 GET /twin/messages — 历史会话（Sprint W3 / 规格书 §3 TWN-08）
 - ★ TWN-03 POST /twin/messages — 流式对话（Sprint W3 / 规格书 §3 TWN-03）
 - TWN-08 DELETE /twin/messages — 清空指定学伴会话记录（Sprint V0.3 / 规格书 §3 TWN-08）
+- TWN-08 DELETE /twin/messages/{id} — 删除本人单条对话消息（Sprint V0.3 / 规格书 §3 TWN-08）
 - TWN-04 POST /twin/memory/search — 长期记忆检索（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-04 GET /twin/memories — 长期记忆分页列表（Sprint V0.3 / 规格书 §3 TWN-04）
 - TWN-04 DELETE /twin/memories/{id} — 手动删除单条长期记忆（Sprint V0.3 / 规格书 §3 TWN-04）

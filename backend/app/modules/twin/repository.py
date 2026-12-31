@@ -254,6 +254,17 @@ def clear_twin_messages(user_id, *, avatar_id):
     return int(res.rowcount or 0)
 
 
+def delete_twin_message(user_id, message_id):
+    """按 (user_id, id) 删除本人单条对话消息（越权或不存在返回 False；不 commit）。"""
+    res = db.session.execute(
+        db.delete(TwinMessage).where(
+            TwinMessage.user_id == user_id,
+            TwinMessage.id == message_id,
+        )
+    )
+    return (res.rowcount or 0) > 0
+
+
 def get_latest_message_time(user_id):
     """查询用户最近一条消息的 UTC 时间（对齐 idx_msg_user_time 索引，供 TWN-06 间隔评估）。"""
     return db.session.execute(

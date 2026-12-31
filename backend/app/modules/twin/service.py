@@ -481,6 +481,19 @@ def clear_messages(user_id: int, params: dict) -> dict:
     }
 
 
+def delete_message(user_id: int, message_id: int) -> dict:
+    """TWN-08：手动删除本人单条对话消息（越权或不存在返回 404 NOT_FOUND；不影响羁绊与长期学习记忆）。"""
+    account_service.ensure_active_user(user_id)
+    if message_id < 1 or message_id > MAX_INT64:
+        raise ApiError("NOT_FOUND", "消息不存在或不属于当前用户", 404)
+    deleted = repository.delete_twin_message(user_id, message_id)
+    if not deleted:
+        db.session.rollback()
+        raise ApiError("NOT_FOUND", "消息不存在或不属于当前用户", 404)
+    db.session.commit()
+    return {"deleted": True, "id": message_id}
+
+
 def _privacy_flag(portrait: dict, key: str, default: bool = True) -> bool:
     profile = (portrait or {}).get("profile") or {}
     privacy = profile.get("privacy") or {}
@@ -650,12 +663,25 @@ def _build_llm_messages(
         "5. 【输出洁净准则】严禁在回复正文中输出 <analysis>、<think>、<thought> 等内部思考标签或英文推理草稿；调用工具阶段保持极简或直接发起工具调用，等所需资料读完后再一次性完整输出中文正文。"
     )
     messages = [{"role": "system", "content": system_prompt}]
+    # 规范化短期上下文：单条删消息后可能出现开头孤立 assistant 或相邻同角色消息，严格归一为交替 [user, assistant, ..., user] 以兼容所有中转
+    turns: list[dict] = []
     for item in history_items:
         role = item.get("role")
-        text = item.get("content")
-        if role in ("user", "assistant") and text:
-            messages.append({"role": role, "content": text})
-    messages.append({"role": "user", "content": content})
+        text = str(item.get("content") or "").strip()
+        if role not in ("user", "assistant") or not text:
+            continue
+        if not turns and role == "assistant":
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] = f"{turns[-1]['content']}\n\n{text}"
+        else:
+            turns.append({"role": role, "content": text})
+    clean_content = str(content or "").strip()
+    if turns and turns[-1]["role"] == "user":
+        turns[-1]["content"] = f"{turns[-1]['content']}\n\n{clean_content}"
+    else:
+        turns.append({"role": "user", "content": clean_content})
+    messages.extend(turns)
     return messages
 
 

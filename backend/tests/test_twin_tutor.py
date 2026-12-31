@@ -659,4 +659,70 @@ def test_twin_stream_rescue_finalization_after_thought_only_round(app, client, m
     assert plain_calls[1]["tools"] is None
 
 
+def test_delete_single_message_ownership_and_alternating_history(app, client):
+    """单条消息删除严格校验归属与边界，且删后短期上下文自动归一为严格交替 [system, user, assistant, ..., user]。"""
+    from app.modules.twin import repository as twin_repo
+
+    user_id, headers = _register_and_login(client, "13900001188")
+    _, other_headers = _register_and_login(client, "13900001189")
+
+    with app.app_context():
+        u1, a1 = twin_repo.add_twin_message_pair(
+            user_id,
+            avatar_id="a3",
+            user_content="第一问：高斯定理",
+            assistant_content="第一答：闭合曲面电通量",
+        )
+        u2, a2 = twin_repo.add_twin_message_pair(
+            user_id,
+            avatar_id="a3",
+            user_content="第二问：按节精讲",
+            assistant_content="乱码回复 <analysis>",
+        )
+        db.session.commit()
+        ids = (u1.id, a1.id, u2.id, a2.id)
+
+    # 1. 他人越权删除 / 不存在 / 非法 ID 统一 404 NOT_FOUND
+    r_other = client.delete(f"/api/v1/twin/messages/{ids[3]}", headers=other_headers)
+    assert r_other.status_code == 404
+    assert r_other.get_json()["error"]["code"] == "NOT_FOUND"
+    assert client.delete("/api/v1/twin/messages/0", headers=headers).status_code == 404
+    assert client.delete("/api/v1/twin/messages/999999999", headers=headers).status_code == 404
+
+    # 2. 本人精准删除乱码回复 a2，其余 3 条完好保留；重复删除返回 404
+    r_del = client.delete(f"/api/v1/twin/messages/{ids[3]}", headers=headers)
+    assert r_del.status_code == 200
+    assert r_del.get_json()["data"] == {"deleted": True, "id": ids[3]}
+    assert client.delete(f"/api/v1/twin/messages/{ids[3]}", headers=headers).status_code == 404
+
+    r_list = client.get("/api/v1/twin/messages?avatar_id=a3", headers=headers)
+    assert r_list.status_code == 200
+    remaining_ids = [item["id"] for item in r_list.get_json()["data"]["items"]]
+    assert ids[3] not in remaining_ids
+    assert set(remaining_ids) == {ids[0], ids[1], ids[2]}
+
+    # 3. 删后上下文归一化压力测试：开头孤立 assistant + 连续 assistant + 连续 user 全部归一为严格交替角色
+    portrait = {"user": {"goal": "期末复习"}, "tags": {"habits": [], "weakness": []}}
+    messy_history = [
+        {"role": "assistant", "content": "开头孤立的旧回复（原提问已删）"},
+        {"role": "user", "content": "第一问"},
+        {"role": "assistant", "content": "第一答前半"},
+        {"role": "assistant", "content": "第二答（中间提问已删）"},
+        {"role": "user", "content": "第二问（对应乱码回复已删）"},
+    ]
+    built = twin_service._build_llm_messages(
+        portrait,
+        "a3",
+        "calm",
+        "正常",
+        messy_history,
+        "重新给我讲一遍",
+    )
+    roles = [m["role"] for m in built]
+    assert roles == ["system", "user", "assistant", "user"]
+    assert "开头孤立" not in built[1]["content"]
+    assert "第一答前半" in built[2]["content"] and "第二答" in built[2]["content"]
+    assert "第二问" in built[3]["content"] and "重新给我讲一遍" in built[3]["content"]
+
+
 

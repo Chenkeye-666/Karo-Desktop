@@ -526,6 +526,9 @@ class KaroApiClient {
       query: { avatar_id: avatarId },
     })
   }
+  deleteTwinMessage(messageId: number) {
+    return this.requestRaw<{ deleted: boolean; id: number }>('DELETE', `/twin/messages/${messageId}`)
+  }
   sendTwinMessageStream(
     content: string,
     handlers: StreamHandlers<{

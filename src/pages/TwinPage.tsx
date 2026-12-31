@@ -190,6 +190,9 @@ export function TwinPage({
   }, [])
   const [confirmClearChat, setConfirmClearChat] = useState(false)
   const clearConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<number | null>(null)
+  const [deletingMsgId, setDeletingMsgId] = useState<number | null>(null)
+  const deleteMsgConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Poke interaction state
   const [pokeBubble, setPokeBubble] = useState<string | null>(null)
@@ -699,6 +702,7 @@ export function TwinPage({
       for (const tid of memoryRefreshTimersRef.current) clearTimeout(tid)
       memoryRefreshTimersRef.current = []
       if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+      if (deleteMsgConfirmTimerRef.current) clearTimeout(deleteMsgConfirmTimerRef.current)
       if (chatScrollRafRef.current !== null) cancelAnimationFrame(chatScrollRafRef.current)
       if (theaterScrollRafRef.current !== null) cancelAnimationFrame(theaterScrollRafRef.current)
     }
@@ -738,6 +742,8 @@ export function TwinPage({
       setHappyPulseActive(false)
       setPreviewStateOverride(null)
       setConfirmClearChat(false)
+      setConfirmDeleteMsgId(null)
+      if (deleteMsgConfirmTimerRef.current) clearTimeout(deleteMsgConfirmTimerRef.current)
       setProactive([])
       const nextChar = resolveCompanion(id, customOcs)
       notifyCompanionChanged(id)
@@ -1106,12 +1112,15 @@ export function TwinPage({
       return
     }
     setConfirmClearChat(false)
+    setConfirmDeleteMsgId(null)
     if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+    if (deleteMsgConfirmTimerRef.current) clearTimeout(deleteMsgConfirmTimerRef.current)
     const targetAvatarId = currentAvatarId
     try {
       await api.clearTwinMessages(targetAvatarId)
       setMessages([])
       setNextBeforeId(null)
+      setMsgToolRuns({})
       setHappyPulseActive(false)
       const nextMood = await api.getTwinMood().catch(() => null)
       if (nextMood) setMood(nextMood)
@@ -1119,6 +1128,42 @@ export function TwinPage({
       onToast(`已清空与 ${activeChar.name} 的当前对话并恢复平静状态`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : '清空对话失败', 'error')
+    }
+  }
+
+  async function handleDeleteMessage(messageId: number) {
+    if (messageId <= 0) return
+    if (streaming) {
+      onToast('请等待当前回复完成或先点击停止', 'info')
+      return
+    }
+    if (deletingMsgId !== null) return
+    if (confirmDeleteMsgId !== messageId) {
+      setConfirmDeleteMsgId(messageId)
+      if (deleteMsgConfirmTimerRef.current) clearTimeout(deleteMsgConfirmTimerRef.current)
+      deleteMsgConfirmTimerRef.current = setTimeout(() => {
+        setConfirmDeleteMsgId((cur) => (cur === messageId ? null : cur))
+      }, 3500)
+      return
+    }
+    setConfirmDeleteMsgId(null)
+    if (deleteMsgConfirmTimerRef.current) clearTimeout(deleteMsgConfirmTimerRef.current)
+    setDeletingMsgId(messageId)
+    try {
+      await api.deleteTwinMessage(messageId)
+      scrollIntentRef.current = 'preserve'
+      setMessages((prev) => prev.filter((m) => m.id !== messageId))
+      setMsgToolRuns((prev) => {
+        if (!(messageId in prev)) return prev
+        const next = { ...prev }
+        delete next[messageId]
+        return next
+      })
+      onToast('已删除该条消息', 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '删除消息失败', 'error')
+    } finally {
+      setDeletingMsgId(null)
     }
   }
 
@@ -1496,7 +1541,22 @@ export function TwinPage({
                           <strong style={{ color: m.role === 'assistant' ? activeChar.accent : 'var(--text-primary)' }}>
                             {m.role === 'assistant' ? activeChar.name : activeCallName}
                           </strong>
-                          <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                            {m.id > 0 && !streaming && (
+                              <button
+                                type="button"
+                                className={`bubble-delete-btn ${confirmDeleteMsgId === m.id ? 'is-confirming' : ''}`}
+                                disabled={deletingMsgId === m.id}
+                                aria-label={confirmDeleteMsgId === m.id ? '确认删除这条消息' : '删除这条消息'}
+                                title={confirmDeleteMsgId === m.id ? '再次点击确认删除' : '删除这条消息'}
+                                onClick={() => void handleDeleteMessage(m.id)}
+                              >
+                                <Trash2 size={11} />
+                                {confirmDeleteMsgId === m.id && <span>确认删除</span>}
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <MarkdownView content={m.content} />
                       </div>
@@ -2004,6 +2064,19 @@ export function TwinPage({
                     <div className="bubble-meta">
                       <strong>{isUser ? '我' : activeChar.name}</strong>
                       <span>{timeLabel}</span>
+                      {m.id > 0 && !streaming && (
+                        <button
+                          type="button"
+                          className={`bubble-delete-btn ${confirmDeleteMsgId === m.id ? 'is-confirming' : ''}`}
+                          disabled={deletingMsgId === m.id}
+                          aria-label={confirmDeleteMsgId === m.id ? '确认删除这条消息' : '删除这条消息'}
+                          title={confirmDeleteMsgId === m.id ? '再次点击确认删除' : '删除这条消息'}
+                          onClick={() => void handleDeleteMessage(m.id)}
+                        >
+                          <Trash2 size={11} />
+                          {confirmDeleteMsgId === m.id && <span>确认删除</span>}
+                        </button>
+                      )}
                     </div>
                     <div className="bubble">
                       {runs && runs.length > 0 && (
